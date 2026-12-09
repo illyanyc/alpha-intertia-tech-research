@@ -376,11 +376,19 @@ class BulkIngest:
         self.jobs.set(job_id, status="running", last_error=None)
         try:
             await self.select_core(job_id, spec)
-            await self.ingest_kept(job_id, s.corpus)  # core first: usable before hop 1 lands
+            waiting: JobWaiting | None = None
             for hop in range(1, spec.hops + 1):
-                if not self.jobs.papers(job_id, hop=hop, limit=1):
+                if self.jobs.papers(job_id, hop=hop, limit=1):
+                    continue
+                try:
                     await self.expand(job_id, hop, rule)
-                await self.ingest_kept(job_id, s.corpus)
+                except JobWaiting as exc:
+                    # the id list is written; ingest what is already kept while the snapshot is extracted
+                    waiting = exc
+                    break
+            await self.ingest_kept(job_id, s.corpus)
+            if waiting is not None:
+                raise waiting
             self.jobs.set(job_id, status="done", phase="done")
         except JobPaused:
             self.jobs.set(job_id, status="paused")

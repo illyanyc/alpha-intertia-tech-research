@@ -610,3 +610,14 @@ async def test_worker_lock_allows_one_worker(tmp_path):
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     # a second worker sees the lock and returns without building anything
     await cli.worker(Settings(state_dir=tmp_path), IngestConfig.load())
+
+
+async def test_core_is_ingested_while_waiting_for_the_hop1_snapshot(tmp_path):
+    works = {"W1": work("W1", title="Core A", refs=["W10"], pdf="https://repo.example/W1.pdf")}
+    ingest, job_id, tp, reg = make_ingest(tmp_path, works, {"https://repo.example/W1.pdf": tiny_pdf("grid " * 9)})
+    ingest.snapshot_dir = tmp_path / "snapshots"
+    spec = PilotSpec(topics=["T10305"], phrases=["x"], hops=1, metadata_source="snapshot")
+    ingest.jobs.set(job_id, params=json.dumps({"spec": spec.model_dump()}))
+    assert await ingest.run(job_id) == "paused"
+    assert reg.get("energy-grid", "openalex:W1").status == "indexed"  # core stored before the wait
+    assert (tmp_path / "snapshots" / job_id / "hop1-ids.txt.gz").exists()
