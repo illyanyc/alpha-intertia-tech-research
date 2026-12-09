@@ -16,8 +16,8 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "RESEARCH_API_TOKEN",
     "RESEARCH_REVIEWER_TOKEN",
     "ANTHROPIC_API_KEY",
-    "OPENAI_API_KEY",
-    "GEMINI_API_KEY",
+    "MODAL_TOKEN_ID",
+    "MODAL_TOKEN_SECRET",
 )
 
 
@@ -33,8 +33,8 @@ class Settings(BaseModel):
     api_token: SecretStr | None = None
     reviewer_token: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
-    openai_api_key: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None
+    modal_token_id: SecretStr | None = None  # optional; for Modal-hosted models later
+    modal_token_secret: SecretStr | None = None
     bind_host: str = "127.0.0.1"
     port: int = 8710
     embedder_url: str | None = None
@@ -55,8 +55,8 @@ class Settings(BaseModel):
             api_token=secret("RESEARCH_API_TOKEN"),
             reviewer_token=secret("RESEARCH_REVIEWER_TOKEN"),
             anthropic_api_key=secret("ANTHROPIC_API_KEY"),
-            openai_api_key=secret("OPENAI_API_KEY"),
-            gemini_api_key=secret("GEMINI_API_KEY"),
+            modal_token_id=secret("MODAL_TOKEN_ID"),
+            modal_token_secret=secret("MODAL_TOKEN_SECRET"),
             bind_host=os.environ.get("RESEARCH_BIND_HOST", "127.0.0.1"),
             port=int(os.environ.get("RESEARCH_PORT", "8710")),
             embedder_url=os.environ.get("EMBEDDER_URL") or None,
@@ -68,11 +68,7 @@ class Settings(BaseModel):
         def val(s: SecretStr | None) -> str | None:
             return s.get_secret_value() if s else None
 
-        return {
-            "anthropic": val(self.anthropic_api_key),
-            "openai": val(self.openai_api_key),
-            "gemini": val(self.gemini_api_key),
-        }
+        return {"anthropic": val(self.anthropic_api_key)}
 
     def secret_values(self) -> list[str]:
         """Every secret this process holds, for log redaction."""

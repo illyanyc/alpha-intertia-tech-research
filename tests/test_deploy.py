@@ -96,3 +96,9 @@ def test_env_example_has_names_only():
         if line and not line.startswith("#"):
             name, _, value = line.partition("=")
             assert value == "", f"{name} must be empty in .env.example"
+
+
+def test_env_example_lists_anthropic_and_optional_modal_only():
+    names = {ln.split("=")[0] for ln in (ROOT / ".env.example").read_text().splitlines() if "=" in ln}
+    assert {"ANTHROPIC_API_KEY", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"} <= names
+    assert not {"OPENAI_API_KEY", "GEMINI_API_KEY"} & names

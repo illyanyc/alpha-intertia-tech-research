@@ -14,7 +14,7 @@ environment so no child process can inherit them.
 | Step | Illya | Scripts |
 |---|---|---|
 | Turbopuffer | Rotate the key that was pasted in chat; pick a region | Namespaces are created on first write; `POST /warm` warms them |
-| Model providers | Create Anthropic, OpenAI, and Gemini keys; confirm prices and caps | Reserve spend before every call; refuse epochs until confirmed |
+| Model provider | Create an Anthropic key; confirm prices and caps | Reserve spend before every call; refuse epochs until confirmed |
 | Home machine | Wake it, `tailscale up`, enable Remote Login, authorize the laptop's SSH key | `deploy/home/install.sh` installs, configures launchd, and starts everything |
 | DigitalOcean (optional) | Approve the monthly cost; run `provision.sh ... --yes`; write the droplet env files | cloud-init installs the service, sandbox, Lean, and auto-update |
 | Modal (optional) | Create an account and token; approve usage billing | `modal deploy deploy/modal/modal_app.py` |
@@ -51,8 +51,10 @@ environment so no child process can inherit them.
 
 **Illya must do**
 
-1. Create API keys: Anthropic (`ANTHROPIC_API_KEY`), OpenAI (`OPENAI_API_KEY`), Google AI Studio
-   (`GEMINI_API_KEY`). Put them in the same `service.env`. Never put them in the reviewer's env file.
+1. Create an Anthropic API key (`ANTHROPIC_API_KEY`) and put it in the same `service.env`. Never put it
+   in the reviewer's env file. Every agent routes to Claude for now; Gemini and OpenAI were dropped on
+   2026-12-09, and Modal-hosted open models come later. `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` are
+   optional entries reserved for that and are not used by the service yet.
 2. Check `config/prices.toml`. Each model id comes from the installed SDKs' model lists, and each
    price comes from the scope doc's rate card, which names price lines rather than model ids. Confirm
    each pairing against the provider's price page, then set `confirmed = true`.
@@ -169,8 +171,8 @@ Nothing on DigitalOcean was created. `doctl` on the laptop is authenticated as
 TURBOPUFFER_API_KEY=
 TURBOPUFFER_REGION=
 ANTHROPIC_API_KEY=
-OPENAI_API_KEY=
-GEMINI_API_KEY=
+MODAL_TOKEN_ID=              # optional, not used yet
+MODAL_TOKEN_SECRET=          # optional, not used yet
 RESEARCH_API_TOKEN=          # openssl rand -hex 24
 RESEARCH_REVIEWER_TOKEN=     # openssl rand -hex 24, same value as reviewer.env
 RESEARCH_BIND_HOST=127.0.0.1
@@ -209,7 +211,7 @@ EMBEDDER_URL=http://127.0.0.1:8711
 
 **Illya must do** (repository Settings)
 
-- Actions secrets: `TURBOPUFFER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` (prompt gate),
+- Actions secrets: `TURBOPUFFER_API_KEY`, `ANTHROPIC_API_KEY` (prompt gate),
   and `DEPLOY_SSH_KEY` (a key that can SSH as `research` to the agent droplet).
 - Actions variables: `TURBOPUFFER_REGION`, `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`).
 - An environment named `production` (deploy.yml uses it). Add a required reviewer if you want to approve each deploy.
@@ -228,8 +230,8 @@ data, applies the path allowlist, runs the visible and held-out evals); deploy-o
 | `TURBOPUFFER_REGION` | no | Illya | service.env, Actions var | Turbopuffer region (default `gcp-us-central1`) |
 | `TPUF_NAMESPACE_PREFIX` | no | optional | service.env | Prefix for every namespace (staging) |
 | `ANTHROPIC_API_KEY` | yes | Illya | service.env, Actions | Claude |
-| `OPENAI_API_KEY` | yes | Illya | service.env, Actions | OpenAI |
-| `GEMINI_API_KEY` | yes | Illya | service.env, Actions | Gemini |
+| `MODAL_TOKEN_ID` | yes | optional (Illya) | service.env | Modal-hosted models, later; unused today |
+| `MODAL_TOKEN_SECRET` | yes | optional (Illya) | service.env | Modal-hosted models, later; unused today |
 | `RESEARCH_API_TOKEN` | yes | install.sh generates (home); Illya (droplet) | service.env | Dashboard and HTTP API bearer token |
 | `RESEARCH_REVIEWER_TOKEN` | yes | install.sh generates | service.env and reviewer.env | Reviewer-only model proxy token |
 | `RESEARCH_SERVICE_URL` | no | install.sh | reviewer.env | Where the reviewer reaches the proxy |

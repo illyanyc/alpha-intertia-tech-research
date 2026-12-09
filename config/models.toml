@@ -1,9 +1,11 @@
-# Agent -> model routing. Cheap models draft research; stronger models solve and review.
+# Agent -> model routing. Anthropic only for now (Gemini and OpenAI dropped 2026-12-09);
+# Modal-hosted open models come later from the routing design.
+# Cheap model drafts research; the strongest model solves; mid-tier formalizes, proves, models, and reviews.
 # Every model here must have a row in prices.toml, or the service will not start.
 # max_tokens bounds the output reservation (output price x max_tokens is reserved before the call).
 
 [agents.research]
-model = "gemini-3.8-flash"
+model = "claude-haiku-5-5"
 max_tokens = 4096
 
 [agents.solver]
@@ -11,19 +13,19 @@ model = "claude-fable-5-2"
 max_tokens = 8192
 
 [agents.formalizer]
-model = "gpt-6.2-sol"
+model = "claude-sonnet-5-5"
 max_tokens = 4096
 
 [agents.lean]
-model = "gpt-6.2-sol"
+model = "claude-sonnet-5-5"
 max_tokens = 8192
 
 [agents.modeling]
-model = "gpt-6.2-sol"
+model = "claude-sonnet-5-5"
 max_tokens = 8192
 
 [agents.engineering]
-model = "gemini-4-carbon"
+model = "claude-opus-5-5"
 max_tokens = 4096
 
 [agents.review]

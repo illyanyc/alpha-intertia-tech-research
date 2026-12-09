@@ -1,10 +1,9 @@
-# USD per million tokens, standard tier, short context. Only Illya edits this file.
-# Checked 2026-12-09 against the providers' published pages:
-#   Anthropic: https://docs.claude.com/en/docs/about-claude/pricing
-#   OpenAI:    https://developers.openai.com/api/docs/pricing  (short-context column)
-#   Google:    https://ai.google.dev/gemini-api/docs/pricing   (paid tier; output includes thinking tokens)
-# Not modeled: prompt caching discounts (reservations stay conservative), OpenAI long-context rates,
-# Claude Haiku 5.5 over-100k-token rates. Prompts are trimmed far below those thresholds.
+# USD per million tokens, standard tier. Only Illya edits this file.
+# Anthropic only (Gemini and OpenAI dropped 2026-12-09). Checked 2026-12-09 against
+#   https://docs.claude.com/en/docs/about-claude/pricing
+# Not modeled: prompt caching discounts (reservations stay conservative), the 1.1x US-only
+# inference multiplier (not used), and Claude Haiku 5.5's over-100k-token rate ($0.50 / $2.50).
+# Prompts are trimmed far below 100k tokens.
 
 confirmed = true
 
@@ -27,29 +26,3 @@ output = 10.00
 provider = "anthropic"
 input = 0.10
 output = 0.50
-
-[models."gpt-6.2-astra"]
-provider = "openai"
-input = 8.00
-output = 40.00
-
-[models."gpt-6.2-sol"]
-provider = "openai"
-input = 2.00
-output = 10.00
-
-[models."gemini-4-carbon"]
-provider = "gemini"
-input = 4.00
-output = 20.00
-
-[models."gemini-3.8-flash"]
-provider = "gemini"
-input = 0.75
-output = 3.75
-
-# Published increase on 2027-01-01 (same Google page).
-[[models."gemini-3.8-flash".schedule]]
-effective_from = "2027-01-01"
-input = 1.50
-output = 7.50

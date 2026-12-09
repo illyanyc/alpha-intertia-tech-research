@@ -14,7 +14,7 @@ src/research/models.py     Pydantic types shared by the API, the store, and the 
 src/research/embedder.py   client for the Python 3.12 query-embedding helper
 embedder/                  the 3.12 helper itself (nomic-embed-text-v1.5, fp32 ONNX)
 src/research/prompting.py  assemble(): header + template + corpus, phenomenon, budget, scratch, hits, lessons, failures
-src/research/models_client.py  Claude / Gemini / OpenAI behind one client; spend reserved before every call
+src/research/models_client.py  one model client (Anthropic for now); spend reserved before every call
 src/research/spend.py      reservation ledger (SQLite) against epoch, day, month caps and epochs/day
 src/research/scratch.py    per-epoch SQLite scratch, exported into the record then wiped
 src/research/memory.py     agent-memory namespace: one Lesson per epoch, read as hints
