@@ -37,8 +37,10 @@
   <true/>
   <key>ThrottleInterval</key>
   <integer>30</integer>
+  <!-- Standard, not Background: Background throttles CPU and disk I/O, and loading Mathlib's oleans
+       then turns a 30 s Lean check into 15+ minutes, past the job timeout. -->
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Standard</string>
   <key>StandardOutPath</key>
   <string>@APP_DIR@/state/logs/sandbox.log</string>
   <key>StandardErrorPath</key>
