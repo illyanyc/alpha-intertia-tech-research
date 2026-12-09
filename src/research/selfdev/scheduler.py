@@ -54,6 +54,8 @@ from research.spend import CONFIG_DIR, Caps
 log = logging.getLogger("research.selfdev.scheduler")
 # Checked after the scheduler pops its own three tokens, so any left over is a leak.
 SCHEDULER_FORBIDDEN_ENV = (*FORBIDDEN_ENV, "RESEARCH_REVIEWER_TOKEN")
+# A deploy restarts the API and the scheduler together; retry before reporting the service down.
+SERVICE_ATTEMPTS = 4
 
 
 class AutonomyConfig(BaseModel):
@@ -205,6 +207,7 @@ class Scheduler:
         self.eval_caps = eval_caps
         self.graph_schedule = graph_schedule and config.graph_nightly
         self.state_path = store.root / "scheduler.json"
+        self.service_retry_s = 3.0
         self.state = (SchedulerState.model_validate_json(self.state_path.read_text())
                       if self.state_path.exists() else SchedulerState())
         self._notes: list[str] = []
@@ -267,12 +270,19 @@ class Scheduler:
             return self._finish(now, "killed", ctl.reason)
         if self.state.consecutive_rollbacks >= self.config.max_consecutive_rollbacks and not self.halted_by_rollbacks:
             self.state.consecutive_rollbacks = 0  # Illya resolved the checkpoint on the dashboard
-        try:
-            status = await self.service.status()
-            records = await self.service.records(20)
-        except Exception as exc:  # noqa: BLE001 - the service may be restarting after a deploy
-            self.state.last_error = f"service unreachable: {type(exc).__name__}: {exc}"[:500]
-            return self._finish(now, "waiting", self.state.last_error)
+        for attempt in range(SERVICE_ATTEMPTS):
+            try:
+                status = await self.service.status()
+                records = await self.service.records(20)
+                break
+            except Exception as exc:  # noqa: BLE001 - the service may be restarting after a deploy
+                if attempt + 1 < SERVICE_ATTEMPTS:
+                    await asyncio.sleep(self.service_retry_s)
+                    continue
+                self.state.last_error = f"service unreachable: {type(exc).__name__}: {exc}"[:500]
+                return self._finish(now, "waiting", self.state.last_error)
+        if self.state.last_error and self.state.last_error.startswith("service unreachable"):
+            self.state.last_error = None  # cleared here too, since paused and disabled ticks return early
         try:
             await self._verify_merges(now, records)
             await self._poll_prs(now, reverts=True)
