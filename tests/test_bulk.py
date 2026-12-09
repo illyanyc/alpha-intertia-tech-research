@@ -13,7 +13,7 @@ from research.api import create_app
 from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import LegitFetcher, blocked, candidate_urls
 from research.bulk.jobs import JobStore
-from research.bulk.openalex import OpenAlexClient, PruneRule, keep, to_meta
+from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, keep, to_meta
 from research.bulk.pipeline import BulkIngest, IngestConfig, PilotSpec, core_filter
 from research.bulk.rawstore import LocalRawStore, S3RawStore, content_key
 from research.bulk.registry import DocRegistry, normalize_doi
@@ -475,3 +475,32 @@ async def test_all_namespaces_listing_in_the_library_api(tmp_path):
         page = c.get("/library/documents", headers=h).json()
         assert {d["corpus"] for d in page["items"]} == {"energy-grid", "quantum"}
         assert c.get("/library/documents/b", headers=h).json()["corpus"] == "quantum"
+
+
+async def test_openalex_burst_429_is_retried_and_cost_comes_from_the_header(monkeypatch):
+    calls = {"n": 0}
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr("research.bulk.openalex.asyncio.sleep", no_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, headers={"x-ratelimit-remaining-usd": "0.07", "retry-after": "1"})
+        return httpx.Response(200, headers={"x-ratelimit-cost-usd": "0.001"},
+                              json={"meta": {}, "results": [work("W1", title="t")]})
+
+    oa = OpenAlexClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0)
+    out = await oa.search("x", max_results=5)
+    assert len(out) == 1 and calls["n"] == 2 and oa.spent_usd == pytest.approx(0.001)
+
+
+async def test_openalex_429_with_no_budget_left_raises_budget():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"x-ratelimit-remaining-usd": "0", "x-ratelimit-reset": "100"})
+
+    oa = OpenAlexClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0)
+    with pytest.raises(OpenAlexBudget):
+        await oa.search("x", max_results=5)

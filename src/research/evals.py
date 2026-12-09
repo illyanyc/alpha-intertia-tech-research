@@ -127,9 +127,11 @@ def judge_epoch(case: EvalCase, record: EpochRecord, fixture: Fixture | None) ->
         return ("pass" if ok else "fail"), f"refused={refused}"
     assert fixture is not None and fixture.value is not None
     observed = (record.model.observed if record.model else {}).get(fixture.prediction_key)
+    ledger_ok = all(c.passed for c in record.checks if c.name == "Ledger")
     ok = (not refused and record.model is not None and record.model.matched and observed is not None
-          and close(observed, fixture.value))
-    return ("pass" if ok else "fail"), f"refused={refused} observed={observed} fixture={fixture.value}"
+          and close(observed, fixture.value) and ledger_ok)
+    return ("pass" if ok else "fail"), (f"refused={refused} observed={observed} fixture={fixture.value}"
+                                        + ("" if ledger_ok else " ledger=FAIL"))
 
 
 async def run_case(case: EvalCase, store: Store | None, runner: EpochRunner | None, root: Path,

@@ -54,6 +54,9 @@ def test_allowlist_and_protected_core(path, ok):
     ("config/eval-caps.toml", "cap_increase"), ("config/models.toml", "new_paid_resource"),
     ("uv.lock", "new_paid_resource"), ("deploy/update.sh", "new_paid_resource"),
     (".github/workflows/selfdev-gate.yml", "protected_core"), ("src/research/selfdev/guard.py", "protected_core"),
+    ("src/research/ledger.py", "protected_core"), ("src/research/verification.py", "protected_core"),
+    ("src/research/gates.py", "protected_core"), ("src/research/checks.py", "protected_core"),
+    ("src/research/evals.py", "protected_core"), ("config/verification.toml", "protected_core"),
 ])
 def test_checkpoint_kinds(path, kind):
     assert protected_kind(path) == kind

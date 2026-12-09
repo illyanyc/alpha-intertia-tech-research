@@ -111,6 +111,7 @@ class OpenAlexClient:
         self._last = 0.0
         self._lock = asyncio.Lock()
         self.requests = 0
+        self.spent_usd = 0.0  # from OpenAlex's own x-ratelimit-cost-usd header (searches cost 10x a filter)
 
     async def _get(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
         async with self._lock:
@@ -121,7 +122,13 @@ class OpenAlexClient:
         for attempt in range(4):
             resp = await self._client.get(f"{API}/{path}", params={**params, **self._params})
             self.requests += 1
+            self.spent_usd += float(resp.headers.get("x-ratelimit-cost-usd") or 0) if resp.status_code == 200 else 0
             if resp.status_code == 429:
+                left = float(resp.headers.get("x-ratelimit-remaining-usd") or 0)
+                if left > 0.002 and attempt < 3:
+                    # a burst limit, not the daily budget: back off and retry
+                    await asyncio.sleep(min(float(resp.headers.get("retry-after") or 0) or 5 * 3 ** attempt, 60))
+                    continue
                 raise OpenAlexBudget(resp.headers.get("x-ratelimit-reset", "") or "daily budget spent")
             if resp.status_code >= 500:
                 await asyncio.sleep(2 ** attempt)

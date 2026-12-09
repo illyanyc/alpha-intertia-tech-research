@@ -23,11 +23,15 @@ src/research/agents/       research, solver, formalizer + Lean prover, modeling,
 src/research/epoch.py      the handoff order and the one failure rule
 src/research/sandbox.py    job files (inbox/outbox); local-dir or SSH transport; the service never runs a kernel
 src/research/sandbox_worker.py  runs jobs in bubblewrap (Linux) or sandbox-exec (macOS): empty env, no network
-src/research/gates.py      Lean gate (locked statement, no sorry/axiom, #print axioms allowlist) and the
-                           blinded modeling gate (literal scan, rtol 1e-2 / atol 1e-9, perturbed rerun)
+src/research/gates.py      Lean gate (locked statement, no sorry/axiom, no proof-side metaprograms, #print axioms
+                           allowlist, runner-written Challenge.lean, comparator + second kernel) and the blinded
+                           modeling gate (literal scan, rtol 1e-2 / atol 1e-9, perturbed rerun, null model)
+src/research/verification.py  config/verification.toml; null-model inputs (seeded random inputs) and verdict
+src/research/ledger.py     claim ledger: every claim with evidence ids, checks run, status, verifier (runner only)
 sandbox/lean/              Lean project pinned to Mathlib v4.36.0 (prebuilt in the sandbox image)
 sandbox/requirements.txt   the sandbox's Python 3.12 kernel venv (NumPy, SciPy, QuTiP, Qiskit Aer, OMPython)
-src/research/checks.py     runner-computed checks: Pack (quotes vs stored text), Refusal, Lean, Model, Product, Spend
+src/research/checks.py     runner-computed checks: Pack (quotes vs stored text), Refusal, Lean, Model, Product, Spend,
+                           Ledger (an unrefused product path rests on no failed claim)
 src/research/agents/review.py   reviewer: proposal only; cannot mark a failed check passed or edit HEADER.md
 src/research/review_worker.py   reviewer process: refuses to run with provider keys or git tokens in its env
 src/research/evals.py      frozen cases x3 (majority), skips are never passes, adoption gate vs previous version

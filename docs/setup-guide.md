@@ -130,6 +130,16 @@ or list `~/.ssh`. The worker process itself runs as Illya's user but is started 
 file, so it holds no keys. The DigitalOcean layout (a separate droplet, bubblewrap, a deny-all egress
 firewall) is the stronger boundary the scope doc asks for.
 
+**Lean statement fidelity (comparator, second kernel).** Each Lean job carries `Solution.lean` (locked
+statement + proof), `Challenge.lean` (the locked statement with `sorry`, written by the runner, never by
+the prover), and `fidelity.json` (theorem names, permitted axioms). After `lake env lean`, the worker
+runs `SANDBOX_COMPARATOR_CMD` and `SANDBOX_KERNEL2_CMD` when they are set, jailed, from the Lean
+project. The placeholders `{work}`, `{lean}`, `{challenge}`, `{solution}`, and `{config}` are filled with
+the jail's paths. Neither tool is installed by `install.sh` or cloud-init yet. `config/verification.toml`
+sets each check to `off`, `auto` (the default: run it when installed; a failure fails the claim; an
+absent tool leaves the claim `unverified` in the claim ledger), or `required` (an absent tool fails the
+claim).
+
 ## 4. DigitalOcean (ready to run, not created)
 
 Nothing on DigitalOcean was created. `doctl` on the laptop is authenticated as
@@ -358,6 +368,8 @@ the running epoch).
 | `SANDBOX_ELAN_HOME` | no | install.sh / cloud-init | worker unit | Lean toolchains |
 | `SANDBOX_EXTRA_RO` | no | optional | worker unit | Extra read-only paths for the jail (colon-separated) |
 | `SANDBOX_MEM_MB` | no | install.sh / cloud-init | worker unit | Per-job memory limit (Linux) |
+| `SANDBOX_COMPARATOR_CMD` | no | optional (Illya) | worker unit | Statement-fidelity check: argv template, exit 0 = the solution's theorem matches `Challenge.lean` |
+| `SANDBOX_KERNEL2_CMD` | no | optional (Illya) | worker unit | Second-kernel replay (e.g. nanoda over a lean4export dump): argv template, exit 0 = accepted |
 | `RESEARCH_APP_DIR` | no | units | updater | Checkout that `update.sh` updates |
 | `RESEARCH_DEPLOY_BRANCH` | no | optional | updater | Default `main` |
 | `RESEARCH_LOG_DIR` | no | optional | updater | Default `state/logs` |

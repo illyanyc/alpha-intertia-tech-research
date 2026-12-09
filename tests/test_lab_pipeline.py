@@ -10,6 +10,7 @@ from agentfakes import seeded_store
 from labfakes import lab_client, lab_routing
 from research.agents.base import AgentDeps
 from research.epoch import EpochRunner, EpochSpec, LocalRecordSink
+from research.gates import statement_sha256
 from research.lab.agents import run_referee
 from research.lab.faculty import run_faculty
 from research.lab.lean_batch import LeanBatchQueue
@@ -18,6 +19,7 @@ from research.models import (
     EpochDecision,
     EvidencePack,
     FacultyVerdict,
+    LeanClaimCheck,
     LeanResult,
     MechanismCard,
     ModelRun,
@@ -90,8 +92,10 @@ class MatchGates:
         claims = [c.model_copy(update={"status": "proved" if ok else "failed"})
                   if c.kind == "pure_math" and c.lean_statement else c for c in card.math_claims]
         locked = any(c.lean_statement for c in claims)
+        checks = [LeanClaimCheck(name="claim", statement_sha256=statement_sha256(c.lean_statement), challenge="",
+                                 kernel=ok) for c in claims if c.lean_statement]
         return card.model_copy(update={"math_claims": claims}), LeanResult(
-            required=locked, files=[], ok=ok and locked, log_excerpt="fake lean")
+            required=locked, files=[], ok=ok and locked, log_excerpt="fake lean", claims=checks)
 
     async def model(self, deps, card):
         return ModelRun(required=True, notebook="nb.ipynb", library="numpy-scipy", predicted=card.predictions,
@@ -232,6 +236,9 @@ async def test_critical_lean_claim_escalates_to_the_pi_model_when_the_batch_is_o
     assert gates.lean_models == [None, "anth-fable"]
     assert record.lab.escalations == ["critical Lean claim"]
     assert record.card.math_claims[0].status == "proved" and record.lean.ok
+    assert [c.kernel for c in record.lean.claims] == [True]  # the escalated proof replaced the failed record
+    math = next(c for c in record.ledger.claims if c.claim_id == "card.math:0")
+    assert math.status == "verified" and math.verified_by == "runner:lean_kernel,statement_locked"
 
 
 async def test_audit_holds_block_workers_from_spending_the_audit_money(tmp_path):
