@@ -8,6 +8,7 @@ from pathlib import Path
 
 from turbopuffer import AsyncTurbopuffer
 
+from research.bulk.registry import DocRegistry
 from research.chat.room import RoomManager, RoomRunner
 from research.chat.service import ConversationService, open_conversation_service
 from research.config import Settings
@@ -58,7 +59,8 @@ def build_store(settings: Settings) -> Store:
         api_key=settings.turbopuffer_api_key.get_secret_value(), region=settings.turbopuffer_region
     )
     embedder = build_embedder(settings)
-    return Store(client, embedder, namespace_prefix=settings.namespace_prefix)
+    registry = DocRegistry(settings.state_dir / "library.sqlite")
+    return Store(client, embedder, namespace_prefix=settings.namespace_prefix, registry=registry)
 
 
 def build_gates(settings: Settings) -> tuple[Gates, str]:

@@ -27,6 +27,8 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "S2_API_KEY",
     "CORE_API_KEY",
     "CHAT_DB_URL",
+    "SPACES_KEY_ID",
+    "SPACES_SECRET_KEY",
 )
 
 
@@ -73,6 +75,13 @@ class Settings(BaseModel):
     repo_dir: Path = Path(".")
     chat_db_url: SecretStr | None = None
     chat_memory_index: bool = False
+    raw_store: str = "local"  # local (state/raw) or s3 (the private Spaces bucket)
+    spaces_region: str = "nyc3"
+    spaces_endpoint: str | None = None
+    spaces_bucket: str | None = None
+    spaces_key_id: SecretStr | None = None
+    spaces_secret_key: SecretStr | None = None
+    embedder_bulk_url: str | None = None  # GPU endpoint for bulk document embedding; falls back to EMBEDDER_URL
 
     @classmethod
     def from_env(cls, *, pop_secrets: bool = True) -> Settings:
@@ -107,6 +116,13 @@ class Settings(BaseModel):
             repo_dir=Path(os.environ.get("RESEARCH_REPO_DIR", ".")),
             chat_db_url=secret("CHAT_DB_URL"),
             chat_memory_index=os.environ.get("CHAT_MEMORY_INDEX", "").lower() in ("1", "true", "yes"),
+            raw_store=os.environ.get("RAW_STORE", "local"),
+            spaces_region=os.environ.get("SPACES_REGION", "nyc3"),
+            spaces_endpoint=os.environ.get("SPACES_ENDPOINT") or None,
+            spaces_bucket=os.environ.get("SPACES_BUCKET") or None,
+            spaces_key_id=secret("SPACES_KEY_ID"),
+            spaces_secret_key=secret("SPACES_SECRET_KEY"),
+            embedder_bulk_url=os.environ.get("EMBEDDER_BULK_URL") or None,
         )
 
     def provider_keys(self) -> dict[str, str | None]:

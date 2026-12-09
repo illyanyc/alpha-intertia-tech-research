@@ -1,0 +1,427 @@
+import io
+import json
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+import pyarrow.parquet as pq
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from fakes import FakeTurbopuffer, unit
+from research.api import create_app
+from research.bulk.fetch import LegitFetcher, blocked, candidate_urls
+from research.bulk.jobs import JobStore
+from research.bulk.openalex import OpenAlexClient, PruneRule, keep, to_meta
+from research.bulk.pipeline import BulkIngest, IngestConfig, PilotSpec, core_filter
+from research.bulk.rawstore import LocalRawStore, S3RawStore, content_key
+from research.bulk.registry import DocRegistry, normalize_doi
+from research.config import Settings
+from research.models import AddItemsRequest, ItemRow
+from research.store import Store
+
+
+def tiny_pdf(text: str) -> bytes:
+    """A minimal one-page PDF whose page text pypdf can extract."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, start=1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1))
+    for off in offsets:
+        out.write(b"%010d 00000 n \n" % off)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref))
+    return out.getvalue()
+
+
+def work(
+    wid: str,
+    *,
+    title: str,
+    refs: list[str] = (),
+    topic: str = "T10305",
+    field: str = "Engineering",
+    cited: int = 10,
+    pdf: str | None = None,
+    doi: str | None = None,
+) -> dict:
+    locs = (
+        [
+            {
+                "pdf_url": pdf,
+                "landing_page_url": f"https://pub.example/{wid}",
+                "license": "cc-by",
+                "version": "publishedVersion",
+                "is_oa": True,
+                "source": {"display_name": "Repo"},
+            }
+        ]
+        if pdf
+        else []
+    )
+    return {
+        "id": f"https://openalex.org/{wid}",
+        "doi": f"https://doi.org/{doi}" if doi else None,
+        "title": title,
+        "publication_year": 2020,
+        "cited_by_count": cited,
+        "referenced_works": [f"https://openalex.org/{r}" for r in refs],
+        "primary_topic": {"id": f"https://openalex.org/{topic}", "field": {"display_name": field}},
+        "open_access": {"oa_status": "green" if pdf else "closed"},
+        "best_oa_location": locs[0] if locs else None,
+        "locations": locs,
+        "authorships": [],
+        "abstract_inverted_index": {"Forced": [0], "oscillations": [1]},
+        "ids": {},
+        "primary_location": {
+            "landing_page_url": f"https://pub.example/{wid}",
+            "source": {"display_name": "IEEE TPWRS"},
+        },
+        "type": "article",
+    }
+
+
+class FakeEmbedder:
+    def __init__(self):
+        self.calls = 0
+
+    async def embed_documents(self, texts):
+        self.calls += 1
+        return [unit(i % 700) for i, _ in enumerate(texts)]
+
+
+# --------------------------------------------------------------------------- raw store
+
+
+async def test_local_raw_store_is_content_addressed(tmp_path):
+    store = LocalRawStore(tmp_path)
+    a = await store.put(b"%PDF-1 same bytes", "application/pdf")
+    b = await store.put(b"%PDF-1 same bytes", "application/pdf")
+    assert a.key == b.key and a.key.startswith("raw/sha256/") and a.key.endswith(".pdf")
+    assert await store.get(a.key) == b"%PDF-1 same bytes" and await store.exists(a.key)
+    assert await store.signed_url(a.key) is None
+    with pytest.raises(ValueError):
+        await store.get("../escape")
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, **kw):
+        assert kw["ACL"] == "private"
+        self.objects[kw["Key"]] = kw
+
+    def head_object(self, Bucket, Key):  # noqa: N803 - boto3's argument names
+        from botocore.exceptions import ClientError  # noqa: PLC0415
+
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+
+    def get_object(self, Bucket, Key):  # noqa: N803
+        return {"Body": io.BytesIO(self.objects[Key]["Body"])}
+
+    def generate_presigned_url(self, op, Params, ExpiresIn):  # noqa: N803
+        return f"https://bucket.example/{Params['Key']}?X-Amz-Expires={ExpiresIn}"
+
+
+async def test_s3_raw_store_private_put_dedupe_and_presign():
+    fake = FakeS3()
+    store = S3RawStore(endpoint="https://x", region="nyc3", bucket="b", key_id="k", secret="s", client=fake)
+    obj = await store.put(b"%PDF-1 bytes", "application/pdf")
+    await store.put(b"%PDF-1 bytes", "application/pdf")
+    assert len(fake.objects) == 1 and fake.objects[obj.key]["Metadata"]["sha256"] == obj.sha256
+    signed = await store.signed_url(obj.key)
+    assert "X-Amz-Expires=900" in signed.url and isinstance(signed.expires_at, datetime)
+    assert await store.get(obj.key) == b"%PDF-1 bytes"
+
+
+def test_content_key_extensions():
+    assert content_key(b"x", "text/html")[0].endswith(".html")
+    assert content_key(b"x", "application/vnd.apache.parquet", "vectors")[0].startswith("vectors/sha256/")
+
+
+# --------------------------------------------------------------------------- registry
+
+
+async def test_store_upsert_feeds_registry_and_paging(tmp_path):
+    reg = DocRegistry(tmp_path / "lib.sqlite")
+    store = Store(FakeTurbopuffer(), registry=reg)
+    for i in range(5):
+        await store.upsert(
+            AddItemsRequest(
+                corpus="energy-grid",
+                source_key=f"doc{i}",
+                rows=[
+                    ItemRow(
+                        id=f"doc{i}#a",
+                        modality="abstract",
+                        vector=unit(i),
+                        title=f"Title {i}",
+                        text="abs",
+                        doi=f"10.1/X{i}",
+                        kind="seed",
+                    ),
+                    ItemRow(
+                        id=f"doc{i}#0",
+                        modality="chunk",
+                        vector=unit(i),
+                        title=f"Title {i}",
+                        text="body",
+                        page=1,
+                        kind="seed",
+                    ),
+                ],
+            )
+        )
+    page = reg.list("energy-grid", limit=2)
+    assert page.total == 5 and [d.doc_id for d in page.items] == ["doc0", "doc1"] and page.next_cursor
+    page2 = reg.list("energy-grid", limit=2, cursor=page.next_cursor)
+    assert [d.doc_id for d in page2.items] == ["doc2", "doc3"]
+    d = reg.get("energy-grid", "doc1")
+    assert d.rows == 2 and d.modality == "chunk" and d.doi == "10.1/x1" and d.abstract == "abs"
+    assert reg.find_by_doi("energy-grid", "https://doi.org/10.1/X3") == "doc3"
+    assert reg.list("energy-grid", q="Title 4").total == 1
+    assert normalize_doi("DOI:10.1/AbC") == "10.1/abc"
+    chunks = await store.chunks("energy-grid", "doc1")
+    assert [c["id"] for c in chunks] == ["doc1#0", "doc1#a"] and "vector" not in chunks[0]
+
+
+# --------------------------------------------------------------------------- pruning and fetch rules
+
+
+def test_prune_rule():
+    rule = PruneRule(core_topics=["T10305"])
+    m = to_meta(work("W1", title="t"))
+    assert keep(m, 0, rule) == (True, "core topic")
+    off = to_meta(work("W2", title="t", topic="T99999"))
+    assert keep(off, 1, rule)[0] is False and keep(off, 2, rule)[0] is True
+    classic = to_meta(work("W3", title="t", topic="T99999", cited=500))
+    assert keep(classic, 0, rule) == (True, "classic (highly cited)")
+    bio = to_meta(work("W4", title="t", topic="T99999", field="Medicine"))
+    assert keep(bio, 5, rule)[0] is False
+    assert keep(to_meta(work("W5", title="")), 9, rule) == (False, "no title")
+
+
+def test_shadow_libraries_are_never_candidates():
+    meta = {
+        "locations": [
+            {"pdf_url": "https://sci-hub.se/10.1/x", "license": None},
+            {"pdf_url": "https://libgen.rs/x.pdf"},
+            {"pdf_url": "https://arxiv.org/pdf/1.pdf"},
+        ],
+        "landing_url": "https://www.nerc.com/report.pdf",
+    }
+    urls = [u for u, _ in candidate_urls(meta)]
+    assert urls == ["https://arxiv.org/pdf/1.pdf", "https://www.nerc.com/report.pdf"]
+    assert (
+        blocked("https://annas-archive.org/md5/x")
+        and blocked("https://z-lib.io/book")
+        and not blocked("https://osti.gov/x")
+    )
+
+
+async def test_fetch_requires_a_real_pdf_and_refuses_blocked_redirects():
+    pdf = tiny_pdf("hello")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private/")
+        if request.url.path == "/ok.pdf":
+            return httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"})
+        if request.url.path == "/landing":
+            return httpx.Response(200, html="<html>paywall</html>")
+        if request.url.path == "/redir":
+            return httpx.Response(302, headers={"location": "https://sci-hub.se/x.pdf"})
+        return httpx.Response(404)
+
+    f = LegitFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), per_host_interval_s=0)
+    assert (await f.fetch_one("https://repo.example/ok.pdf", "cc-by")).data == pdf
+    assert await f.fetch_one("https://repo.example/landing", None) is None
+    assert await f.fetch_one("https://repo.example/private/x.pdf", None) is None  # robots
+    assert await f.fetch_one("https://repo.example/redir", None) is None
+
+
+# --------------------------------------------------------------------------- pipeline
+
+
+def openalex_transport(works: dict[str, dict]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        flt = request.url.params.get("filter", "")
+        if flt.startswith("openalex_id:"):
+            ids = flt.split(":", 1)[1].split("|")
+            return httpx.Response(
+                200, json={"meta": {"next_cursor": None}, "results": [works[i] for i in ids if i in works]}
+            )
+        core = [w for w in works.values() if w["title"].startswith("Core")]
+        cursor = request.url.params.get("cursor")
+        return httpx.Response(
+            200,
+            json={"meta": {"next_cursor": None if cursor != "*" else None}, "results": core if cursor == "*" else []},
+        )
+
+    return httpx.MockTransport(handler)
+
+
+def make_ingest(tmp_path: Path, works: dict, pdfs: dict[str, bytes], cap: float = 50.0):
+    reg = DocRegistry(tmp_path / "lib.sqlite")
+    tp = FakeTurbopuffer()
+    store = Store(tp, registry=reg)
+
+    def pub(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        data = pdfs.get(str(request.url))
+        return (
+            httpx.Response(200, content=data, headers={"content-type": "application/pdf"})
+            if data
+            else httpx.Response(404)
+        )
+
+    jobs = JobStore(tmp_path / "ingest.sqlite")
+    cfg = IngestConfig.load()
+    ingest = BulkIngest(
+        jobs=jobs,
+        store=store,
+        registry=reg,
+        raw=LocalRawStore(tmp_path / "raw"),
+        embedder=FakeEmbedder(),
+        openalex=OpenAlexClient(client=httpx.AsyncClient(transport=openalex_transport(works)), min_interval_s=0),
+        fetcher=LegitFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(pub)), per_host_interval_s=0),
+        config=cfg,
+    )
+    spec = PilotSpec(topics=["T10305"], phrases=["forced oscillation"], hops=1, max_core=100)
+    job_id = jobs.create("pilot-test", "energy-grid", {"spec": spec.model_dump()}, cap)
+    return ingest, job_id, tp, reg
+
+
+async def test_pilot_core_plus_hop1_end_to_end(tmp_path):
+    works = {
+        "W1": work(
+            "W1",
+            title="Core forced oscillations A",
+            refs=["W10", "W11", "W12"],
+            pdf="https://repo.example/W1.pdf",
+            doi="10.1/a",
+        ),
+        "W2": work("W2", title="Core forced oscillations B", refs=["W10", "W13"]),
+        "W10": work("W10", title="Shared reference", topic="T99999", pdf="https://repo.example/W10.pdf"),  # 2 parents
+        "W11": work("W11", title="In-topic reference"),
+        "W12": work("W12", title="Off-topic medicine", topic="T99999", field="Medicine"),
+        "W13": work("W13", title="Off-topic single parent", topic="T99999"),
+    }
+    pdfs = {
+        "https://repo.example/W1.pdf": tiny_pdf("damping of forced oscillations " * 5),
+        "https://repo.example/W10.pdf": tiny_pdf("swing equation " * 5),
+    }
+    ingest, job_id, tp, reg = make_ingest(tmp_path, works, pdfs)
+    assert await ingest.run(job_id) == "done"
+
+    s = ingest.jobs.summary(job_id)
+    assert s.counts["0"].kept == 2 and s.counts["0"].stored == 1 and s.counts["0"].wanted == 1
+    assert s.counts["1"].discovered == 4 and s.counts["1"].kept == 2 and s.counts["1"].pruned == 2
+    assert s.spend.total_usd > 0 and s.spend.openalex_usd > 0
+
+    w1 = reg.get("energy-grid", "openalex:W1")
+    assert w1.status == "indexed" and w1.hop == 0 and w1.raw and w1.raw.content_type == "application/pdf"
+    assert w1.license == "cc-by" and w1.source_url == "https://repo.example/W1.pdf"
+    assert reg.get("energy-grid", "openalex:W2").status == "wanted"
+    assert reg.get("energy-grid", "openalex:W10").cited_by_kept == 2
+    wanted = reg.wanted("energy-grid")
+    assert {w.doc_id for w in wanted.items} == {"openalex:W2", "openalex:W11"}
+    rows = tp.namespace("energy-grid").rows
+    assert "openalex:W1#a" in rows and "openalex:W1#0" in rows and rows["openalex:W1#0"]["file"] == w1.raw.key
+    assert "openalex:W12#a" not in rows  # pruned papers are not stored
+
+    snaps = list((tmp_path / "raw" / "vectors" / "energy-grid" / job_id).glob("*.parquet"))
+    assert snaps
+    table = pq.read_table(snaps[0])
+    assert table.num_rows > 0 and table.schema.field("vector").type.list_size == 768
+
+    # resumable: a second run does nothing new
+    calls = ingest.embedder.calls
+    assert await ingest.run(job_id) == "done" and ingest.embedder.calls == calls
+
+
+async def test_cap_stops_the_job_before_passing_it(tmp_path):
+    works = {"W1": work("W1", title="Core A", refs=[])}
+    ingest, job_id, _, _ = make_ingest(tmp_path, works, {}, cap=0.0)
+    assert await ingest.run(job_id) == "capped"
+    assert "spent" in ingest.jobs.summary(job_id).last_error
+
+
+async def test_pause_is_respected(tmp_path):
+    works = {"W1": work("W1", title="Core A", refs=[])}
+    ingest, job_id, _, _ = make_ingest(tmp_path, works, {})
+    ingest.jobs.set(job_id, status="paused")
+    ingest.jobs.set = ingest.jobs.set  # run() sets running first; pause again after core selection
+    original = ingest.select_core
+
+    async def select_then_pause(j, spec):
+        n = await original(j, spec)
+        ingest.jobs.set(j, status="paused")
+        return n
+
+    ingest.select_core = select_then_pause
+    assert await ingest.run(job_id) == "paused"
+
+
+def test_core_filter_quotes_phrases():
+    f = core_filter(
+        PilotSpec(topics=["T1", "T2"], phrases=["forced oscillation", "data center"], year_min=2010, cited_min=5)
+    )
+    assert "topics.id:T1|T2" in f and '"forced oscillation" OR "data center"' in f
+    assert "publication_year:>2009" in f and "cited_by_count:>4" in f
+
+
+# --------------------------------------------------------------------------- API
+
+
+async def test_library_and_ingest_endpoints(tmp_path):
+    works = {"W1": work("W1", title="Core A", refs=[], pdf="https://repo.example/W1.pdf")}
+    ingest, job_id, tp, reg = make_ingest(tmp_path, works, {"https://repo.example/W1.pdf": tiny_pdf("grid " * 20)})
+    await ingest.run(job_id)
+    settings = Settings(api_token=SecretStr("tok-lib-test"), state_dir=tmp_path)
+    app = create_app(settings, store=ingest.store)
+    h = {"Authorization": "Bearer tok-lib-test"}
+    with TestClient(app) as c:
+        assert c.get("/library/documents").status_code == 401
+        page = c.get("/library/documents", params={"corpus": "energy-grid"}, headers=h).json()
+        assert page["total"] == 1 and page["items"][0]["doc_id"] == "openalex:W1" and page["next_cursor"] is None
+        assert page["items"][0]["raw"]["content_type"] == "application/pdf"
+        assert c.get("/library/documents", params={"has_raw": "false"}, headers=h).json()["total"] == 0
+        doc = c.get("/library/documents/openalex%3AW1", params={"corpus": "energy-grid"}, headers=h).json()
+        assert doc["abstract"] and doc["chunks"] and doc["chunks"][0]["vector"] is None
+        assert doc["chunks"][0]["vector_dim"] == 768
+        withv = c.get("/library/documents/openalex%3AW1", params={"include_vectors": "true"}, headers=h).json()
+        assert len(withv["chunks"][0]["vector"]) == 768
+        raw = c.get("/library/documents/openalex%3AW1/raw", headers=h)
+        assert (
+            raw.status_code == 200
+            and raw.content.startswith(b"%PDF-")
+            and raw.headers["content-type"] == "application/pdf"
+        )
+        assert (
+            c.get("/library/documents/openalex%3AW1/raw", params={"mode": "url"}, headers=h).json()["expires_at"]
+            is None
+        )
+        assert c.get("/library/documents/nope/raw", headers=h).status_code == 404
+        jobs = c.get("/ingest/jobs", headers=h).json()
+        assert jobs[0]["job_id"] == job_id and jobs[0]["status"] == "done" and "0" in jobs[0]["counts"]
+        assert c.post(f"/ingest/jobs/{job_id}/pause", headers=h).json()["status"] == "paused"
+        assert c.post(f"/ingest/jobs/{job_id}/resume", headers=h).json()["status"] == "queued"
+        assert c.get("/ingest/wanted", headers=h).json() == {"items": [], "next_cursor": None, "total": 0}
+    json.dumps(page)

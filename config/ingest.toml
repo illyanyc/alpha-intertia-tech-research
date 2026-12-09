@@ -1,0 +1,35 @@
+# Bulk-ingest spend caps and rates. Separate from config/caps.toml (epoch model spend): ingest pays for
+# Modal embedding seconds, Turbopuffer writes, and OpenAlex requests, not model tokens.
+# A job stops with status "capped" before the next batch would pass its cap.
+
+[caps]
+job_usd_default = 50.0      # the pilot's approved cap
+day_usd = 60.0              # all ingest jobs together, per UTC day
+
+[rates]
+# Modal L4 GPU $0.000206/s (modal.com/pricing, 9 Dec 2026); the bulk endpoint bills while a batch runs.
+modal_gpu_usd_per_second = 0.000206
+# The CPU endpoint (4 cores + 4 GiB): 4 x $0.0000131 + 4 x $0.00000222 per second.
+modal_cpu_usd_per_second = 0.0000613
+# Turbopuffer writes: $2 per logical GB before the batch discount (charged conservatively at full price).
+turbopuffer_usd_per_gb = 2.0
+openalex_usd_per_request = 0.0001
+
+[pilot]
+# Core set for grid stability (measured 9 Dec 2026: 6,507 works).
+topics = ["T10305", "T12277", "T10223", "T10740", "T14444"]
+phrases = [
+  "forced oscillation", "inter-area oscillation", "interarea oscillation", "small-signal stability",
+  "oscillation damping", "subsynchronous oscillation", "large load", "data center", "inverter-based resource",
+  "grid-forming",
+]
+year_min = 2010
+cited_min = 5
+max_core = 7000
+hops = 1
+
+[batching]
+window_papers = 48          # papers fetched concurrently, then embedded and written together
+fetch_concurrency = 12
+embed_batch = 64            # texts per embedder request
+max_chunks_per_doc = 120

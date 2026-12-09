@@ -1,0 +1,300 @@
+"""The bulk-ingest job: core set -> hop expansion with pruning -> legitimate fetch -> chunk -> embed -> store.
+
+Resumable: every phase reads its inputs from the job store, so re-running a job skips finished work. Each
+window of papers is fetched concurrently, embedded in batches, written to Turbopuffer (one ``Store.upsert``
+per paper, which also updates the document registry), and snapshotted as Parquet in the raw store. Spend is
+charged per window against the job's ingest cap; the job stops as "capped" before it would pass it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import time
+import tomllib
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+from pydantic import BaseModel, Field
+
+from research.bulk.fetch import Fetched, LegitFetcher
+from research.bulk.jobs import JobStore
+from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, keep
+from research.bulk.rawstore import RawStore
+from research.bulk.registry import DocRegistry
+from research.embedder import DocumentEmbedder
+from research.models import AddItemsRequest, ItemRow
+from research.seed_ingest import chunk_words, pdf_pages
+from research.store import Store
+
+log = logging.getLogger("research.bulk")
+CONFIG = Path(__file__).resolve().parents[3] / "config" / "ingest.toml"
+
+
+class IngestRates(BaseModel):
+    modal_gpu_usd_per_second: float = 0.000206
+    modal_cpu_usd_per_second: float = 0.0000613
+    turbopuffer_usd_per_gb: float = 2.0
+    openalex_usd_per_request: float = 0.0001
+
+
+class IngestCaps(BaseModel):
+    job_usd_default: float = 50.0
+    day_usd: float = 60.0
+
+
+class PilotSpec(BaseModel):
+    topics: list[str]
+    phrases: list[str]
+    year_min: int = 2010
+    cited_min: int = 5
+    max_core: int = 7000
+    hops: int = 1
+
+
+class Batching(BaseModel):
+    window_papers: int = 48
+    fetch_concurrency: int = 12
+    embed_batch: int = 64
+    max_chunks_per_doc: int = 120
+
+
+class IngestConfig(BaseModel):
+    caps: IngestCaps = Field(default_factory=IngestCaps)
+    rates: IngestRates = Field(default_factory=IngestRates)
+    pilot: PilotSpec
+    batching: Batching = Field(default_factory=Batching)
+
+    @classmethod
+    def load(cls, path: Path = CONFIG) -> IngestConfig:
+        return cls.model_validate(tomllib.loads(path.read_text()))
+
+
+def core_filter(spec: PilotSpec) -> str:
+    phrases = " OR ".join(f'"{p}"' for p in spec.phrases)
+    return (f"topics.id:{'|'.join(spec.topics)},title_and_abstract.search:{phrases},"
+            f"publication_year:>{spec.year_min - 1},cited_by_count:>{spec.cited_min - 1}")
+
+
+class JobCapped(RuntimeError):
+    pass
+
+
+class JobPaused(RuntimeError):
+    pass
+
+
+@dataclass
+class BulkIngest:
+    jobs: JobStore
+    store: Store
+    registry: DocRegistry
+    raw: RawStore
+    embedder: DocumentEmbedder
+    openalex: OpenAlexClient
+    fetcher: LegitFetcher
+    config: IngestConfig
+    gpu: bool = True
+    _oa_charged: int = 0
+    window_seq: int = 0
+    stats: Counter = field(default_factory=Counter)
+
+    # ------------------------------------------------------------------ spend
+
+    def _charge_openalex(self, job_id: str) -> None:
+        new = self.openalex.requests - self._oa_charged
+        if new:
+            self.jobs.add_spend(job_id, openalex=new * self.config.rates.openalex_usd_per_request)
+            self._oa_charged = self.openalex.requests
+
+    def _check(self, job_id: str, next_cost: float = 0.0) -> None:
+        status = self.jobs.status(job_id)
+        if status == "paused":
+            raise JobPaused(job_id)
+        s = self.jobs.summary(job_id)
+        if s and s.spend.total_usd + next_cost > s.spend.cap_usd:
+            raise JobCapped(f"spent ${s.spend.total_usd:.2f} of ${s.spend.cap_usd:.2f}")
+
+    # ------------------------------------------------------------------ phases
+
+    async def select_core(self, job_id: str, spec: PilotSpec) -> int:
+        if self.jobs.papers(job_id, hop=0, limit=1):
+            return 0
+        self.jobs.set(job_id, phase="core")
+        metas = await self.openalex.search(core_filter(spec), max_results=spec.max_core)
+        self._charge_openalex(job_id)
+        n = self.jobs.add_papers(job_id, 0, [(m["openalex_id"], m, 0) for m in metas])
+        for p in self.jobs.papers(job_id, hop=0, states=("discovered",), limit=10**7):
+            self.jobs.mark(job_id, p["openalex_id"], "kept")
+        return n
+
+    async def expand(self, job_id: str, hop: int, rule: PruneRule) -> tuple[int, int]:
+        """Add hop ``hop`` from the references of every kept paper at ``hop - 1``; prune; return (kept, pruned)."""
+        self.jobs.set(job_id, phase=f"hop{hop}")
+        parents = self.jobs.papers(job_id, hop=hop - 1, states=("kept", "stored", "wanted"), limit=10**7)
+        known = self.jobs.known_ids(job_id)
+        counts: Counter = Counter()
+        for p in parents:
+            counts.update(set(p["meta"].get("refs") or []))
+        todo = [oid for oid in counts if oid not in known]
+        kept = pruned = 0
+        for i in range(0, len(todo), 500):
+            self._check(job_id)
+            metas = await self.openalex.works(todo[i:i + 500])
+            self._charge_openalex(job_id)
+            self.jobs.add_papers(job_id, hop, [(m["openalex_id"], m, counts[m["openalex_id"]]) for m in metas])
+            for m in metas:
+                ok, reason = keep(m, counts[m["openalex_id"]], rule)
+                self.jobs.mark(job_id, m["openalex_id"], "kept" if ok else "pruned", error=None if ok else reason)
+                kept += ok
+                pruned += not ok
+        return kept, pruned
+
+    async def ingest_kept(self, job_id: str, corpus: str) -> None:
+        self.jobs.set(job_id, phase="fetch")
+        win = self.config.batching.window_papers
+        while True:
+            self._check(job_id)
+            batch = self.jobs.papers(job_id, states=("kept",), limit=win)
+            if not batch:
+                return
+            await self._window(job_id, corpus, batch)
+
+    async def _window(self, job_id: str, corpus: str, papers: list[dict[str, Any]]) -> None:
+        sem = asyncio.Semaphore(self.config.batching.fetch_concurrency)
+
+        async def fetch(p: dict[str, Any]) -> Fetched | None:
+            async with sem:
+                return await self.fetcher.fetch(p["meta"])
+
+        work: list[tuple[dict[str, Any], Fetched | None]] = []
+        for p in papers:
+            dup = self.registry.find_by_doi(corpus, p["meta"].get("doi"))
+            if dup and dup != f"openalex:{p['openalex_id']}":
+                self.jobs.mark(job_id, p["openalex_id"], "duplicate", error=f"already indexed as {dup}")
+                continue
+            work.append((p, None))
+        fetched = await asyncio.gather(*(fetch(p) for p, _ in work))
+        work = [(p, f) for (p, _), f in zip(work, fetched, strict=True)]
+
+        docs: list[tuple[dict[str, Any], Fetched | None, Any, list[tuple[int | None, str]]]] = []
+        for p, f in work:
+            m = p["meta"]
+            chunks: list[tuple[int | None, str]] = []
+            raw = None
+            if f is not None:
+                try:
+                    pages = await asyncio.to_thread(pdf_pages, f.data)
+                    chunks = [(pg.page, c) for pg in pages for c in chunk_words(pg.text)]
+                    chunks = chunks[: self.config.batching.max_chunks_per_doc]
+                except Exception as exc:  # noqa: BLE001 - a broken PDF must not stop the window
+                    self.jobs.mark(job_id, p["openalex_id"], "kept", error=f"pdf unreadable: {exc}"[:300])
+                    chunks = []
+                if chunks:
+                    raw = await self.raw.put(f.data, f.content_type)
+            docs.append((p, f if chunks else None, raw, chunks))
+
+        texts: list[str] = []
+        for p, _, _, chunks in docs:
+            m = p["meta"]
+            texts.append(f"{m['title']}\n\n{m.get('abstract') or ''}".strip())
+            texts.extend(c for _, c in chunks)
+        rate = self.config.rates.modal_gpu_usd_per_second if self.gpu else self.config.rates.modal_cpu_usd_per_second
+        est_seconds = len(texts) / (250.0 if self.gpu else 1.2)
+        self._check(job_id, est_seconds * rate)
+        t0 = time.monotonic()
+        vectors = await self.embedder.embed_documents(texts) if texts else []
+        seconds = time.monotonic() - t0
+        self.jobs.add_spend(job_id, modal=seconds * rate)
+        self.stats["embed_seconds"] += seconds
+        self.stats["texts"] += len(texts)
+
+        vec = iter(vectors)
+        parquet_rows: list[dict[str, Any]] = []
+        written_bytes = 0
+        for p, f, raw, chunks in docs:
+            m = p["meta"]
+            doc_id = f"openalex:{p['openalex_id']}"
+            license_ = (f.license if f else None) or m.get("license") or "unknown"
+            common = dict(title=m["title"][:1000], year=m.get("year"), doi=m.get("doi"), url=m.get("landing_url"),
+                          authors=m.get("authors") or [], cited_by=m.get("cited_by"), kind="bulk",
+                          license=license_, file=raw.key if raw else None, extract_version="bulk-v1",
+                          shelf=m.get("field") or "unknown")
+            rows = [ItemRow(id=f"{doc_id}#a", modality="abstract", vector=next(vec),
+                            text=f"{m['title']}\n\n{m.get('abstract') or ''}".strip(), **common)]
+            rows += [ItemRow(id=f"{doc_id}#{n}", modality="chunk", vector=next(vec), text=t, page=pg, **common)
+                     for n, (pg, t) in enumerate(chunks)]
+            await self.store.upsert(AddItemsRequest(corpus=corpus, source_key=doc_id, rows=rows))
+            status = "indexed" if chunks else "wanted"
+            self.registry.upsert(
+                corpus, doc_id, hop=p["hop"], status=status, oa_status=m.get("oa_status"), openalex_id=p["openalex_id"],
+                venue=m.get("venue"), cited_by=m.get("cited_by"), cited_by_kept=p.get("parent_count") or 0,
+                source_url=f.url if f else None, abstract=m.get("abstract") or None,
+                **({"raw_key": raw.key, "raw_sha256": raw.sha256, "raw_size": raw.size,
+                    "raw_content_type": raw.content_type} if raw else {}),
+            )
+            self.jobs.mark(job_id, p["openalex_id"], "stored" if chunks else "wanted", rows=len(rows),
+                           fetched=1 if chunks else 0)
+            for r in rows:
+                d = r.model_dump(exclude_none=True)
+                written_bytes += len(r.text.encode()) + 768 * 4 + 200
+                parquet_rows.append({
+                    "id": d["id"], "key": doc_id, "modality": d["modality"], "vector": d["vector"], "text": d["text"],
+                    "title": d.get("title"), "doi": d.get("doi"), "year": d.get("year"), "hop": p["hop"],
+                    "license": d.get("license"), "file": d.get("file"), "page": d.get("page"),
+                })
+        self.jobs.add_spend(job_id, turbopuffer=written_bytes / 1e9 * self.config.rates.turbopuffer_usd_per_gb)
+        if parquet_rows:
+            self.window_seq += 1
+            await self._snapshot(job_id, corpus, parquet_rows)
+
+    async def _snapshot(self, job_id: str, corpus: str, rows: list[dict[str, Any]]) -> str:
+        table = pa.Table.from_pylist(rows, schema=PARQUET_SCHEMA)
+        buf = io.BytesIO()
+        pq.write_table(table, buf, compression="zstd")
+        ns = self.store.namespace_name(corpus)
+        key = f"vectors/{ns}/{job_id}/{int(time.time() * 1000):013d}-{self.window_seq:06d}.parquet"
+        await self.raw.put_at(key, buf.getvalue(), "application/vnd.apache.parquet")
+        return key
+
+    # ------------------------------------------------------------------ run
+
+    async def run(self, job_id: str) -> str:
+        s = self.jobs.summary(job_id)
+        assert s is not None
+        spec = PilotSpec.model_validate(s.params.get("spec") or self.config.pilot.model_dump())
+        rule = PruneRule(core_topics=spec.topics)
+        self.jobs.set(job_id, status="running", last_error=None)
+        try:
+            await self.select_core(job_id, spec)
+            await self.ingest_kept(job_id, s.corpus)  # core first: usable before hop 1 lands
+            for hop in range(1, spec.hops + 1):
+                if not self.jobs.papers(job_id, hop=hop, limit=1):
+                    await self.expand(job_id, hop, rule)
+                await self.ingest_kept(job_id, s.corpus)
+            self.jobs.set(job_id, status="done", phase="done")
+        except JobPaused:
+            self.jobs.set(job_id, status="paused")
+        except JobCapped as exc:
+            self.jobs.set(job_id, status="capped", last_error=str(exc))
+        except OpenAlexBudget as exc:
+            self.jobs.set(job_id, status="paused", last_error=f"OpenAlex daily budget reached ({exc}); resume later "
+                          "or set OPENALEX_API_KEY")
+        except Exception as exc:
+            self.jobs.set(job_id, status="failed", last_error=f"{type(exc).__name__}: {exc}"[:1000])
+            raise
+        finally:
+            self._charge_openalex(job_id)
+        return self.jobs.status(job_id) or "unknown"
+
+
+PARQUET_SCHEMA = pa.schema([
+    ("id", pa.string()), ("key", pa.string()), ("modality", pa.string()), ("vector", pa.list_(pa.float32(), 768)),
+    ("text", pa.string()), ("title", pa.string()), ("doi", pa.string()), ("year", pa.int32()), ("hop", pa.int32()),
+    ("license", pa.string()), ("file", pa.string()), ("page", pa.int32()),
+])

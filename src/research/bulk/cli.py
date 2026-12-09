@@ -1,0 +1,114 @@
+"""``research-bulk``: create, run, and inspect bulk-ingest jobs.
+
+    research-bulk start --name pilot --corpus energy-grid --cap 50 --hops 1   # creates a queued job
+    research-bulk worker                                                       # runs queued jobs, resumes paused
+    research-bulk status [JOB_ID]
+    research-bulk pause JOB_ID | resume JOB_ID
+
+Run with the service env file: ``deploy/run-with-env.sh ~/.config/research/service.env -- research-bulk worker``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+
+import httpx
+
+from research.bulk.fetch import USER_AGENT, LegitFetcher
+from research.bulk.jobs import JobStore
+from research.bulk.openalex import OpenAlexClient
+from research.bulk.pipeline import BulkIngest, IngestConfig
+from research.bulk.rawstore import raw_store_from_settings
+from research.config import Settings
+from research.embedder import HttpEmbedder
+from research.runtime import build_store
+
+log = logging.getLogger("research.bulk")
+
+
+def job_store(settings: Settings) -> JobStore:
+    return JobStore(settings.state_dir / "ingest.sqlite")
+
+
+async def build(settings: Settings, config: IngestConfig) -> tuple[BulkIngest, httpx.AsyncClient]:
+    store = build_store(settings)
+    url = settings.embedder_bulk_url or settings.embedder_url
+    if not url:
+        raise SystemExit("EMBEDDER_BULK_URL or EMBEDDER_URL is required")
+    token = settings.embedder_token.get_secret_value() if settings.embedder_token else None
+    embedder = HttpEmbedder(url, token=token, batch_size=config.batching.embed_batch)
+    http = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=httpx.Timeout(60.0, connect=15.0))
+    key = settings.openalex_api_key.get_secret_value() if settings.openalex_api_key else None
+    openalex = OpenAlexClient(mailto=settings.discovery_contact_email or "illya@alphainertia.com", api_key=key)
+    assert store.registry is not None
+    ingest = BulkIngest(
+        jobs=job_store(settings), store=store, registry=store.registry,  # type: ignore[arg-type]
+        raw=raw_store_from_settings(settings), embedder=embedder, openalex=openalex,
+        fetcher=LegitFetcher(client=http), config=config, gpu=bool(settings.embedder_bulk_url),
+    )
+    return ingest, http
+
+
+async def worker(settings: Settings, config: IngestConfig, once: bool = False) -> None:
+    ingest, http = await build(settings, config)
+    try:
+        while True:
+            runnable = [j for j in ingest.jobs.list_jobs() if j.status in ("queued", "running")]
+            for job in runnable:
+                log.info("running job %s (%s)", job.job_id, job.name)
+                status = await ingest.run(job.job_id)
+                log.info("job %s -> %s", job.job_id, status)
+            if once:
+                return
+            await asyncio.sleep(15)
+    finally:
+        await http.aclose()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    st = sub.add_parser("start")
+    st.add_argument("--name", required=True)
+    st.add_argument("--corpus", default="energy-grid")
+    st.add_argument("--cap", type=float, default=None)
+    st.add_argument("--hops", type=int, default=None)
+    st.add_argument("--max-core", type=int, default=None)
+    w = sub.add_parser("worker")
+    w.add_argument("--once", action="store_true")
+    s = sub.add_parser("status")
+    s.add_argument("job_id", nargs="?")
+    for name in ("pause", "resume"):
+        sub.add_parser(name).add_argument("job_id")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = Settings.from_env()
+    config = IngestConfig.load()
+    jobs = job_store(settings)
+    match args.cmd:
+        case "start":
+            spec = config.pilot.model_copy(update={k: v for k, v in (("hops", args.hops), ("max_core", args.max_core))
+                                                   if v is not None})
+            job_id = jobs.create(args.name, args.corpus, {"spec": spec.model_dump()},
+                                 args.cap if args.cap is not None else config.caps.job_usd_default)
+            print(job_id)
+        case "worker":
+            asyncio.run(worker(settings, config, once=args.once))
+        case "status":
+            out = [jobs.summary(args.job_id)] if args.job_id else jobs.list_jobs()
+            print(json.dumps([j.model_dump() for j in out if j], indent=1))
+        case "pause":
+            jobs.set(args.job_id, status="paused")
+        case "resume":
+            jobs.set(args.job_id, status="queued", last_error=None)
+        case _:
+            parser.print_help()
+            sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

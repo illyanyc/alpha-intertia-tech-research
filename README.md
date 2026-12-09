@@ -194,3 +194,17 @@ bot token. Daily digest: `state/autonomy/digests/`. Setup: docs/setup-guide.md, 
 modeling plan, Lean target, product spec, kill criteria). The dashboard lists them as presets.
 The first one is `epochs/grid-stability-001.toml`: stability certificates for flexible AI
 data-center loads, on the `energy-grid` corpus (namespace `energy-grid`).
+
+## Bulk ingest and the Library
+
+`research-bulk start --name pilot --corpus energy-grid --cap 50 --hops 1` queues a job; `research-bulk worker`
+runs it: an OpenAlex core set, citation expansion by hop with pruning, full text from legitimate sources only
+(open-access locations, arXiv, PMC, CORE, repositories, OSTI and regulator sites; never shadow libraries;
+robots.txt honoured), raw PDFs content-addressed in the private bucket (`RAW_STORE=s3`), chunks embedded on the
+Modal GPU endpoint (`EMBEDDER_BULK_URL`), rows written to Turbopuffer, and every batch snapshotted as Parquet
+under `vectors/<namespace>/<job>/`. Paywalled papers get an abstract row and a place in the wanted queue.
+Spend is charged against `config/ingest.toml`, separate from epoch caps. Jobs are resumable.
+
+Read API for the dashboard Library page: `GET /library/documents`, `GET /library/documents/{doc_id}`,
+`GET /library/documents/{doc_id}/raw`, `GET /ingest/jobs[/{id}]`, `POST /ingest/jobs/{id}/pause|resume`,
+`GET /ingest/wanted`. Plan: `plans/corpus-expansion.plan.md` in the project store.

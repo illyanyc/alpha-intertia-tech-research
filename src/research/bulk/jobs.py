@@ -1,0 +1,195 @@
+"""Resumable bulk-ingest jobs: one SQLite file, a job table and a per-paper state machine.
+
+Paper states: discovered -> kept | pruned -> stored | wanted | failed (| duplicate). Every step is keyed by
+the OpenAlex id and is idempotent, so a crashed or paused job continues where it stopped. Dedupe: the
+OpenAlex id is the primary key per job; DOIs already in the document registry are marked duplicate; raw
+bytes are content-addressed in the raw store.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+JobStatus = Literal["queued", "running", "paused", "done", "failed", "capped"]
+PAPER_STATES = ("discovered", "kept", "pruned", "stored", "wanted", "failed", "duplicate")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    job_id TEXT PRIMARY KEY, name TEXT, corpus TEXT, status TEXT, phase TEXT, params TEXT,
+    started_at TEXT, updated_at TEXT, last_error TEXT,
+    modal_usd REAL DEFAULT 0, turbopuffer_usd REAL DEFAULT 0, openalex_usd REAL DEFAULT 0, cap_usd REAL
+);
+CREATE TABLE IF NOT EXISTS papers (
+    job_id TEXT NOT NULL, openalex_id TEXT NOT NULL, hop INTEGER NOT NULL, state TEXT NOT NULL,
+    doi TEXT, parent_count INTEGER DEFAULT 0, meta TEXT, error TEXT, rows INTEGER DEFAULT 0,
+    fetched INTEGER DEFAULT 0, updated_at TEXT,
+    PRIMARY KEY (job_id, openalex_id)
+);
+CREATE INDEX IF NOT EXISTS papers_state ON papers (job_id, hop, state);
+"""
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+class HopCounts(BaseModel):
+    discovered: int = 0
+    kept: int = 0
+    pruned: int = 0
+    fetched: int = 0
+    wanted: int = 0
+    embedded: int = 0
+    stored: int = 0
+    failed: int = 0
+    duplicate: int = 0
+
+
+class JobSpend(BaseModel):
+    modal_usd: float = 0.0
+    turbopuffer_usd: float = 0.0
+    openalex_usd: float = 0.0
+    total_usd: float = 0.0
+    cap_usd: float = 0.0
+
+
+class JobSummary(BaseModel):
+    job_id: str
+    name: str
+    corpus: str
+    status: JobStatus
+    phase: str
+    counts: dict[str, HopCounts] = Field(default_factory=dict)
+    spend: JobSpend = Field(default_factory=JobSpend)
+    params: dict[str, Any] = Field(default_factory=dict)
+    started_at: str | None = None
+    updated_at: str | None = None
+    last_error: str | None = None
+
+
+class JobStore:
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(path, check_same_thread=False, timeout=30)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.Lock()
+        with self._lock:
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.executescript(_SCHEMA)
+            self._db.commit()
+
+    def close(self) -> None:
+        self._db.close()
+
+    def _exec(self, sql: str, args: tuple | list = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            rows = self._db.execute(sql, args).fetchall()
+            self._db.commit()
+        return rows
+
+    # ------------------------------------------------------------------ jobs
+
+    def create(self, name: str, corpus: str, params: dict[str, Any], cap_usd: float) -> str:
+        job_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
+        self._exec("INSERT INTO jobs (job_id, name, corpus, status, phase, params, started_at, updated_at, cap_usd) "
+                   "VALUES (?, ?, ?, 'queued', 'core', ?, ?, ?, ?)",
+                   (job_id, name, corpus, json.dumps(params), now(), now(), cap_usd))
+        return job_id
+
+    def set(self, job_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self._exec(f"UPDATE jobs SET {sets}, updated_at = ? WHERE job_id = ?",  # noqa: S608
+                   [*fields.values(), now(), job_id])
+
+    def add_spend(self, job_id: str, *, modal: float = 0.0, turbopuffer: float = 0.0, openalex: float = 0.0) -> None:
+        self._exec("UPDATE jobs SET modal_usd = modal_usd + ?, turbopuffer_usd = turbopuffer_usd + ?, "
+                   "openalex_usd = openalex_usd + ?, updated_at = ? WHERE job_id = ?",
+                   (modal, turbopuffer, openalex, now(), job_id))
+
+    def status(self, job_id: str) -> str | None:
+        rows = self._exec("SELECT status FROM jobs WHERE job_id = ?", (job_id,))
+        return rows[0]["status"] if rows else None
+
+    def summary(self, job_id: str) -> JobSummary | None:
+        rows = self._exec("SELECT * FROM jobs WHERE job_id = ?", (job_id,))
+        if not rows:
+            return None
+        j = dict(rows[0])
+        counts: dict[str, HopCounts] = {}
+        for r in self._exec("SELECT hop, state, COUNT(*) AS n, SUM(fetched) AS f, "
+                            "SUM(CASE WHEN rows > 0 THEN 1 ELSE 0 END) AS e "
+                            "FROM papers WHERE job_id = ? GROUP BY hop, state", (job_id,)):
+            c = counts.setdefault(str(r["hop"]), HopCounts())
+            c.discovered += r["n"]
+            if r["state"] in ("kept", "stored", "wanted", "failed", "duplicate"):
+                c.kept += r["n"]
+            if r["state"] in PAPER_STATES and r["state"] not in ("discovered", "kept"):
+                setattr(c, r["state"], getattr(c, r["state"]) + r["n"])
+            c.fetched += r["f"] or 0
+            c.embedded += r["e"] or 0
+        total = (j["modal_usd"] or 0) + (j["turbopuffer_usd"] or 0) + (j["openalex_usd"] or 0)
+        return JobSummary(
+            job_id=j["job_id"], name=j["name"], corpus=j["corpus"], status=j["status"], phase=j["phase"],
+            counts=counts, params=json.loads(j["params"] or "{}"),
+            spend=JobSpend(modal_usd=round(j["modal_usd"] or 0, 4), turbopuffer_usd=round(j["turbopuffer_usd"] or 0, 4),
+                           openalex_usd=round(j["openalex_usd"] or 0, 4), total_usd=round(total, 4),
+                           cap_usd=j["cap_usd"] or 0),
+            started_at=j["started_at"], updated_at=j["updated_at"], last_error=j["last_error"],
+        )
+
+    def list_jobs(self, limit: int = 50) -> list[JobSummary]:
+        ids = [r["job_id"] for r in self._exec("SELECT job_id FROM jobs ORDER BY started_at DESC LIMIT ?", (limit,))]
+        return [s for s in (self.summary(i) for i in ids) if s]
+
+    # ------------------------------------------------------------------ papers
+
+    def add_papers(self, job_id: str, hop: int, items: list[tuple[str, dict[str, Any], int]]) -> int:
+        """(openalex_id, meta, parent_count). Existing ids keep their state; parent counts are maxed."""
+        with self._lock:
+            before = self._db.total_changes
+            self._db.executemany(
+                "INSERT INTO papers (job_id, openalex_id, hop, state, doi, parent_count, meta, updated_at) "
+                "VALUES (?, ?, ?, 'discovered', ?, ?, ?, ?) ON CONFLICT (job_id, openalex_id) DO UPDATE SET "
+                "parent_count = MAX(parent_count, excluded.parent_count)",
+                [(job_id, oid, hop, (m.get("doi") or None), pc, json.dumps(m), now()) for oid, m, pc in items])
+            self._db.commit()
+            return self._db.total_changes - before
+
+    def has(self, job_id: str, openalex_id: str) -> bool:
+        return bool(self._exec("SELECT 1 FROM papers WHERE job_id = ? AND openalex_id = ?", (job_id, openalex_id)))
+
+    def known_ids(self, job_id: str) -> set[str]:
+        return {r[0] for r in self._exec("SELECT openalex_id FROM papers WHERE job_id = ?", (job_id,))}
+
+    def papers(self, job_id: str, *, hop: int | None = None, states: tuple[str, ...] = (), limit: int = 1000
+               ) -> list[dict[str, Any]]:
+        where, args = ["job_id = ?"], [job_id]
+        if hop is not None:
+            where.append("hop = ?")
+            args.append(hop)
+        if states:
+            where.append(f"state IN ({', '.join('?' for _ in states)})")
+            args += list(states)
+        rows = self._exec(f"SELECT * FROM papers WHERE {' AND '.join(where)} ORDER BY openalex_id LIMIT ?",  # noqa: S608
+                          [*args, limit])
+        return [{**dict(r), "meta": json.loads(r["meta"] or "{}")} for r in rows]
+
+    def mark(self, job_id: str, openalex_id: str, state: str, **fields: Any) -> None:
+        assert state in PAPER_STATES, state
+        extra = "".join(f", {k} = ?" for k in fields)
+        self._exec(f"UPDATE papers SET state = ?{extra}, updated_at = ? WHERE job_id = ? AND openalex_id = ?",  # noqa: S608
+                   [state, *fields.values(), now(), job_id, openalex_id])
+
+    def update_meta(self, job_id: str, openalex_id: str, meta: dict[str, Any]) -> None:
+        self._exec("UPDATE papers SET meta = ?, doi = ?, updated_at = ? WHERE job_id = ? AND openalex_id = ?",
+                   (json.dumps(meta), meta.get("doi"), now(), job_id, openalex_id))

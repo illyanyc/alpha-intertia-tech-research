@@ -13,6 +13,8 @@ dependencies = [
     "anthropic>=2.18,<3",
     "pypdf>=6,<7",
     "asyncpg>=0.31",
+    "boto3>=1.35,<2",
+    "pyarrow>=18,<23",
 ]
 
 [project.scripts]
@@ -23,6 +25,7 @@ research-evals = "research.evals:main"
 research-lean-batch = "research.lab.lean_batch_cli:main"
 research-discover = "research.discovery.cli:main"
 research-seed-ingest = "research.seed_ingest:main"
+research-bulk = "research.bulk.cli:main"
 research-developer = "research.selfdev.developer:main"
 research-scheduler = "research.selfdev.scheduler:main"
 

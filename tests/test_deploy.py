@@ -156,7 +156,9 @@ def test_modal_embedder_app_contract(tmp_path):
     py_compile.compile(str(path), cfile=str(tmp_path / "e.pyc"), doraise=True)
     src = path.read_text()
     assert "from __future__ import annotations" not in src  # FastAPI must resolve the local request model
-    assert "min_containers=0" in src and "gpu=" not in src
+    assert src.count("min_containers=0") == 2  # both endpoints scale to zero
+    cpu_cls = src[src.index("class Embedder(_EmbedderBase)") - 300: src.index("class Embedder(_EmbedderBase)")]
+    assert "gpu=" not in cpu_cls and 'gpu="L4"' in src
     assert 'Secret.from_name("research-embedder")' in src and "compare_digest" in src
     assert '"search_query: "' in src and '"search_document: "' in src
     assert "nomic-embed-text-v1.5" in src and "nomic-embed-vision-v1.5" in src

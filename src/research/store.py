@@ -62,6 +62,12 @@ class NamespaceLike(Protocol):
     async def hint_cache_warm(self, **kwargs: Any) -> Any: ...
 
 
+class DocumentSink(Protocol):
+    """The document registry, notified of every source written (see ``research.bulk.registry``)."""
+
+    def record_upsert(self, corpus: str, source_key: str, rows: list[dict[str, Any]]) -> None: ...
+
+
 class NamespaceFactory(Protocol):
     """``AsyncTurbopuffer`` satisfies this: ``client.namespace(name)``."""
 
@@ -186,10 +192,12 @@ class Store:
         embedder: Embedder | None = None,
         *,
         namespace_prefix: str = "",
+        registry: DocumentSink | None = None,
     ) -> None:
         self._client = client
         self._embedder = embedder
         self._prefix = namespace_prefix
+        self.registry = registry
 
     # ------------------------------------------------------------------ namespaces
 
@@ -245,11 +253,21 @@ class Store:
         ids = [r["id"] for r in rows]
         # After the upserts land, so a crash mid-add leaves old plus new rows and a retry completes.
         await ns.write(delete_by_filter=("And", [("key", "Eq", req.source_key), ("id", "NotIn", ids)]))
+        if self.registry is not None:
+            await asyncio.to_thread(self.registry.record_upsert, req.corpus, req.source_key, rows)
         return AddItemsResponse(
             corpus=req.corpus, namespace=self.namespace_name(req.corpus), ids=ids, batches=len(batches)
         )
 
     # ------------------------------------------------------------------ reads
+
+    async def chunks(self, corpus: Corpus, key: str, *, include_vectors: bool = False,
+                     limit: int = 1000) -> list[dict[str, Any]]:
+        """Every row of one source, in id order (abstract first, then chunks)."""
+        kw: dict[str, Any] = {"include_attributes": True} if include_vectors else {"exclude_attributes": ["vector"]}
+        resp = await read(self.ns(corpus), "query", filters=("key", "Eq", key), rank_by=("id", "asc"),
+                          top_k=limit, **kw)
+        return rows_of(resp)
 
     async def has_rows(self, corpus: Corpus) -> bool:
         resp = await read(self.ns(corpus), "query", rank_by=("id", "asc"), top_k=1, include_attributes=["id"])

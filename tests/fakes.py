@@ -103,7 +103,9 @@ class FakeNamespace:
         else:
             field, direction = rank_by
             out = sorted(rows, key=lambda r: r.get(field) or "", reverse=direction == "desc")
-        return {"rows": out[: q.get("top_k", 10)]}
+        excluded = set(q.get("exclude_attributes") or [])
+        out = [{k: v for k, v in r.items() if k not in excluded} for r in out[: q.get("top_k", 10)]]
+        return {"rows": out}
 
     async def query(self, **kw: Any) -> dict[str, Any]:
         return self._query(kw)

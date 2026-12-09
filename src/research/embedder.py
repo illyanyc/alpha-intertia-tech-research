@@ -39,7 +39,9 @@ class HttpEmbedder:
         token: str | None = None,
         timeout: float = QUERY_TIMEOUT_S,
         client: httpx.AsyncClient | None = None,
+        batch_size: int = DOCUMENT_BATCH,
     ):
+        self.batch_size = batch_size
         self._url = base_url.rstrip("/") + "/embed"
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         # Modal answers a request that runs past 150 s with a 303 to a same-host result URL; follow it.
@@ -63,8 +65,8 @@ class HttpEmbedder:
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """``search_document:`` vectors, in batches the embedder accepts."""
         out: list[list[float]] = []
-        for i in range(0, len(texts), DOCUMENT_BATCH):
-            out.extend(await self._embed(texts[i:i + DOCUMENT_BATCH], "document", DOCUMENT_TIMEOUT_S))
+        for i in range(0, len(texts), self.batch_size):
+            out.extend(await self._embed(texts[i:i + self.batch_size], "document", DOCUMENT_TIMEOUT_S))
         return out
 
     async def aclose(self) -> None:
