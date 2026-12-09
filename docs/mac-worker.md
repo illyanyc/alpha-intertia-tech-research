@@ -77,6 +77,7 @@ for a new code. Flags:
 
 - `--reregister`: get a new token even though the current one works.
 - `--name`, `--url`: skip the prompts.
+- `--code-stdin` (with `--name` and `--url`): read the registration code from stdin, for a run over SSH with no terminal.
 - `--uninstall`: stop and remove the agents, revoke the token on the control plane, delete it from
   the keychain, and remove `worker.json`. The checkout and venvs are kept.
 

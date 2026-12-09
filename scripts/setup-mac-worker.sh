@@ -4,7 +4,7 @@
 # that is already in place, and a working registration is kept.
 #
 #   scripts/setup-mac-worker.sh [--name NAME] [--url URL] [--with-lean] [--skip-sandbox-libs]
-#                               [--reregister] [--no-start] [--uninstall]
+#                               [--reregister] [--code-stdin] [--no-start] [--uninstall]
 #
 #   1. Homebrew, uv, Python 3.14 (and 3.12 for the sandbox), Tailscale (asks you to `tailscale up`)
 #   2. uv sync; the sandbox's Python 3.12 venv; optional Lean + Mathlib (--with-lean, several GB)
@@ -15,6 +15,8 @@
 #      updater (fast-forwards to GitHub main every 5 minutes, runs the tests, restarts)
 #   5. prints a status check
 #
+# Non-interactive (e.g. over SSH): pass --name and --url, and pipe the code with --code-stdin:
+#   echo "$CODE" | scripts/setup-mac-worker.sh --name mac-mini --url https://... --code-stdin
 # --uninstall stops and removes the three agents, revokes the token on the control plane, deletes it
 # from the keychain, and removes ~/.config/research/worker.json. The checkout and venvs stay.
 set -euo pipefail
@@ -28,9 +30,9 @@ SANDBOX_VENV="$BASE/sandbox-venv"
 ELAN_HOME_DIR="${ELAN_HOME:-$HOME/.elan}"
 DEFAULT_URL="https://research-agent.tail726efa.ts.net"
 AGENTS="worker sandbox updater"
-NAME="" URL="" WITH_LEAN=0 SKIP_SANDBOX_LIBS=0 REREGISTER=0 START=1 UNINSTALL=0
+NAME="" URL="" WITH_LEAN=0 SKIP_SANDBOX_LIBS=0 REREGISTER=0 START=1 UNINSTALL=0 CODE_STDIN=0
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) NAME="${2:?--name needs a value}"; shift ;;
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
     --with-lean) WITH_LEAN=1 ;;
     --skip-sandbox-libs) SKIP_SANDBOX_LIBS=1 ;;
     --reregister) REREGISTER=1 ;;
+    --code-stdin) CODE_STDIN=1 ;;
     --no-start) START=0 ;;
     --uninstall) UNINSTALL=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -55,6 +58,13 @@ ask() {  # ask VAR "prompt" default
 }
 
 [ "$(uname -s)" = Darwin ] || die "setup-mac-worker.sh is for macOS (launchd, sandbox-exec, keychain)."
+CODE=""
+if [ "$CODE_STDIN" = 1 ]; then
+  # Read the one-time code first: installers below would otherwise consume stdin.
+  IFS= read -r CODE || true
+  exec </dev/null
+  if [ "$UNINSTALL" = 0 ] && { [ -z "$NAME" ] || [ -z "$URL" ]; }; then die "--code-stdin needs --name and --url"; fi
+fi
 UID_NUM="$(id -u)"
 LAUNCH_DIR="$HOME/Library/LaunchAgents"
 label() { echo "com.alphainertia.research.$1"; }
@@ -112,7 +122,7 @@ fi
 ts_running() { "$TS" status --json 2>/dev/null | grep -q '"BackendState": *"Running"'; }
 if ! ts_running; then
   echo "This Mac is not on the tailnet. Log in with the same Tailscale account as the droplet."
-  "$TS" up || true
+  [ "$CODE_STDIN" = 1 ] || "$TS" up || true
   for _ in $(seq 1 30); do ts_running && break; sleep 2; done
   ts_running || die "Tailscale is not connected. Run: $TS up   then run this script again."
 fi
@@ -156,7 +166,11 @@ reg_args=(--config "$CONFIG" register --url "$URL" --name "$NAME" --app-dir "$AP
           --state-dir "$APP_DIR/state/worker" --sandbox-root "$SANDBOX_ROOT")
 [ -n "$LEAN_FLAG" ] && reg_args+=("$LEAN_FLAG")
 [ "$REREGISTER" = 1 ] && reg_args+=(--force)
-"$APP_DIR/.venv/bin/research-worker" "${reg_args[@]}" </dev/tty
+if [ "$CODE_STDIN" = 1 ]; then
+  printf '%s\n' "$CODE" | "$APP_DIR/.venv/bin/research-worker" "${reg_args[@]}"
+else
+  "$APP_DIR/.venv/bin/research-worker" "${reg_args[@]}" </dev/tty
+fi
 
 say "launchd agents"
 mkdir -p "$LAUNCH_DIR"

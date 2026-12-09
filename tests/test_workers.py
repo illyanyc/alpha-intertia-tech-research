@@ -357,7 +357,7 @@ SETUP = ROOT / "scripts" / "setup-mac-worker.sh"
 def test_setup_script_parses_and_documents_its_flags():
     subprocess.run(["bash", "-n", str(SETUP)], check=True)
     out = subprocess.run(["bash", str(SETUP), "--help"], capture_output=True, text=True, check=True).stdout
-    for flag in ("--uninstall", "--with-lean", "--name", "--url", "--reregister"):
+    for flag in ("--uninstall", "--with-lean", "--name", "--url", "--reregister", "--code-stdin"):
         assert flag in out
     bad = subprocess.run(["bash", str(SETUP), "--bogus"], capture_output=True, text=True)
     assert bad.returncode == 2
