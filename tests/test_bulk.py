@@ -524,6 +524,24 @@ async def test_openalex_burst_429_is_retried_and_cost_comes_from_the_header(monk
     assert len(out) == 1 and calls["n"] == 2 and oa.spent_usd == pytest.approx(0.001)
 
 
+async def test_openalex_per_second_429_without_budget_header_is_retried(monkeypatch):
+    calls = {"n": 0}
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr("research.bulk.openalex.asyncio.sleep", no_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            return httpx.Response(429, headers={"retry-after": "1"}, json={"reason": "broad_boolean_query"})
+        return httpx.Response(200, json={"meta": {}, "results": [work("W1", title="t")]})
+
+    oa = OpenAlexClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0)
+    assert len(await oa.search("x", max_results=5)) == 1 and calls["n"] == 3
+
+
 async def test_openalex_429_with_no_budget_left_raises_budget():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, headers={"x-ratelimit-remaining-usd": "0", "x-ratelimit-reset": "100"})

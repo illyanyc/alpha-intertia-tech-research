@@ -21,6 +21,7 @@ SELECT = ",".join([
     "primary_location", "type",
 ])
 IDS_PER_REQUEST = 100
+MAX_ATTEMPTS = 8
 USD_PER_REQUEST = 0.0001
 MAX_PAGED_RESULTS = 10_000  # OpenAlex's limit for page= paging; deeper needs cursor= and an API key
 
@@ -130,15 +131,17 @@ class OpenAlexClient:
             if wait > 0:
                 await asyncio.sleep(wait)
             self._last = time.monotonic()
-        for attempt in range(4):
+        for attempt in range(MAX_ATTEMPTS):
             resp = await self._client.get(f"{API}/{path}", params={**params, **self._params})
             self.requests += 1
             self.spent_usd += float(resp.headers.get("x-ratelimit-cost-usd") or 0) if resp.status_code == 200 else 0
             if resp.status_code == 429:
-                left = float(resp.headers.get("x-ratelimit-remaining-usd") or 0)
-                if left > 0.002 and attempt < 3:
-                    # a burst limit, not the daily budget: back off and retry
-                    await asyncio.sleep(min(float(resp.headers.get("retry-after") or 0) or 5 * 3 ** attempt, 60))
+                # Per-second limits (e.g. 1/s for searches with more than 5 boolean operators) send no budget
+                # header; only a reported remaining budget near zero means the daily budget is spent.
+                left = resp.headers.get("x-ratelimit-remaining-usd")
+                if (left is None or float(left) > 0.002) and attempt < MAX_ATTEMPTS - 1:
+                    retry_after = float(resp.headers.get("retry-after") or 0)
+                    await asyncio.sleep(min(retry_after + 0.2 if retry_after else 2 * 2 ** attempt, 60))
                     continue
                 raise OpenAlexBudget(resp.headers.get("x-ratelimit-reset", "") or "daily budget spent")
             if resp.status_code >= 500:

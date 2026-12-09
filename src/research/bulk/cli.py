@@ -113,6 +113,7 @@ def main() -> None:
     se.add_argument("job_id")
     se.add_argument("--cap", type=float, default=None)
     se.add_argument("--hops", type=int, default=None)
+    se.add_argument("--metadata-source", choices=("api", "snapshot"), default=None)
     sub.add_parser("backfill-registry")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -147,8 +148,10 @@ def main() -> None:
                 raise SystemExit("no such job")
             if args.cap is not None:
                 jobs.set(args.job_id, cap_usd=args.cap)
-            if args.hops is not None:
-                spec = {**(job.params.get("spec") or {}), "hops": args.hops}
+            updates = {k: v for k, v in (("hops", args.hops), ("metadata_source", args.metadata_source))
+                       if v is not None}
+            if updates:
+                spec = {**(job.params.get("spec") or config.pilot.model_dump()), **updates}
                 jobs.set(args.job_id, params=json.dumps({**job.params, "spec": spec}))
             print(json.dumps(jobs.summary(args.job_id).model_dump(include={"job_id", "status", "spend", "params"})))
         case "backfill-registry":
