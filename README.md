@@ -20,6 +20,12 @@ src/research/scratch.py    per-epoch SQLite scratch, exported into the record th
 src/research/memory.py     agent-memory namespace: one Lesson per epoch, read as hints
 src/research/agents/       research, solver, formalizer + Lean prover, modeling, engineering
 src/research/epoch.py      the handoff order and the one failure rule
+src/research/sandbox.py    job files (inbox/outbox); local-dir or SSH transport; the service never runs a kernel
+src/research/sandbox_worker.py  runs jobs in bubblewrap (Linux) or sandbox-exec (macOS): empty env, no network
+src/research/gates.py      Lean gate (locked statement, no sorry/axiom, #print axioms allowlist) and the
+                           blinded modeling gate (literal scan, rtol 1e-2 / atol 1e-9, perturbed rerun)
+sandbox/lean/              Lean project pinned to Mathlib v4.36.0 (prebuilt in the sandbox image)
+sandbox/requirements.txt   the sandbox's Python 3.12 kernel venv (NumPy, SciPy, QuTiP, Qiskit Aer, OMPython)
 prompts/                   HEADER.md (fixed rules) + one template per agent + VERSION
 config/                    prices.toml, caps.toml (both must be confirmed by Illya), models.toml
 ```

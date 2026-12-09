@@ -1,0 +1,9 @@
+# Sandbox kernel venv (Python 3.12), installed into the sandbox image only.
+# Never installed into the 3.14 service, and never given network access at run time.
+numpy>=1.26,<3
+scipy>=1.13,<2
+sympy>=1.13,<2
+qutip>=5.0,<6
+qiskit>=1.2,<3
+qiskit-aer>=0.15,<1
+OMPython>=3.5,<5
