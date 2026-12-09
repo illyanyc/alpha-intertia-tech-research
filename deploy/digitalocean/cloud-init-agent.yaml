@@ -20,7 +20,7 @@ write_files:
   - path: /etc/sudoers.d/research-restart
     permissions: "0440"
     content: |
-      research ALL=(root) NOPASSWD: /usr/bin/systemctl restart research-api, /usr/bin/systemctl restart research-reviewer, /usr/bin/systemctl restart research-scheduler
+      research ALL=(root) NOPASSWD: /usr/bin/systemctl restart research-api, /usr/bin/systemctl restart research-reviewer, /usr/bin/systemctl restart research-scheduler, /usr/bin/systemctl restart research-bulk
   - path: /etc/research/README
     content: |
       service.env  : root:root 0600. TURBOPUFFER_API_KEY, provider keys, RESEARCH_API_TOKEN, RESEARCH_REVIEWER_TOKEN,
