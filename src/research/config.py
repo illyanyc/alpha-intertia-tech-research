@@ -15,6 +15,7 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "TURBOPUFFER_API_KEY",
     "RESEARCH_API_TOKEN",
     "RESEARCH_REVIEWER_TOKEN",
+    "RESEARCH_DEVELOPER_TOKEN",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
@@ -32,6 +33,7 @@ class Settings(BaseModel):
     namespace_prefix: str = ""
     api_token: SecretStr | None = None
     reviewer_token: SecretStr | None = None
+    developer_token: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
@@ -54,6 +56,7 @@ class Settings(BaseModel):
             namespace_prefix=os.environ.get("TPUF_NAMESPACE_PREFIX", ""),
             api_token=secret("RESEARCH_API_TOKEN"),
             reviewer_token=secret("RESEARCH_REVIEWER_TOKEN"),
+            developer_token=secret("RESEARCH_DEVELOPER_TOKEN"),
             anthropic_api_key=secret("ANTHROPIC_API_KEY"),
             openai_api_key=secret("OPENAI_API_KEY"),
             gemini_api_key=secret("GEMINI_API_KEY"),

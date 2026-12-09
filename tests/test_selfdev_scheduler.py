@@ -1,0 +1,296 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from research.checks import CheckResult
+from research.epoch import EpochRecord, EpochSpec
+from research.evals import CaseResult, EvalReport
+from research.selfdev.bot import BotError, PRStatus, TrackedPR
+from research.selfdev.control import AutonomyStore
+from research.selfdev.developer import unified
+from research.selfdev.guard import evaluate, parse_unified_diff
+from research.selfdev.models import CheckpointRequest, CodeChange, CodeProposal
+from research.selfdev.regression import epoch_regressions
+from research.selfdev.scheduler import AutonomyConfig, Scheduler
+
+T0 = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+PHENOMENON = "grid resonance near the damping limit"
+PRESET = {"name": "grid-stability-001", "corpus": "energy-grid", "phenomenon": PHENOMENON}
+
+
+def rec(epoch_id, started, outcome="matched", failed=(), phenomenon=PHENOMENON, error=None):
+    checks = [CheckResult(name=n, passed=n not in failed) for n in ("Pack", "Refusal", "Lean", "Model")]
+    return EpochRecord(epoch_id=epoch_id, spec=EpochSpec(corpus="energy-grid", phenomenon=phenomenon),
+                       prompt_version=1, git_rev="abc", started_at=started, finished_at=started + timedelta(minutes=5),
+                       outcome=outcome, error=error, checks=checks)
+
+
+class FakeService:
+    def __init__(self):
+        self.recs = []
+        self.submitted = []
+        self.st = {"providers": ["anthropic"], "prices_confirmed": True, "epochs_today": 0,
+                   "caps": {"confirmed": True, "epoch_usd": 2, "day_usd": 10, "month_usd": 150, "epochs_per_day": 3},
+                   "spend": {"day_usd": 0.0, "month_usd": 0.0},
+                   "queue": {"paused": False, "running": None, "queued": 0}}
+
+    async def status(self):
+        return self.st
+
+    async def presets(self):
+        return [PRESET]
+
+    async def submit(self, spec):
+        self.submitted.append(spec)
+        return f"e{len(self.submitted)}"
+
+    async def records(self, limit=50):
+        return list(self.recs)
+
+
+class FakeBot:
+    def __init__(self, can_push=True):
+        self._can_push = can_push
+        self.opened, self.merged, self.closed, self.reverted = [], [], [], []
+        self.states = {}
+        self.deployed_shas = set()
+        self.revert_fails = False
+
+    @property
+    def can_push(self):
+        return self._can_push
+
+    async def open_pr(self, proposal):
+        pr = TrackedPR(number=100 + len(self.opened), url=f"https://gh/pr/{100 + len(self.opened)}",
+                       branch=proposal.branch, epoch_id=proposal.epoch_id, head_sha="h" * 40,
+                       title=f"selfdev: {proposal.summary}", files=[c.path for c in proposal.changes])
+        self.opened.append(pr)
+        return pr
+
+    async def status(self, pr):
+        return self.states.get(pr.number, PRStatus("pending", "waiting for: evals"))
+
+    async def merge(self, pr):
+        self.merged.append(pr.number)
+        return f"m{pr.number}".ljust(40, "0")
+
+    async def close(self, pr, reason):
+        self.closed.append((pr.number, reason))
+
+    async def revert(self, merge_sha, epoch_id, reason):
+        if self.revert_fails:
+            raise BotError("push rejected")
+        pr = TrackedPR(number=900 + len(self.reverted), url="https://gh/pr/revert",
+                       branch=f"selfdev/revert-{merge_sha[:12]}", epoch_id=epoch_id, head_sha="r" * 40,
+                       title="revert", revert=True, reverts_sha=merge_sha)
+        self.reverted.append((merge_sha, reason))
+        return pr
+
+    def deployed(self, sha):
+        return sha in self.deployed_shas
+
+
+class FakeDeveloper:
+    def __init__(self, actionable=True, checkpoints=()):
+        self.actionable, self.checkpoints, self.runs = actionable, list(checkpoints), []
+
+    async def run(self, epoch_id):
+        self.runs.append(epoch_id)
+        changes = [CodeChange(path="src/research/agents/solver.py", content="x = 1\n")] if self.actionable else []
+        verdict = None
+        if changes:
+            verdict = evaluate(parse_unified_diff(unified(changes[0].path, "x = 0\n", "x = 1\n")),
+                               f"selfdev/{epoch_id}")
+        return CodeProposal(epoch_id=epoch_id, branch=f"selfdev/{epoch_id}", base_rev="abc", summary="tune solver",
+                            rationale="r", changes=changes, diff="", verdict=verdict, checkpoints=self.checkpoints)
+
+
+class FakeEvals:
+    def __init__(self, reports):
+        self.reports = list(reports)
+
+    async def run(self, out):
+        report = self.reports.pop(0)
+        out.write_text(report.model_dump_json())
+        return report
+
+
+def make(tmp_path, *, automerge=True, can_push=True, developer=None, evals=None, **cfg):
+    store = AutonomyStore(tmp_path)
+    config = AutonomyConfig(automerge=automerge, research_every_hours=8, review_wait_minutes=0, nightly_eval=False,
+                            **cfg)
+    svc, bot, dev = FakeService(), FakeBot(can_push), developer or FakeDeveloper()
+    return Scheduler(config, store, svc, bot, dev, evals), svc, bot, dev, store
+
+
+async def test_epoch_is_submitted_when_due_and_caps_allow(tmp_path):
+    s, svc, *_ = make(tmp_path)
+    assert await s.tick(T0) == "running"
+    assert [x.config_name for x in svc.submitted] == ["grid-stability-001"]
+    await s.tick(T0 + timedelta(hours=1))
+    assert len(svc.submitted) == 1
+    svc.st["epochs_today"] = 3
+    await s.tick(T0 + timedelta(hours=9))
+    assert len(svc.submitted) == 1 and "epochs-per-day" in s.store.status()["notes"][0]
+    svc.st["epochs_today"], svc.st["spend"]["day_usd"] = 0, 10.0
+    await s.tick(T0 + timedelta(hours=10))
+    assert len(svc.submitted) == 1
+    svc.st["spend"]["day_usd"] = 0
+    await s.tick(T0 + timedelta(hours=11))
+    assert len(svc.submitted) == 2
+
+
+@pytest.mark.parametrize("control", [{"killed": True}, {"paused": True}])
+async def test_kill_and_pause_stop_new_work(tmp_path, control):
+    s, svc, bot, dev, store = make(tmp_path)
+    store.set_control(**control)
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    state = await s.tick(T0)
+    assert state == ("killed" if control.get("killed") else "paused")
+    assert svc.submitted == [] and dev.runs == [] and bot.opened == []
+
+
+async def test_full_cycle_merge_verify(tmp_path):
+    s, svc, bot, dev, store = make(tmp_path)
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s.tick(T0)
+    assert dev.runs == ["e0"] and len(bot.opened) == 1
+    pr = bot.opened[0]
+    bot.states[pr.number] = PRStatus("green", "all checks passed")
+    await s.tick(T0 + timedelta(minutes=10))
+    assert bot.merged == [pr.number] and s.state.open_prs == []
+    sha = s.state.merged[0].merge_sha
+    await s.tick(T0 + timedelta(minutes=12))
+    assert dev.runs == ["e0"]  # one change in flight: no new dev cycle before verification
+    bot.deployed_shas.add(sha)
+    await s.tick(T0 + timedelta(minutes=15))
+    assert s.state.merged[0].deployed_at is not None
+    svc.recs.append(rec("e1", T0 + timedelta(minutes=20)))
+    await s.tick(T0 + timedelta(minutes=40))
+    assert s.state.merged[0].verified and bot.reverted == []
+    digest = store.digest(T0.date())
+    assert "opened #100" in digest and "merged #100" in digest and "verified #100" in digest
+
+
+async def test_automerge_off_or_no_token_leaves_the_pr(tmp_path):
+    s, svc, bot, *_ = make(tmp_path, automerge=False)
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s.tick(T0)
+    bot.states[bot.opened[0].number] = PRStatus("green")
+    await s.tick(T0 + timedelta(minutes=5))
+    assert bot.merged == [] and "auto-merge is off" in " ".join(store_notes(s))
+
+    s2, svc2, bot2, dev2, store2 = make(tmp_path / "b", can_push=False)
+    svc2.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s2.tick(T0)
+    assert dev2.runs == ["e0"] and bot2.opened == []
+    assert "no GitHub token" in store2.digest(T0.date())
+
+
+def store_notes(s):
+    return s.store.status()["notes"]
+
+
+async def test_failed_gate_closes_the_pr_and_guard_failure_opens_a_checkpoint(tmp_path):
+    s, svc, bot, dev, store = make(tmp_path)
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s.tick(T0)
+    bot.states[100] = PRStatus("failed", "failed checks: evals")
+    await s.tick(T0 + timedelta(minutes=5))
+    assert bot.closed == [(100, "failed checks: evals")] and s.state.open_prs == []
+    svc.recs.append(rec("e1", T0 + timedelta(minutes=6)))
+    await s.tick(T0 + timedelta(minutes=20))
+    bot.states[101] = PRStatus("failed", "failed checks: guard", guard_failed=True)
+    await s.tick(T0 + timedelta(minutes=25))
+    assert [c.kind for c in store.open_checkpoints()] == ["protected_core"]
+
+
+async def test_developer_checkpoints_are_raised(tmp_path):
+    dev = FakeDeveloper(actionable=False, checkpoints=[CheckpointRequest(kind="cap_increase", detail="raise day cap")])
+    s, svc, bot, _, store = make(tmp_path, developer=dev)
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s.tick(T0)
+    assert [c.kind for c in store.open_checkpoints()] == ["cap_increase"] and bot.opened == []
+
+
+async def merged_and_deployed(s, svc, bot, at, epoch="e0"):
+    svc.recs.append(rec(epoch, at - timedelta(hours=1)))
+    await s.tick(at)
+    pr = bot.opened[-1]
+    bot.states[pr.number] = PRStatus("green")
+    await s.tick(at + timedelta(minutes=5))
+    sha = s.state.merged[-1].merge_sha
+    bot.deployed_shas.add(sha)
+    await s.tick(at + timedelta(minutes=10))
+    return sha
+
+
+async def test_regression_on_the_next_epoch_rolls_back(tmp_path):
+    s, svc, bot, dev, store = make(tmp_path)
+    sha = await merged_and_deployed(s, svc, bot, T0)
+    svc.recs.append(rec("e1", T0 + timedelta(minutes=15), outcome="blocked", failed=("Model",)))
+    await s.tick(T0 + timedelta(minutes=30))
+    assert bot.reverted and bot.reverted[0][0] == sha and "Model" in bot.reverted[0][1]
+    assert s.state.consecutive_rollbacks == 1 and s.state.open_prs[0].revert
+    bot.states[s.state.open_prs[0].number] = PRStatus("green")
+    store.set_control(paused=True)
+    await s.tick(T0 + timedelta(minutes=35))  # reverts still merge while paused
+    assert 900 in bot.merged and "rolling back #100" in store.digest(T0.date())
+
+
+async def test_three_rollbacks_open_a_checkpoint_and_stop_dev_cycles(tmp_path):
+    s, svc, bot, dev, store = make(tmp_path)
+    for i in range(3):
+        at = T0 + timedelta(hours=2 * i)
+        await merged_and_deployed(s, svc, bot, at, epoch=f"b{i}")
+        svc.recs.append(rec(f"c{i}", at + timedelta(minutes=15), outcome="error", error="boom"))
+        await s.tick(at + timedelta(minutes=30))
+        bot.states[s.state.open_prs[0].number] = PRStatus("green")
+        await s.tick(at + timedelta(minutes=35))
+    assert s.state.consecutive_rollbacks == 3
+    (cp,) = store.open_checkpoints("rollbacks")
+    runs = len(dev.runs)
+    svc.recs.append(rec("d0", T0 + timedelta(hours=7)))
+    await s.tick(T0 + timedelta(hours=7, minutes=30))
+    assert len(dev.runs) == runs and not s.automerge
+    store.resolve_checkpoint(cp.id, "looked at it")
+    await s.tick(T0 + timedelta(hours=8))
+    assert s.state.consecutive_rollbacks == 0 and len(dev.runs) == runs + 1
+
+
+async def test_undeployed_merge_rolls_back_and_failed_revert_pauses(tmp_path):
+    s, svc, bot, dev, store = make(tmp_path, deploy_timeout_minutes=30)
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s.tick(T0)
+    bot.states[100] = PRStatus("green")
+    await s.tick(T0 + timedelta(minutes=5))
+    bot.revert_fails = True
+    await s.tick(T0 + timedelta(minutes=50))
+    assert store.control().paused and store.open_checkpoints("rollbacks")
+
+
+async def test_nightly_eval_regression_rolls_back_the_latest_merge(tmp_path):
+    good = EvalReport(prompt_version=1, results=[CaseResult(id="pc", kind="positive_control", status="pass")])
+    bad = EvalReport(prompt_version=1, results=[CaseResult(id="pc", kind="positive_control", status="fail")])
+    s, svc, bot, dev, store = make(tmp_path, evals=FakeEvals([good, bad]))
+    s.config.nightly_eval = True
+    night1 = T0.astimezone().replace(hour=3, minute=0)
+    s.config.nightly_eval_hour = 3
+    await s.tick(night1)
+    assert s.state.last_nightly == night1.date()
+    sha = await merged_and_deployed(s, svc, bot, night1 + timedelta(hours=2))
+    svc.recs.append(rec("ok", night1 + timedelta(hours=3)))
+    await s.tick(night1 + timedelta(hours=4))
+    assert s.state.merged[-1].verified
+    await s.tick(night1 + timedelta(days=1))
+    assert bot.reverted and bot.reverted[-1][0] == sha and "nightly eval regressed" in bot.reverted[-1][1]
+
+
+def test_epoch_regressions():
+    base = rec("a", T0)
+    assert epoch_regressions(base, rec("b", T0)) == []
+    assert "errored" in epoch_regressions(base, rec("b", T0, outcome="error", error="x"))[0]
+    assert "now fail: Lean" in epoch_regressions(base, rec("b", T0, failed=("Lean",)))[0]
+    assert "outcome fell matched -> blocked" in epoch_regressions(base, rec("b", T0, outcome="blocked"))[-1]
+    other = rec("b", T0, outcome="refused", phenomenon="time travel to 1900")
+    assert epoch_regressions(base, other) == []

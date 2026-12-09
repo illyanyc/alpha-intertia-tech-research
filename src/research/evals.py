@@ -2,10 +2,12 @@
 
 Each case runs three times; a pass is a majority. A skip (empty namespace, unfilled fixture, no
 keys) is recorded and is never a pass. A prompt version is adoptable only if no case fails, every
-positive control passes, the refusal rate did not rise, and support recall did not fall versus the
-previous version. A refusal case alone can never adopt a prompt.
+positive control passes, the refusal rate did not rise, support recall did not fall, and no case
+that passed on the previous version (or the base of a self-dev PR) stopped passing. A refusal case
+alone can never adopt a prompt.
 
     python -m research.evals --cases evals/cases.json --prompts prompts --out evals-report.json --gate
+    python -m research.evals ... --previous base-report.json --caps config/eval-caps.toml --gate
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from research.gates import close
 from research.models import Corpus, Modality, SearchFilters, SearchRequest
 from research.prompting import PromptLibrary
 from research.runtime import build_runtime
-from research.spend import SpendError
+from research.spend import Caps, SpendError
 from research.store import Store
 
 Status = Literal["pass", "fail", "skip"]
@@ -178,6 +180,26 @@ async def run_cases(cases: list[EvalCase], store: Store | None, runner: EpochRun
     return EvalReport(prompt_version=prompt_version, results=results)
 
 
+def load_report(path: Path) -> EvalReport:
+    """Read a report written by ``--out`` (``{"report": ...}``) or a bare ``EvalReport``."""
+    data = json.loads(path.read_text())
+    return EvalReport.model_validate(data.get("report", data))
+
+
+def report_regressions(previous: EvalReport, current: EvalReport) -> list[str]:
+    """Cases that passed before and do not now, plus a rising refusal rate or falling support recall."""
+    reasons: list[str] = []
+    before = {r.id: r.status for r in previous.results}
+    for r in current.results:
+        if before.get(r.id) == "pass" and r.status != "pass":
+            reasons.append(f"{r.id} regressed pass -> {r.status}")
+    if current.refusal_rate > previous.refusal_rate:
+        reasons.append(f"refusal rate rose {previous.refusal_rate:.2f} -> {current.refusal_rate:.2f}")
+    if current.support_recall < previous.support_recall:
+        reasons.append(f"support recall fell {previous.support_recall:.2f} -> {current.support_recall:.2f}")
+    return reasons
+
+
 def adoption_gate(current: EvalReport, previous: EvalReport | None, cases: list[EvalCase]) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     by_id = {c.id: c for c in cases}
@@ -192,10 +214,7 @@ def adoption_gate(current: EvalReport, previous: EvalReport | None, cases: list[
     if not passing:
         reasons.append("no case passed")
     if previous is not None:
-        if current.refusal_rate > previous.refusal_rate:
-            reasons.append(f"refusal rate rose {previous.refusal_rate:.2f} -> {current.refusal_rate:.2f}")
-        if current.support_recall < previous.support_recall:
-            reasons.append(f"support recall fell {previous.support_recall:.2f} -> {current.support_recall:.2f}")
+        reasons += report_regressions(previous, current)
     return not reasons, reasons
 
 
@@ -205,13 +224,13 @@ async def _main(args: argparse.Namespace) -> int:
     store = runner = None
     settings = Settings.from_env()
     if settings.turbopuffer_api_key is not None:
-        rt = await build_runtime(settings)
+        rt = await build_runtime(settings, caps=Caps.load(args.caps) if args.caps else None)
         store = rt.store
         if rt.models.providers:
             rt.runner.prompts = lib
             runner = rt.runner
     report = await run_cases(cases, store, runner, lib.version, args.root, args.repeats)
-    previous = EvalReport.model_validate_json(args.previous.read_text()) if args.previous else None
+    previous = load_report(args.previous) if args.previous else None
     ok, reasons = adoption_gate(report, previous, cases)
     out = {"report": report.model_dump(), "summary": report.summary(), "adoptable": ok, "reasons": reasons}
     text = json.dumps(out, indent=1)
@@ -228,6 +247,8 @@ def main() -> None:
     parser.add_argument("--prompts", type=Path, default=Path("prompts"))
     parser.add_argument("--previous", type=Path, default=None)
     parser.add_argument("--root", type=Path, default=Path("."))
+    parser.add_argument("--caps", type=Path, default=None,
+                        help="caps file for eval runs (config/eval-caps.toml); defaults to config/caps.toml")
     parser.add_argument("--repeats", type=int, default=REPEATS)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--gate", action="store_true", help="exit 1 unless the prompt version is adoptable")

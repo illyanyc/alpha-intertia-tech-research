@@ -20,6 +20,8 @@ research-api = "research.api:main"
 research-reviewer = "research.review_worker:main"
 research-sandbox-worker = "research.sandbox_worker:main"
 research-evals = "research.evals:main"
+research-developer = "research.selfdev.developer:main"
+research-scheduler = "research.selfdev.scheduler:main"
 
 [dependency-groups]
 dev = [

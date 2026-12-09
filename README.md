@@ -76,6 +76,17 @@ evidence pack, mechanism card (each English math claim beside its locked Lean st
 run, Lean log, product path, and full agent trace. Controls: queue an epoch on either corpus, pause,
 resume, cancel, lower caps (never raise), search. Same-origin only; no CORS is enabled.
 
+## Self-rewrite and the autonomous loop
+
+`research-scheduler` runs research epochs on a timer, then a dev cycle after each one: the keyless
+`research-developer` proposes a change to allowlisted modules (agents, tools, prompts, discovery,
+retrieval, dashboard, notebook templates), a bot opens it as a `selfdev/` PR, and the PR merges only
+if CI, the frozen evals with positive controls, and a regression comparison against the base all pass
+(`.github/workflows/selfdev-gate.yml`). The updater deploys it; the next epoch reverts it if it
+regresses. Protected core (caps, model client, gates, evals, CI, the guard, secrets, deploy) is off
+limits. Auto-merge is off until Illya sets `automerge = true` in `config/autonomy.toml` and adds the
+bot token. Daily digest: `state/autonomy/digests/`. Setup: docs/setup-guide.md, section 6b.
+
 ## Epoch configs
 
 `epochs/*.toml` name a corpus and a phenomenon plus the plan around them (sources to ingest,

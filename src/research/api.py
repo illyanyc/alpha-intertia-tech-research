@@ -11,7 +11,7 @@ from typing import Annotated, Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
@@ -21,6 +21,7 @@ from research.epoch_configs import ConfigPreset, presets
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
 from research.queue import EpochManager, QueueState
 from research.runtime import Runtime, build_runtime
+from research.selfdev.control import AutonomyStore, Checkpoint, Control
 from research.spend import SpendError
 from research.store import CORPUS_NAMESPACES, Store
 
@@ -49,6 +50,21 @@ class ReviewCompleteRequest(BaseModel):
 
 class ReviewCompleteResponse(BaseModel):
     text: str
+
+
+class AutonomyAction(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+class ResolveCheckpoint(BaseModel):
+    note: str = Field(default="", max_length=1000)
+
+
+class AutonomyView(BaseModel):
+    control: Control
+    scheduler: dict[str, Any]
+    checkpoints: list[Checkpoint]
+    digest_days: list[str]
 
 
 class CapsUpdate(BaseModel):
@@ -129,6 +145,12 @@ def create_app(
     def require_reviewer(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
         _check_bearer(request.app.state.settings.reviewer_token, authorization, "RESEARCH_REVIEWER_TOKEN")
 
+    def require_developer(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
+        _check_bearer(request.app.state.settings.developer_token, authorization, "RESEARCH_DEVELOPER_TOKEN")
+
+    def get_autonomy(request: Request) -> AutonomyStore:
+        return AutonomyStore(request.app.state.settings.state_dir)
+
     def get_manager(request: Request) -> EpochManager:
         mgr = request.app.state.manager
         if mgr is None:
@@ -138,6 +160,7 @@ def create_app(
     StoreDep = Annotated[Store, Depends(get_store)]
     RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
     ManagerDep = Annotated[EpochManager, Depends(get_manager)]
+    AutonomyDep = Annotated[AutonomyStore, Depends(get_autonomy)]
     auth = [Depends(require_token)]
 
     @app.get("/healthz")
@@ -260,6 +283,60 @@ def create_app(
         is reserved against the caps like any other; the reviewer cannot choose a model or raise spend."""
         completion = await rt.models.complete(f"review:{req.epoch_id}", "review", req.system, req.user)
         return ReviewCompleteResponse(text=completion.text)
+
+    @app.post("/internal/dev/complete", dependencies=[Depends(require_developer)])
+    async def dev_complete(req: ReviewCompleteRequest, rt: RuntimeDep) -> ReviewCompleteResponse:
+        """Model proxy for the keyless developer process. Same rules as the review proxy: the role is
+        fixed to `developer` and every call is reserved against the caps under `dev:{epoch_id}`."""
+        completion = await rt.models.complete(f"dev:{req.epoch_id}", "developer", req.system, req.user)
+        return ReviewCompleteResponse(text=completion.text)
+
+    @app.get("/autonomy", dependencies=auth)
+    async def autonomy(store: AutonomyDep) -> AutonomyView:
+        return AutonomyView(control=store.control(), scheduler=store.status(), checkpoints=store.open_checkpoints(),
+                            digest_days=store.digest_days())
+
+    @app.post("/autonomy/pause", dependencies=auth)
+    async def autonomy_pause(body: AutonomyAction, store: AutonomyDep) -> Control:
+        """Finish what is running; start no new epoch, dev cycle, or merge."""
+        return store.set_control(paused=True, reason=body.reason or "paused from the dashboard")
+
+    @app.post("/autonomy/kill", dependencies=auth)
+    async def autonomy_kill(body: AutonomyAction, request: Request, store: AutonomyDep) -> Control:
+        """Kill switch: the scheduler stops doing anything, the epoch queue pauses, and the running epoch
+        is cancelled (its record is still written)."""
+        ctl = store.set_control(killed=True, paused=True, reason=body.reason or "killed from the dashboard")
+        mgr = request.app.state.manager
+        if mgr is not None:
+            mgr.pause()
+            mgr.cancel_current()
+        store.append_digest(f"kill switch: {ctl.reason}")
+        return ctl
+
+    @app.post("/autonomy/resume", dependencies=auth)
+    async def autonomy_resume(request: Request, store: AutonomyDep) -> Control:
+        was_killed = store.control().killed
+        ctl = store.set_control(paused=False, killed=False, reason="")
+        mgr = request.app.state.manager
+        if was_killed and mgr is not None:
+            mgr.resume()
+        store.append_digest("resumed from the dashboard" + (" after the kill switch" if was_killed else ""))
+        return ctl
+
+    @app.post("/autonomy/checkpoints/{checkpoint_id}/resolve", dependencies=auth)
+    async def resolve_checkpoint(checkpoint_id: str, body: ResolveCheckpoint, store: AutonomyDep) -> Checkpoint:
+        cp = store.resolve_checkpoint(checkpoint_id, body.note) if checkpoint_id.isalnum() else None
+        if cp is None:
+            raise HTTPException(404, "open checkpoint not found")
+        store.append_digest(f"Illya resolved checkpoint {cp.id} ({cp.kind}): {body.note or 'no note'}")
+        return cp
+
+    @app.get("/autonomy/digest/{day}", dependencies=auth, response_class=PlainTextResponse)
+    async def digest(day: str, store: AutonomyDep) -> PlainTextResponse:
+        text = store.digest(day)
+        if text is None:
+            raise HTTPException(404, "no digest for that day")
+        return PlainTextResponse(text)
 
     return app
 

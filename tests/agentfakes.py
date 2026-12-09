@@ -21,6 +21,7 @@ ROLE_MARKERS = {
     "modeling": "You are the modeling agent",
     "engineering": "You are the engineering agent",
     "review": "You are the epoch reviewer",
+    "developer": "You are the developer agent",
 }
 
 

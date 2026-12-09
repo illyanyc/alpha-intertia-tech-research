@@ -1,0 +1,537 @@
+"""The autonomous loop (``research-scheduler``): timed research epochs, a dev cycle after each epoch,
+merge-and-verify, automatic rollback, a nightly full eval, and the daily digest.
+
+Each tick, in order:
+
+1. Kill switch on: do nothing at all.
+2. Verify merged self-dev changes. A merge the updater has not deployed in time, or whose first
+   epoch on the new code regresses against the epoch before it, is reverted through a revert PR.
+   Three rollbacks in a row open a human checkpoint and stop dev cycles and merges.
+3. Merge green revert PRs (safety work continues while paused, never while killed).
+4. Paused or disabled: stop here.
+5. Poll self-dev PRs: merge when every required check is green and auto-merge is on; close on a
+   failed gate. One change is in flight at a time, so a rollback always names the right commit.
+6. Dev cycle: for the newest finished epoch, run the developer process, then open its PR.
+7. Research epoch when due, if the queue is idle and the epoch, day, and month caps leave room.
+8. Nightly full eval; a regression against the previous night rolls back the latest change.
+
+The scheduler holds no provider keys and runs no model. Spend goes through the service's ledger.
+
+    research-scheduler --config config/autonomy.toml
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import subprocess  # noqa: S404 - fixed argv for the developer and eval processes
+import sys
+import tomllib
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Protocol
+
+import httpx
+from pydantic import BaseModel, Field
+
+from research.epoch import EpochRecord, EpochSpec
+from research.evals import EvalReport, load_report, report_regressions
+from research.review_worker import FORBIDDEN_ENV
+from research.selfdev.bot import Bot, BotError, GitBot, TrackedPR
+from research.selfdev.control import AutonomyStore
+from research.selfdev.models import CodeProposal, utcnow
+from research.selfdev.regression import epoch_regressions
+from research.spend import CONFIG_DIR
+
+log = logging.getLogger("research.selfdev.scheduler")
+# Checked after the scheduler pops its own three tokens, so any left over is a leak.
+SCHEDULER_FORBIDDEN_ENV = (*FORBIDDEN_ENV, "RESEARCH_REVIEWER_TOKEN")
+
+
+class AutonomyConfig(BaseModel):
+    enabled: bool = True
+    tick_seconds: int = Field(default=60, ge=5)
+    research_every_hours: float = Field(default=8.0, gt=0)
+    dev_cycle_after_epoch: bool = True
+    nightly_eval: bool = True
+    nightly_eval_hour: int = Field(default=3, ge=0, le=23)
+    nightly_eval_cmd: list[str] = Field(default_factory=list)
+    automerge: bool = False
+    rotation: list[str] = Field(default_factory=list)
+    max_consecutive_rollbacks: int = Field(default=3, ge=1)
+    review_wait_minutes: float = 20
+    merge_wait_hours: float = 12
+    deploy_timeout_minutes: float = 30
+    developer_timeout_minutes: float = 30
+
+    @classmethod
+    def load(cls, path: Path = CONFIG_DIR / "autonomy.toml") -> AutonomyConfig:
+        return cls.model_validate(tomllib.loads(path.read_text()))
+
+
+class MergedChange(BaseModel):
+    number: int
+    epoch_id: str
+    merge_sha: str
+    title: str = ""
+    files: list[str] = Field(default_factory=list)
+    merged_at: datetime = Field(default_factory=utcnow)
+    deployed_at: datetime | None = None
+    verified: bool = False
+    rolled_back: bool = False
+
+
+class SchedulerState(BaseModel):
+    last_epoch_at: datetime | None = None
+    last_submitted: str | None = None
+    rotation_index: int = 0
+    dev_done: list[str] = Field(default_factory=list)
+    open_prs: list[TrackedPR] = Field(default_factory=list)
+    merged: list[MergedChange] = Field(default_factory=list)
+    consecutive_rollbacks: int = 0
+    last_nightly: date | None = None
+    last_error: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class Service(Protocol):
+    async def status(self) -> dict[str, Any]: ...
+    async def presets(self) -> list[dict[str, Any]]: ...
+    async def submit(self, spec: EpochSpec) -> str: ...
+    async def records(self, limit: int = 50) -> list[EpochRecord]: ...
+
+
+class DevRunner(Protocol):
+    async def run(self, epoch_id: str) -> CodeProposal | None: ...
+
+
+class EvalRunner(Protocol):
+    async def run(self, out: Path) -> EvalReport | None: ...
+
+
+class HttpService:
+    def __init__(self, base_url: str, token: str, *, client: httpx.AsyncClient | None = None) -> None:
+        self._client = client or httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=60)
+        self._headers = {"Authorization": f"Bearer {token}"}
+
+    async def _get(self, path: str) -> Any:
+        resp = await self._client.get(path, headers=self._headers)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def status(self) -> dict[str, Any]:
+        return await self._get("/status")
+
+    async def presets(self) -> list[dict[str, Any]]:
+        return await self._get("/epoch-configs")
+
+    async def submit(self, spec: EpochSpec) -> str:
+        resp = await self._client.post("/epochs", headers=self._headers, json=spec.model_dump(mode="json"))
+        resp.raise_for_status()
+        return resp.json()["epoch_id"]
+
+    async def records(self, limit: int = 50) -> list[EpochRecord]:
+        summaries = await self._get(f"/epochs?limit={limit}")
+        return [EpochRecord.model_validate(await self._get(f"/epochs/{s['epoch_id']}")) for s in summaries]
+
+
+class SubprocessDeveloper:
+    """Runs ``research.selfdev.developer`` with only its own token in the environment."""
+
+    def __init__(self, repo: Path, state_dir: Path, token: str, service_url: str, timeout_s: float) -> None:
+        self.repo, self.out = repo, state_dir / "selfdev" / "proposals"
+        self.records, self.timeout_s = state_dir / "records", timeout_s
+        self._env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp"),  # noqa: S108
+                     "RESEARCH_DEVELOPER_TOKEN": token, "RESEARCH_SERVICE_URL": service_url}
+
+    async def run(self, epoch_id: str) -> CodeProposal | None:
+        argv = [sys.executable, "-m", "research.selfdev.developer", "--epoch", epoch_id, "--records",
+                str(self.records), "--reviews", str(self.repo / "reviews"), "--repo", str(self.repo),
+                "--out", str(self.out)]
+        proc = await asyncio.to_thread(subprocess.run, argv, cwd=self.repo, env=self._env,  # noqa: S603
+                                       capture_output=True, text=True, timeout=self.timeout_s)
+        if proc.returncode != 0:
+            raise RuntimeError(f"developer exited {proc.returncode}: {proc.stderr.strip()[-500:]}")
+        path = self.out / f"{epoch_id}.json"
+        return CodeProposal.model_validate_json(path.read_text()) if path.exists() else None
+
+
+class SubprocessEvals:
+    """Runs the configured eval command; ``{out}`` in the argv is replaced by the report path."""
+
+    def __init__(self, argv: list[str], cwd: Path, timeout_s: float = 6 * 3600) -> None:
+        self.argv, self.cwd, self.timeout_s = argv, cwd, timeout_s
+
+    def _run(self, out: Path) -> EvalReport:
+        argv = [os.path.expanduser(a.replace("{out}", str(out))) for a in self.argv]
+        proc = subprocess.run(argv, cwd=self.cwd, capture_output=True, text=True, timeout=self.timeout_s)  # noqa: S603
+        if not out.exists():
+            raise RuntimeError(f"eval command wrote no report (exit {proc.returncode}): {proc.stderr[-500:]}")
+        return load_report(out)
+
+    async def run(self, out: Path) -> EvalReport | None:
+        return await asyncio.to_thread(self._run, out) if self.argv else None
+
+
+class Scheduler:
+    def __init__(self, config: AutonomyConfig, store: AutonomyStore, service: Service, bot: Bot,
+                 developer: DevRunner, evals: EvalRunner | None = None, *, reviews: Path | None = None) -> None:
+        self.config, self.store, self.service, self.bot = config, store, service, bot
+        self.developer, self.evals, self.reviews = developer, evals, reviews
+        self.state_path = store.root / "scheduler.json"
+        self.state = (SchedulerState.model_validate_json(self.state_path.read_text())
+                      if self.state_path.exists() else SchedulerState())
+        self._notes: list[str] = []
+
+    # -- helpers -----------------------------------------------------------------------------------
+
+    def _save(self) -> None:
+        self.store.root.mkdir(parents=True, exist_ok=True)
+        self.state.dev_done = self.state.dev_done[-200:]
+        self.state.merged = self.state.merged[-50:]
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(self.state.model_dump_json(indent=1))
+        tmp.replace(self.state_path)
+
+    def _digest(self, text: str, now: datetime) -> None:
+        log.info(text)
+        self.store.append_digest(text, now)
+
+    def _note(self, text: str) -> None:
+        self._notes.append(text)
+
+    @property
+    def halted_by_rollbacks(self) -> bool:
+        return bool(self.store.open_checkpoints("rollbacks"))
+
+    @property
+    def automerge(self) -> bool:
+        return self.config.automerge and self.bot.can_push and not self.halted_by_rollbacks
+
+    def _unverified(self) -> list[MergedChange]:
+        return [m for m in self.state.merged if not m.verified and not m.rolled_back]
+
+    # -- tick ----------------------------------------------------------------------------------------
+
+    async def tick(self, now: datetime | None = None) -> str:
+        now = now or utcnow()
+        self._notes = []
+        ctl = self.store.control()
+        if ctl.killed:
+            return self._finish(now, "killed", ctl.reason)
+        if self.state.consecutive_rollbacks >= self.config.max_consecutive_rollbacks and not self.halted_by_rollbacks:
+            self.state.consecutive_rollbacks = 0  # Illya resolved the checkpoint on the dashboard
+        try:
+            status = await self.service.status()
+            records = await self.service.records(20)
+        except Exception as exc:  # noqa: BLE001 - the service may be restarting after a deploy
+            self.state.last_error = f"service unreachable: {type(exc).__name__}: {exc}"[:500]
+            return self._finish(now, "waiting", self.state.last_error)
+        try:
+            await self._verify_merges(now, records)
+            await self._poll_prs(now, reverts=True)
+            if ctl.paused or not self.config.enabled:
+                return self._finish(now, "paused" if ctl.paused else "disabled", ctl.reason)
+            await self._poll_prs(now, reverts=False)
+            await self._dev_cycle(now, status, records)
+            await self._maybe_epoch(now, status, records)
+            await self._maybe_nightly(now)
+            self.state.last_error = None
+        except Exception as exc:  # noqa: BLE001 - keep looping; the error is on the dashboard and in the digest
+            self.state.last_error = f"{type(exc).__name__}: {exc}"[:500]
+            self._digest(f"scheduler error: {self.state.last_error}", now)
+        return self._finish(now, "running", "")
+
+    def _finish(self, now: datetime, state: str, reason: str) -> str:
+        self._save()
+        due = (self.state.last_epoch_at + timedelta(hours=self.config.research_every_hours)
+               if self.state.last_epoch_at else now)
+        self.store.write_status({
+            "at": now.isoformat(), "state": state, "reason": reason, "next_epoch_due": due.isoformat(),
+            "last_submitted": self.state.last_submitted,
+            "open_prs": [p.model_dump(mode="json") for p in self.state.open_prs],
+            "unverified_merges": [m.model_dump(mode="json") for m in self._unverified()],
+            "consecutive_rollbacks": self.state.consecutive_rollbacks,
+            "automerge": {"config": self.config.automerge, "token": self.bot.can_push, "active": self.automerge},
+            "schedule": {"research_every_hours": self.config.research_every_hours,
+                         "dev_cycle_after_epoch": self.config.dev_cycle_after_epoch,
+                         "nightly_eval_hour": self.config.nightly_eval_hour if self.config.nightly_eval else None},
+            "last_nightly": self.state.last_nightly.isoformat() if self.state.last_nightly else None,
+            "last_error": self.state.last_error, "notes": self._notes,
+        })
+        return state
+
+    # -- 2. verify and roll back ---------------------------------------------------------------------
+
+    async def _verify_merges(self, now: datetime, records: list[EpochRecord]) -> None:
+        for m in self._unverified():
+            if m.deployed_at is None:
+                if self.bot.deployed(m.merge_sha):
+                    m.deployed_at = now
+                    self._digest(f"deployed #{m.number} ({m.merge_sha[:12]})", now)
+                elif now - m.merged_at > timedelta(minutes=self.config.deploy_timeout_minutes):
+                    await self._rollback(m, now, f"not deployed within {self.config.deploy_timeout_minutes:.0f} "
+                                                 "minutes (the updater's tests may have failed)")
+                continue
+            after = sorted((r for r in records if r.started_at >= m.deployed_at and r.outcome is not None),
+                           key=lambda r: r.started_at)
+            if not after:
+                continue
+            candidate = after[0]
+            baseline = self._baseline(records, candidate, m)
+            reasons = epoch_regressions(baseline, candidate) if baseline else (
+                [f"epoch {candidate.epoch_id} errored"] if candidate.outcome == "error" else [])
+            if reasons:
+                await self._rollback(m, now, "; ".join(reasons))
+            else:
+                m.verified = True
+                self.state.consecutive_rollbacks = 0
+                self._digest(f"verified #{m.number} on epoch {candidate.epoch_id} ({candidate.outcome})", now)
+
+    @staticmethod
+    def _baseline(records: list[EpochRecord], candidate: EpochRecord, m: MergedChange) -> EpochRecord | None:
+        before = sorted((r for r in records if r.started_at < m.merged_at and r.outcome is not None),
+                        key=lambda r: r.started_at, reverse=True)
+        same = [r for r in before if r.spec.phenomenon == candidate.spec.phenomenon]
+        trigger = [r for r in before if r.epoch_id == m.epoch_id]
+        return (same or trigger or before or [None])[0]
+
+    async def _rollback(self, m: MergedChange, now: datetime, reason: str) -> None:
+        m.rolled_back = True
+        self.state.consecutive_rollbacks += 1
+        try:
+            pr = await self.bot.revert(m.merge_sha, m.epoch_id, reason)
+            self.state.open_prs.append(pr)
+            self._digest(f"rolling back #{m.number} \"{m.title}\" ({m.merge_sha[:12]}): {reason}; revert {pr.url}", now)
+        except BotError as exc:
+            self.store.set_control(paused=True, reason=f"rollback of {m.merge_sha[:12]} failed: {exc}")
+            self.store.add_checkpoint("rollbacks", f"automatic revert of {m.merge_sha} failed ({exc}); "
+                                      f"reason for rollback: {reason}. The loop is paused.", ref=m.merge_sha)
+            self._digest(f"rollback of #{m.number} FAILED ({exc}); loop paused for Illya", now)
+            return
+        if self.state.consecutive_rollbacks >= self.config.max_consecutive_rollbacks:
+            self.store.add_checkpoint(
+                "rollbacks", f"{self.state.consecutive_rollbacks} consecutive self-dev rollbacks; dev cycles and "
+                "auto-merge are stopped until this is resolved on the dashboard", ref="consecutive")
+            self._digest(f"{self.state.consecutive_rollbacks} consecutive rollbacks: human checkpoint opened", now)
+
+    # -- 3 and 5. pull requests ----------------------------------------------------------------------
+
+    async def _poll_prs(self, now: datetime, *, reverts: bool) -> None:
+        if not self.bot.can_push:
+            return
+        for pr in [p for p in self.state.open_prs if p.revert == reverts]:
+            st = await self.bot.status(pr)
+            if st.state == "merged":
+                self.state.open_prs.remove(pr)
+                if not pr.revert and st.merge_sha:
+                    self.state.merged.append(MergedChange(number=pr.number, epoch_id=pr.epoch_id,
+                                                          merge_sha=st.merge_sha, title=pr.title, files=pr.files))
+                self._digest(f"#{pr.number} merged outside the scheduler: {pr.title}", now)
+            elif st.state == "closed":
+                self.state.open_prs.remove(pr)
+                self._digest(f"#{pr.number} closed: {pr.title}", now)
+            elif st.state == "failed":
+                await self._failed(pr, st.detail, st.guard_failed, now)
+            elif st.state == "green":
+                await self._green(pr, now)
+            elif now - pr.opened_at > timedelta(hours=self.config.merge_wait_hours):
+                await self.bot.close(pr, f"checks did not finish in {self.config.merge_wait_hours:.0f} h ({st.detail})")
+                self.state.open_prs.remove(pr)
+                self._digest(f"#{pr.number} closed: checks never finished ({st.detail})", now)
+            else:
+                self._note(f"#{pr.number} {st.detail}")
+
+    async def _failed(self, pr: TrackedPR, detail: str, guard_failed: bool, now: datetime) -> None:
+        if pr.revert:
+            self.store.set_control(paused=True, reason=f"revert PR #{pr.number} failed: {detail}")
+            self.store.add_checkpoint("rollbacks", f"revert PR {pr.url} failed ({detail}); the loop is paused",
+                                      ref=pr.reverts_sha or str(pr.number))
+            self._digest(f"revert #{pr.number} failed ({detail}); loop paused for Illya", now)
+            return
+        if guard_failed:
+            self.store.add_checkpoint("protected_core", f"{pr.url} failed the allowlist guard; left open for review",
+                                      ref=str(pr.number))
+            self.state.open_prs.remove(pr)
+            self._digest(f"#{pr.number} failed the guard; left open as a human checkpoint", now)
+            return
+        await self.bot.close(pr, detail)
+        self.state.open_prs.remove(pr)
+        self._digest(f"#{pr.number} not adopted: {detail}", now)
+
+    async def _green(self, pr: TrackedPR, now: datetime) -> None:
+        if not pr.revert and not self.automerge:
+            self._note(f"#{pr.number} is green; auto-merge is off, waiting for Illya")
+            return
+        sha = await self.bot.merge(pr)
+        self.state.open_prs.remove(pr)
+        if pr.revert:
+            self._digest(f"merged revert #{pr.number} of {(pr.reverts_sha or '')[:12]}", now)
+            return
+        self.state.merged.append(MergedChange(number=pr.number, epoch_id=pr.epoch_id, merge_sha=sha,
+                                              title=pr.title, files=pr.files, merged_at=now))
+        self._digest(f"merged #{pr.number} \"{pr.title}\" ({sha[:12]}); files: {', '.join(pr.files)}", now)
+
+    # -- 6. dev cycle --------------------------------------------------------------------------------
+
+    async def _dev_cycle(self, now: datetime, status: dict[str, Any], records: list[EpochRecord]) -> None:
+        if not self.config.dev_cycle_after_epoch or self.halted_by_rollbacks:
+            return
+        if self.state.open_prs or self._unverified():
+            return
+        finished = sorted((r for r in records if r.outcome not in (None, "budget") and r.finished_at),
+                          key=lambda r: r.started_at, reverse=True)
+        if not finished or finished[0].epoch_id in self.state.dev_done:
+            return
+        record = finished[0]
+        if not self._has_room(status):
+            self._note("dev cycle waits: day or month spend cap reached, or no provider keys")
+            return
+        assert record.finished_at is not None
+        if not self._review_ready(record) and now - record.finished_at < timedelta(
+                minutes=self.config.review_wait_minutes):
+            self._note(f"dev cycle waits for the review of {record.epoch_id}")
+            return
+        self.state.dev_done.append(record.epoch_id)
+        proposal = await self.developer.run(record.epoch_id)
+        if proposal is None:
+            self._digest(f"dev cycle for {record.epoch_id}: developer wrote no proposal", now)
+            return
+        for cp in proposal.checkpoints:
+            self.store.add_checkpoint(cp.kind, cp.detail, ref=f"{record.epoch_id}:{cp.kind}")
+        if not proposal.actionable:
+            why = "; ".join(proposal.rejected[:3]) or proposal.rationale[:200]
+            self._digest(f"dev cycle for {record.epoch_id}: no change proposed ({why})", now)
+            return
+        if not self.bot.can_push:
+            self._digest(f"dev cycle for {record.epoch_id}: proposal \"{proposal.summary}\" saved; no GitHub token, "
+                         "so no PR was opened", now)
+            return
+        pr = await self.bot.open_pr(proposal)
+        self.state.open_prs.append(pr)
+        self._digest(f"opened #{pr.number} \"{proposal.summary}\" from epoch {record.epoch_id}: {pr.url}", now)
+
+    def _review_ready(self, record: EpochRecord) -> bool:
+        return self.reviews is not None and (self.reviews / f"{record.epoch_id}.json").exists()
+
+    @staticmethod
+    def _has_room(status: dict[str, Any]) -> bool:
+        caps, spend = status.get("caps", {}), status.get("spend", {})
+        return (bool(status.get("providers")) and caps.get("confirmed", False) and status.get("prices_confirmed", False)
+                and spend.get("day_usd", 0) < caps.get("day_usd", 0)
+                and spend.get("month_usd", 0) < caps.get("month_usd", 0))
+
+    # -- 7. research epoch ---------------------------------------------------------------------------
+
+    async def _maybe_epoch(self, now: datetime, status: dict[str, Any], records: list[EpochRecord]) -> None:
+        if self.state.last_epoch_at and now - self.state.last_epoch_at < timedelta(
+                hours=self.config.research_every_hours):
+            return
+        queue = status.get("queue", {})
+        if queue.get("running") or queue.get("queued") or queue.get("paused"):
+            self._note("epoch due; the queue is busy or paused")
+            return
+        if status.get("epochs_today", 0) >= status.get("caps", {}).get("epochs_per_day", 0):
+            self._note("epoch due; epochs-per-day cap reached")
+            return
+        if not self._has_room(status):
+            self._note("epoch due; spend cap reached, caps unconfirmed, or no provider keys")
+            return
+        if any(m.deployed_at is None for m in self._unverified()):
+            self._note("epoch due; waiting for the updater to deploy the last merge")
+            return
+        presets = await self.service.presets()
+        if self.config.rotation:
+            by_name = {p["name"]: p for p in presets}
+            presets = [by_name[n] for n in self.config.rotation if n in by_name]
+        if not presets:
+            self._note("epoch due; no epoch configs to run")
+            return
+        preset = presets[self.state.rotation_index % len(presets)]
+        epoch_id = await self.service.submit(EpochSpec(corpus=preset["corpus"], phenomenon=preset["phenomenon"],
+                                                       config_name=preset["name"]))
+        self.state.rotation_index += 1
+        self.state.last_epoch_at, self.state.last_submitted = now, epoch_id
+        self._digest(f"queued epoch {epoch_id} ({preset['name']})", now)
+
+    # -- 8. nightly eval -----------------------------------------------------------------------------
+
+    async def _maybe_nightly(self, now: datetime) -> None:
+        if not self.config.nightly_eval or self.evals is None:
+            return
+        local = now.astimezone()
+        if local.hour != self.config.nightly_eval_hour or self.state.last_nightly == local.date():
+            return
+        self.state.last_nightly = local.date()
+        evals_dir = self.store.root / "evals"
+        evals_dir.mkdir(parents=True, exist_ok=True)
+        previous = sorted(evals_dir.glob("*.json"))
+        out = evals_dir / f"{local.date().isoformat()}.json"
+        report = await self.evals.run(out)
+        if report is None:
+            return
+        summary = report.summary()
+        self._digest(f"nightly eval: {json.dumps(summary)}", now)
+        if not previous:
+            return
+        reasons = report_regressions(load_report(previous[-1]), report)
+        if not reasons:
+            return
+        since = [m for m in self.state.merged if not m.rolled_back
+                 and m.merged_at.astimezone().date() >= (local.date() - timedelta(days=1))]
+        if since:
+            await self._rollback(since[-1], now, "nightly eval regressed: " + "; ".join(reasons))
+        else:
+            self._digest("nightly eval regressed with no self-dev change since the last run: " + "; ".join(reasons),
+                         now)
+
+
+def assert_clean_environment(env: dict[str, str] | None = None) -> None:
+    env = dict(os.environ) if env is None else env
+    found = sorted(n for n in SCHEDULER_FORBIDDEN_ENV if env.get(n))
+    if found:
+        raise SystemExit(f"scheduler must not hold these credentials: {', '.join(found)}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", type=Path, default=CONFIG_DIR / "autonomy.toml")
+    parser.add_argument("--state", type=Path, default=Path(os.environ.get("RESEARCH_STATE_DIR", "state")))
+    parser.add_argument("--repo", type=Path, default=Path(os.environ.get("RESEARCH_REPO_DIR", ".")))
+    parser.add_argument("--once", action="store_true", help="run one tick and exit")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    api_token = os.environ.pop("RESEARCH_API_TOKEN", "")
+    dev_token = os.environ.pop("RESEARCH_DEVELOPER_TOKEN", "")
+    gh_token = os.environ.pop("RESEARCH_BOT_GITHUB_TOKEN", "") or None
+    assert_clean_environment()
+    if not api_token or not dev_token:
+        raise SystemExit("RESEARCH_API_TOKEN and RESEARCH_DEVELOPER_TOKEN are required")
+    config = AutonomyConfig.load(args.config)
+    url = os.environ.get("RESEARCH_SERVICE_URL", "http://127.0.0.1:8710")
+    repo = args.repo.resolve()
+    state = args.state.resolve()
+    scheduler = Scheduler(
+        config, AutonomyStore(state), HttpService(url, api_token),
+        GitBot(repo, state / "selfdev" / "worktrees",
+               os.environ.get("RESEARCH_GITHUB_REPO", "illyanyc/alpha-intertia-tech-research"), gh_token),
+        SubprocessDeveloper(repo, state, dev_token, url, config.developer_timeout_minutes * 60),
+        SubprocessEvals(config.nightly_eval_cmd, repo),
+        reviews=repo / "reviews",
+    )
+
+    async def loop() -> None:
+        while True:
+            log.info("tick: %s", await scheduler.tick(datetime.now(UTC)))
+            if args.once:
+                return
+            await asyncio.sleep(config.tick_seconds)
+
+    asyncio.run(loop())
+
+
+if __name__ == "__main__":
+    main()

@@ -108,6 +108,21 @@
       <div id="spend"></div>
     </section>
 
+    <section aria-labelledby="h-auto">
+      <h2 id="h-auto">Autonomy</h2>
+      <div id="auto"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="secondary" id="auto-pause" title="Finish what is running; start nothing new">Pause</button>
+        <button class="secondary" id="auto-resume">Resume</button>
+        <button class="danger" id="auto-kill" title="Stop the scheduler, pause the queue, cancel the running epoch">Kill switch</button>
+      </div>
+      <h3 class="small muted" style="margin:12px 0 4px">Human checkpoints</h3>
+      <div id="auto-checkpoints"></div>
+      <h3 class="small muted" style="margin:12px 0 4px">Daily digest</h3>
+      <div class="row"><select id="digest-day" aria-label="Digest day"></select><button class="secondary" id="digest-go">Show</button></div>
+      <pre id="digest" class="hidden"></pre>
+    </section>
+
     <section aria-labelledby="h-start">
       <h2 id="h-start">Start an epoch</h2>
       <label for="preset">Preset</label>
@@ -407,9 +422,55 @@ async function openEpoch(id) {
   refreshEpochs();
 }
 
+const when = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
+
+function renderAutonomy(a) {
+  const c = a.control, s = a.scheduler || {};
+  const state = c.killed ? "killed" : (c.paused ? "paused" : (s.state || "scheduler not running"));
+  const cls = c.killed ? "bad" : (c.paused || !s.state ? "warn" : (state === "running" ? "ok" : "warn"));
+  const am = s.automerge || {};
+  $("auto").replaceChildren(
+    h("div", { class: "row small", style: "justify-content:flex-start;flex-wrap:wrap" },
+      h("span", { class: "chip " + cls, style: "flex:0 0 auto" }, state),
+      h("span", { class: "chip " + (am.active ? "ok" : "warn"), style: "flex:0 0 auto",
+        title: `config: ${am.config ? "on" : "off"} · GitHub token: ${am.token ? "yes" : "no"}` },
+        am.active ? "auto-merge on" : "auto-merge off"),
+      s.consecutive_rollbacks ? h("span", { class: "chip bad", style: "flex:0 0 auto" }, `${s.consecutive_rollbacks} rollbacks in a row`) : null),
+    c.reason ? h("div", { class: "small muted" }, c.reason) : null,
+    h("div", { class: "small muted", style: "margin-top:6px" },
+      s.at ? `Last tick ${when(s.at)} · next epoch due ${when(s.next_epoch_due)}` : "No scheduler status yet (is research-scheduler running?)"),
+    s.schedule ? h("div", { class: "small muted" }, `Epoch every ${s.schedule.research_every_hours} h · dev cycle ` +
+      (s.schedule.dev_cycle_after_epoch ? "after each epoch" : "off") +
+      (s.schedule.nightly_eval_hour !== null ? ` · nightly eval at ${s.schedule.nightly_eval_hour}:00` : "")) : null,
+    s.last_error ? h("div", { class: "small", style: "color:var(--bad)" }, s.last_error) : null,
+    ...(s.open_prs || []).map((p) => h("div", { class: "small" }, p.revert ? "Revert PR " : "Self-dev PR ",
+      h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, "#" + p.number), " ", short(p.title, 70))),
+    ...(s.unverified_merges || []).map((m) => h("div", { class: "small" }, `Merged #${m.number} `,
+      h("span", { class: "mono" }, m.merge_sha.slice(0, 10)), m.deployed_at ? " · deployed, waiting for the next epoch" : " · waiting for deploy")),
+    ...(s.notes || []).map((n) => h("div", { class: "small muted" }, n)),
+  );
+  $("auto-checkpoints").replaceChildren(...(a.checkpoints.length ? a.checkpoints.map((cp) => h("div", { class: "hit" },
+    h("div", { class: "small" }, h("span", { class: "chip warn" }, cp.kind), " ", when(cp.created_at)),
+    h("div", { class: "small", style: "margin:4px 0" }, cp.detail),
+    h("button", { class: "secondary", onclick: () => resolveCheckpoint(cp) }, "Resolve"))) :
+    [h("div", { class: "empty small" }, "None open")]));
+  const sel = $("digest-day"), keep = sel.value;
+  sel.replaceChildren(...a.digest_days.map((d) => h("option", { value: d }, d)));
+  if (keep && a.digest_days.includes(keep)) sel.value = keep;
+}
+
+async function resolveCheckpoint(cp) {
+  const note = prompt(`Resolve the ${cp.kind} checkpoint? Add a note for the digest.`, "");
+  if (note === null) return;
+  try { await api(`/autonomy/checkpoints/${encodeURIComponent(cp.id)}/resolve`, { method: "POST", body: JSON.stringify({ note }) });
+        toast("Checkpoint resolved"); refreshStatus(); }
+  catch (e) { toast("Not resolved: " + e.message, true); }
+}
+
 async function refreshStatus() {
   try { renderStatus(await api("/status")); renderLive(await api("/live?events=80")); }
   catch (e) { if (String(e).includes("token")) return; }
+  try { renderAutonomy(await api("/autonomy")); } catch (e) { /* older service */ }
 }
 async function refreshEpochs() { try { renderEpochs(await api("/epochs?limit=50")); } catch (e) { /* shown elsewhere */ } }
 
@@ -453,6 +514,18 @@ function wire() {
                    epochs_per_day: Math.floor(+$("cap-epd").value) };
     try { await api("/caps", { method: "POST", body: JSON.stringify(body) }); toast("Caps applied"); refreshStatus(); }
     catch (e) { toast("Refused: " + e.message, true); }
+  };
+  $("auto-pause").onclick = async () => { await api("/autonomy/pause", { method: "POST", body: "{}" }); refreshStatus(); };
+  $("auto-resume").onclick = async () => { await api("/autonomy/resume", { method: "POST" }); refreshStatus(); };
+  $("auto-kill").onclick = async () => {
+    if (!confirm("Kill switch: stop the scheduler, pause the queue, and cancel the running epoch?")) return;
+    await api("/autonomy/kill", { method: "POST", body: "{}" }); toast("Killed. Resume re-arms it."); refreshStatus();
+  };
+  $("digest-go").onclick = async () => {
+    const day = $("digest-day").value;
+    if (!day) return toast("No digest yet", true);
+    try { $("digest").textContent = await api(`/autonomy/digest/${encodeURIComponent(day)}`); $("digest").classList.remove("hidden"); }
+    catch (e) { toast(e.message, true); }
   };
   $("s-go").onclick = async () => {
     const q = $("s-query").value.trim();

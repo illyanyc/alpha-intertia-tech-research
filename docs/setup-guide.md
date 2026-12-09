@@ -220,6 +220,60 @@ EMBEDDER_URL=http://127.0.0.1:8711
 that fails any PR changing `prompts/HEADER.md`; `prompt-gate` (runs from `main`, reads a PR's prompts as
 data, applies the path allowlist, runs the visible and held-out evals); deploy-on-push.
 
+## 6b. Self-rewrite (developer agent, scheduler, auto-merge)
+
+After every epoch a developer agent proposes a code change, a bot opens it as a `selfdev/<epoch>` PR,
+CI gates it, and the scheduler merges it only if every gate is green. The updater deploys it, and the
+next epoch rolls it back with a revert PR if it regresses. Processes:
+
+- `research-developer`: spawned by the scheduler after each epoch. Holds only `RESEARCH_DEVELOPER_TOKEN`;
+  refuses to start with any provider key or GitHub token. Calls the coding model (`agents.developer` in
+  `config/models.toml`) through the service's `/internal/dev/complete` proxy, so the spend caps apply.
+  Writes `state/selfdev/proposals/<epoch>.json`. It never runs code and never touches git.
+- `research-scheduler` (launchd `com.alphainertia.research.scheduler`, env `scheduler.env`): timed epochs,
+  the dev cycle, PR polling, merge, verification, rollback, the nightly eval, and the daily digest in
+  `state/autonomy/digests/<day>.md`. Holds the API token, the developer token, and the bot's GitHub
+  token; no provider keys. Schedule in `config/autonomy.toml` (epoch every 8 h, nightly eval at 03:00).
+
+**What the developer may change** (`src/research/selfdev/guard.py`, enforced by the `selfdev-gate`
+workflow from `main`): `src/research/agents/` except `review.py`, `lean.py`, `modeling.py`;
+`src/research/tools/`, `discovery/` (not `service.py`), `retrieval/`; `prompts/*.md` (not `HEADER.md`,
+with a `VERSION` bump); `dashboard/`; `notebooks/templates/`; `tests/dev/test_*.py`. Everything else is
+protected core: spend caps and the model client, Lean and modeling gates, evals and fixtures, CI
+workflows, the guard and the whole `selfdev` package, secrets handling, config, dependencies, deploy and
+the updater. Added lines may not read the environment or files, start processes, open sockets, use
+reflection, reach providers or the ledger directly, or add network clients or URLs.
+
+**Merge rule.** A `selfdev/` PR merges only when `test`, `guard`, and `evals` all succeed (a skip is
+not a success). `evals` runs main's frozen cases and fixtures on the base and on the PR, and fails
+unless every positive control passes and no case, refusal rate, or support recall regressed against
+the base. Revert PRs need `test` and `guard`. One change is in flight at a time.
+
+**Rollback.** If the updater has not deployed a merge within 30 minutes, or the first epoch on the new
+code errors, fails a check that passed before, or drops its outcome on the same phenomenon, the
+scheduler opens and merges a revert PR. A nightly-eval regression reverts the latest change.
+
+**Human checkpoints** (dashboard, "Autonomy"): a proposal that needs protected core, a cap increase, or
+a new paid resource (new dependency, model, deploy target, network client, or URL); and three
+consecutive rollbacks, which stop dev cycles and merges until resolved. The dashboard also has Pause
+(finish what runs, start nothing new) and a kill switch (stop the scheduler, pause the queue, cancel
+the running epoch).
+
+**Illya must do** to turn it on:
+
+1. `deploy/home/install.sh` again (idempotent): it adds `RESEARCH_DEVELOPER_TOKEN` to `service.env`,
+   creates `scheduler.env`, and installs the scheduler agent. Restart the API.
+2. A fine-grained GitHub token for this repository only: Contents read/write, Pull requests read/write,
+   Checks read, no Workflows, no Administration. Put it in `scheduler.env` as `RESEARCH_BOT_GITHUB_TOKEN`.
+   (`gh` on this Mac is not logged in, so it cannot be used for this.) Without it, proposals are saved
+   and listed in the digest but no PR is opened.
+3. GitHub: an environment named `selfdev-evals` with its own low-cap provider and Turbopuffer keys (the
+   PR's agent code runs there during the eval job). Branch protection on `main`: require `test`,
+   `guard`, and `evals`, and allow the bot's token to merge.
+4. Set the numbers in `config/eval-caps.toml` and `confirmed = true` (a cap decision; until then eval
+   epochs refuse to start, positive controls skip, and nothing can auto-merge).
+5. When the evals pass on real rows, set `automerge = true` in `config/autonomy.toml` in a reviewed PR.
+
 ## 7. Every environment variable
 
 | Variable | Secret | Who sets it | Where | Purpose |
@@ -232,7 +286,9 @@ data, applies the path allowlist, runs the visible and held-out evals); deploy-o
 | `GEMINI_API_KEY` | yes | Illya | service.env, Actions | Gemini |
 | `RESEARCH_API_TOKEN` | yes | install.sh generates (home); Illya (droplet) | service.env | Dashboard and HTTP API bearer token |
 | `RESEARCH_REVIEWER_TOKEN` | yes | install.sh generates | service.env and reviewer.env | Reviewer-only model proxy token |
-| `RESEARCH_SERVICE_URL` | no | install.sh | reviewer.env | Where the reviewer reaches the proxy |
+| `RESEARCH_SERVICE_URL` | no | install.sh | reviewer.env, scheduler.env | Where the reviewer, developer, and scheduler reach the service |
+| `RESEARCH_DEVELOPER_TOKEN` | yes | install.sh generates | service.env and scheduler.env | Developer-only model proxy token |
+| `RESEARCH_BOT_GITHUB_TOKEN` | yes | Illya | scheduler.env | Fine-grained token for self-dev PRs, merges, and reverts |
 | `RESEARCH_BIND_HOST` | no | install.sh | service.env | `127.0.0.1` (or the tailnet IP) |
 | `RESEARCH_PORT` | no | install.sh | service.env | Default `8710` |
 | `RESEARCH_STATE_DIR` | no | install.sh | service.env | Records, traces, scratch, spend ledger |

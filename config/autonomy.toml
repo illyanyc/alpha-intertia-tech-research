@@ -1,0 +1,33 @@
+# Autonomous schedule for research-scheduler. Protected core: only Illya edits this file, and the
+# developer agent cannot propose changes to it. The epoch, day, month, and epochs-per-day caps stay in
+# config/caps.toml; the scheduler never runs an epoch or a dev cycle past them.
+
+enabled = true
+tick_seconds = 60
+
+# A research epoch every N hours, when the queue is idle and the caps leave room.
+research_every_hours = 8
+# Epoch configs (epochs/*.toml names) to rotate through; empty = every config, in name order.
+rotation = []
+
+# After each finished epoch the developer agent proposes a code change and the bot opens a PR.
+dev_cycle_after_epoch = true
+review_wait_minutes = 20        # wait this long for reviews/{epoch}.json before the dev cycle runs anyway
+developer_timeout_minutes = 30
+
+# Auto-merge of green self-dev PRs. Also needs RESEARCH_BOT_GITHUB_TOKEN in scheduler.env.
+# Off until Illya turns it on (see docs/setup-guide.md, "Self-rewrite").
+automerge = false
+merge_wait_hours = 12           # close a self-dev PR whose checks never finish
+deploy_timeout_minutes = 30     # roll back a merge the updater has not deployed by then
+max_consecutive_rollbacks = 3   # then a human checkpoint stops dev cycles and merges
+
+# Nightly full eval (visible + held-out) at this local hour, with the service's keys in a child process
+# only, config/eval-caps.toml, and its own ledger and state dir. Empty command = skipped.
+nightly_eval = true
+nightly_eval_hour = 3
+nightly_eval_cmd = [
+  "/bin/bash", "deploy/run-with-env.sh", "~/.config/research/service.env", "--",
+  "/usr/bin/env", "RESEARCH_STATE_DIR=state/eval-nightly", ".venv/bin/research-evals", "--cases", "evals/cases.json", "--heldout", "evals/heldout.json",
+  "--caps", "config/eval-caps.toml", "--out", "{out}",
+]

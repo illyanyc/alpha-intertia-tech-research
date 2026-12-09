@@ -1,0 +1,12 @@
+[Unit]
+Description=Research autonomous scheduler (epochs, dev cycles, merge and rollback; no provider keys)
+After=research-api.service
+
+[Service]
+WorkingDirectory=@APP_DIR@
+ExecStart=/bin/bash @APP_DIR@/deploy/run-with-env.sh @CONF_DIR@/scheduler.env -- @APP_DIR@/.venv/bin/research-scheduler --state @APP_DIR@/state --repo @APP_DIR@
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

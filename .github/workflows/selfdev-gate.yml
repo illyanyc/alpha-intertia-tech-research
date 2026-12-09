@@ -1,0 +1,142 @@
+name: selfdev-gate
+
+# Defined on main; gates developer-agent PRs (head branches selfdev/*).
+#   guard: main's code reads the PR diff as data. Every path must be allowlisted, nothing protected,
+#          no forbidden added line. A human PR passes with a notice: this gate is not its reviewer.
+#   evals: only for an eligible, same-repo, non-revert selfdev PR. Runs the frozen eval cases and
+#          fixtures from main twice, on the base code and on the PR code, and fails unless the PR is
+#          adoptable (every positive control passes; a skip is not a pass) and nothing regressed
+#          against the base. The PR code runs here with the selfdev-evals environment's keys, so use
+#          separate low-cap keys there; the guard rejects env, file, process, and network access.
+# The scheduler on the host merges only when test, guard, and evals all succeed (revert PRs: test
+# and guard). It never checks out PR code anywhere else.
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfdev-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      selfdev: ${{ steps.guard.outputs.selfdev }}
+      eligible: ${{ steps.guard.outputs.eligible }}
+      revert: ${{ steps.guard.outputs.revert }}
+    steps:
+      - name: Check out main (trusted code only)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the PR head as data
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "pull/${PR_NUMBER}/head:pr-head"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --locked
+
+      - name: Allowlist guard
+        id: guard
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          set -euo pipefail
+          git diff --no-renames "$(git merge-base "$BASE_SHA" pr-head)" pr-head > pr.diff
+          set +e
+          uv run python -m research.selfdev.guard --branch "$HEAD_REF" < pr.diff > guard.json
+          code=$?
+          set -e
+          cat guard.json
+          uv run python -c 'import json; v = json.load(open("guard.json")); [print(f"{k}={str(v[k]).lower()}") for k in ("selfdev", "eligible", "revert")]' >> "$GITHUB_OUTPUT"
+          case "$HEAD_REF" in
+            selfdev/*)
+              if [ "$SAME_REPO" != "true" ]; then
+                echo "::error::selfdev/ branches must come from this repository"; exit 1
+              fi ;;
+            *) echo "::notice::Not a self-dev PR. Human review only; this gate does not apply." ;;
+          esac
+          exit "$code"
+
+  evals:
+    needs: guard
+    if: needs.guard.outputs.selfdev == 'true' && needs.guard.outputs.eligible == 'true' && needs.guard.outputs.revert != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: selfdev-evals
+    steps:
+      - name: Check out main (frozen evals, fixtures, caps)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Check out the PR code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Use main's evals, config, and dependency lock in the PR tree
+        run: |
+          set -euo pipefail
+          for p in evals config pyproject.toml uv.lock prompts/HEADER.md; do
+            rm -rf "head/$p"; cp -R "base/$p" "head/$p"
+          done
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+
+      - name: Evals on the base
+        working-directory: base
+        env:
+          TURBOPUFFER_API_KEY: ${{ secrets.TURBOPUFFER_API_KEY }}
+          TURBOPUFFER_REGION: ${{ vars.TURBOPUFFER_REGION }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RESEARCH_STATE_DIR: /tmp/eval-base
+        run: |
+          uv sync --locked
+          uv run python -m research.evals --cases evals/cases.json --heldout evals/heldout.json \
+            --caps config/eval-caps.toml --out ../base-report.json
+
+      - name: Evals on the PR, compared against the base
+        working-directory: head
+        env:
+          TURBOPUFFER_API_KEY: ${{ secrets.TURBOPUFFER_API_KEY }}
+          TURBOPUFFER_REGION: ${{ vars.TURBOPUFFER_REGION }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RESEARCH_STATE_DIR: /tmp/eval-head
+        run: |
+          uv sync --locked
+          uv run python -m research.evals --cases evals/cases.json --heldout evals/heldout.json \
+            --caps config/eval-caps.toml --previous ../base-report.json --out ../head-report.json --gate
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selfdev-eval-reports
+          path: |
+            base-report.json
+            head-report.json
+          if-no-files-found: ignore

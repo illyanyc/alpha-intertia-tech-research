@@ -30,6 +30,12 @@ max_tokens = 4096
 model = "claude-sonnet-5-5"
 max_tokens = 4096
 
+# Self-rewrite developer: returns whole files, so it needs a large output budget.
+# Reservation per call: ~25k input tokens x $4/M + 16k x $20/M = about $0.42, under the epoch cap.
+[agents.developer]
+model = "claude-opus-5-5"
+max_tokens = 16000
+
 [retries]
 json_repair = 2
 lean_attempts = 2

@@ -1,0 +1,22 @@
+[Unit]
+Description=Research autonomous scheduler (epochs, dev cycles, merge and rollback; no provider keys)
+After=research-api.service
+
+[Service]
+User=research
+Group=research
+WorkingDirectory=/srv/research/app
+# The API token, the developer token, and the bot's GitHub token. Never provider keys.
+LoadCredential=scheduler.env:/etc/research/scheduler.env
+ExecStart=/bin/bash /srv/research/app/deploy/run-with-env.sh ${CREDENTIALS_DIRECTORY}/scheduler.env -- /srv/research/app/.venv/bin/research-scheduler --state /srv/research/app/state --repo /srv/research/app
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/research/app/state /srv/research/app/.git
+InaccessiblePaths=/etc/research/service.env /etc/research/reviewer.env
+
+[Install]
+WantedBy=multi-user.target

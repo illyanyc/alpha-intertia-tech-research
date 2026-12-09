@@ -4,9 +4,14 @@ import plistlib
 import py_compile
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
+
+from research.models_client import Routing
+from research.selfdev.scheduler import AutonomyConfig
+from research.spend import Caps, PriceTable
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
@@ -19,10 +24,13 @@ def test_launchd_plists_parse_and_hold_no_secrets(plist):
     assert data["Label"] == plist.stem
     env = data.get("EnvironmentVariables", {})
     assert not any("KEY" in k or "TOKEN" in k for k in env)
-    if plist.stem.endswith(("api", "reviewer")):
+    if plist.stem.endswith(("api", "reviewer", "scheduler")):
         assert data["ProgramArguments"][1].endswith("run-with-env.sh")
     if plist.stem.endswith("reviewer"):
         assert data["ProgramArguments"][2].endswith("reviewer.env")
+    if plist.stem.endswith("scheduler"):
+        assert data["ProgramArguments"][2].endswith("scheduler.env")
+        assert data["ProgramArguments"][4].endswith("research-scheduler")
     if plist.stem.endswith("sandbox"):
         args = data["ProgramArguments"]
         assert "sandbox-exec" in args and "run-with-env.sh" not in " ".join(args)
@@ -53,6 +61,37 @@ def test_update_script_only_fast_forwards_and_tests_before_restart():
     assert "merge --ff-only" in script and "--is-ancestor" in script
     assert script.index("pytest") < script.index("restart_services\n  log \"now at")
     assert "rolling back" in script
+
+
+def test_scheduler_is_restarted_by_the_updater_and_never_reads_service_env():
+    script = (DEPLOY / "update.sh").read_text()
+    assert "api sandbox reviewer scheduler" in script and "research-scheduler" in script
+    unit = (DEPLOY / "digitalocean" / "systemd" / "research-scheduler.service").read_text()
+    assert "LoadCredential=scheduler.env:/etc/research/scheduler.env" in unit
+    assert "InaccessiblePaths=/etc/research/service.env" in unit
+
+
+def test_selfdev_gate_runs_trusted_code_and_frozen_evals():
+    wf = (ROOT / ".github" / "workflows" / "selfdev-gate.yml").read_text()
+    assert "pull_request_target" in wf and "persist-credentials: false" in wf
+    guard_job = wf.split("\n  evals:\n")[0]
+    assert "github.event.pull_request.head.sha" not in guard_job  # the guard reads the PR only as data
+    assert "python -m research.selfdev.guard" in guard_job
+    evals_job = wf.split("\n  evals:\n")[1]
+    assert "needs.guard.outputs.eligible == 'true'" in evals_job and "revert != 'true'" in evals_job
+    assert 'cp -R "base/$p" "head/$p"' in evals_job and "--previous ../base-report.json" in evals_job
+    assert "--gate" in evals_job and "environment: selfdev-evals" in evals_job
+
+
+def test_autonomy_config_defaults_are_safe():
+    cfg = AutonomyConfig.load(ROOT / "config" / "autonomy.toml")
+    assert cfg.automerge is False and cfg.max_consecutive_rollbacks == 3 and cfg.dev_cycle_after_epoch
+    assert "config/eval-caps.toml" in cfg.nightly_eval_cmd
+    assert "RESEARCH_STATE_DIR=state/eval-nightly" in cfg.nightly_eval_cmd
+    assert Caps.load(ROOT / "config" / "eval-caps.toml").confirmed is False
+    route = Routing.load(ROOT / "config" / "models.toml").agents["developer"]
+    assert route.model in PriceTable.load(ROOT / "config" / "prices.toml").models
+    assert tomllib.loads((ROOT / "config" / "caps.toml").read_text())["epochs_per_day"] >= 1
 
 
 def test_provision_is_dry_run_by_default():
