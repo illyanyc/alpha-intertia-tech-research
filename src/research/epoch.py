@@ -13,8 +13,10 @@ keeps hashes and pointers, never prompt text or raw completions; traces go to th
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +48,7 @@ from research.spend import SpendError
 from research.store import Store
 
 Outcome = Literal["refused", "matched", "blocked", "budget", "error"]
+Observer = Callable[[str, str, dict], Awaitable[None]]  # (epoch_id, kind, payload)
 
 
 class EpochSpec(BaseModel):
@@ -241,6 +244,15 @@ class EpochRunner:
     repo_dir: Path = Path(".")
     gates: Gates = field(default_factory=UnconfiguredGates)
     memory: VectorMemory | None = None
+    observer: Observer | None = None
+
+    async def _notify(self, epoch_id: str, kind: str, payload: dict) -> None:
+        if self.observer is not None:
+            await self.observer(epoch_id, kind, payload)
+
+    async def _stage(self, scratch: Scratch, name: str, obj: BaseModel) -> None:
+        await scratch.put_stage(name, obj)
+        await self._notify(scratch.epoch_id, "stage", {"stage": name, "data": obj.model_dump(mode="json")})
 
     async def run(self, spec: EpochSpec) -> EpochRecord:
         epoch_id = spec.epoch_id or new_epoch_id()
@@ -249,6 +261,7 @@ class EpochRunner:
             git_rev=git_revision(self.repo_dir), started_at=utcnow(),
         )
         await self.models.ledger.start_epoch(epoch_id)
+        await self._notify(epoch_id, "started", {"corpus": spec.corpus, "phenomenon": spec.phenomenon})
         lessons = await self.memory.recent_lessons(spec.corpus) if self.memory else []
         prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
         deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
@@ -259,12 +272,15 @@ class EpochRunner:
                 record.usage.append(UsageLine(role=c.role, model=c.model, input_tokens=c.input_tokens,
                                               output_tokens=c.output_tokens, cost_usd=c.cost_usd))
                 await scratch.add_trace(c.role, "completion", c.model_dump())
+                await self._notify(epoch_id, "completion", c.model_dump(exclude={"text"}))
 
             self.models.set_trace(trace)
             try:
                 await self._stages(deps, spec, record, scratch)
             except SpendError as exc:
                 record.outcome, record.error = "budget", str(exc)
+            except asyncio.CancelledError:
+                record.outcome, record.error = "error", "cancelled from the dashboard"
             except Exception as exc:  # noqa: BLE001 - the record must capture any stage failure
                 record.outcome, record.error = "error", f"{type(exc).__name__}: {exc}"[:2000]
             finally:
@@ -281,6 +297,7 @@ class EpochRunner:
         await self.sink.save(record, build_manifest(record), exported)
         Scratch(self.scratch_root, epoch_id).wipe()
         await self.after_manifest(record, [c.line() for c in record.checks if not c.passed])
+        await self._notify(epoch_id, "finished", {"outcome": record.outcome, "error": record.error})
         return record
 
     async def after_manifest(self, record: EpochRecord, failed: list[str] | None = None) -> None:
@@ -296,10 +313,10 @@ class EpochRunner:
 
     async def _stages(self, deps: AgentDeps, spec: EpochSpec, record: EpochRecord, scratch: Scratch) -> None:
         record.pack = await run_research(deps, spec.corpus, spec.phenomenon)
-        await scratch.put_stage("pack", record.pack)
+        await self._stage(scratch, "pack", record.pack)
 
         card = await run_solver(deps, record.pack)
-        await scratch.put_stage("card", card)
+        await self._stage(scratch, "card", card)
         if card.refused:
             record.card = card
             record.path = await run_engineering(deps, card, record.pack, GateSummary())
@@ -309,14 +326,14 @@ class EpochRunner:
         card = await run_formalizer(deps, card)
         card, record.lean = await self.gates.lean(deps, card)
         record.card = card
-        await scratch.put_stage("card_locked", card)
+        await self._stage(scratch, "card_locked", card)
 
         record.model = await self.gates.model(deps, card)
-        await scratch.put_stage("model_run", record.model)
+        await self._stage(scratch, "model_run", record.model)
 
         record.path = await run_engineering(
             deps, card, record.pack, GateSummary(lean=record.lean, model=record.model),
             research=lambda q: self.research_callback(deps, spec.corpus, q),
         )
-        await scratch.put_stage("path", record.path)
+        await self._stage(scratch, "path", record.path)
         record.outcome = "matched" if (record.model.matched and not record.path.refused) else "blocked"

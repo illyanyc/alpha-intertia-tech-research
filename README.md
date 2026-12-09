@@ -31,6 +31,8 @@ src/research/agents/review.py   reviewer: proposal only; cannot mark a failed ch
 src/research/review_worker.py   reviewer process: refuses to run with provider keys or git tokens in its env
 src/research/evals.py      frozen cases x3 (majority), skips are never passes, adoption gate vs previous version
 src/research/promptgate.py path allowlist for bot prompt PRs (prompts/*.md, prompts/VERSION, reviews/*.json)
+src/research/queue.py      asyncio.Queue, one epoch at a time; pause, resume, cancel; live events for the dashboard
+dashboard/index.html       local dashboard, served by the API at / (reach it through an SSH tunnel or the tailnet)
 evals/                     cases.json (visible), heldout.json (CI only), fixtures/ (published numbers, filled by Illya)
 prompts/                   HEADER.md (fixed rules) + one template per agent + VERSION
 config/                    prices.toml, caps.toml (both must be confirmed by Illya), models.toml
@@ -60,3 +62,12 @@ re-adding a source replaces its rows and deletes ids the new extract no longer h
 fuses with reciprocal rank fusion, and with `visual: true` rescores figures and frames as
 text cosine on the same page or timestamp plus 4 × image cosine.
 Ids in `GET /items/{id}` must be percent-encoded (`#` → `%23`).
+
+## Dashboard
+
+Open `http://127.0.0.1:8710/` through an SSH tunnel (`ssh -L 8710:127.0.0.1:8710 <host>`) or the
+tailnet, and paste `RESEARCH_API_TOKEN`. It shows spend against the caps, the queue, live agent
+calls with the reasoning each provider returned (labeled summarized or raw), every epoch's checks,
+evidence pack, mechanism card (each English math claim beside its locked Lean statement), model
+run, Lean log, product path, and full agent trace. Controls: queue an epoch on either corpus, pause,
+resume, cancel, lower caps (never raise), search. Same-origin only; no CORS is enabled.

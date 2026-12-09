@@ -1,22 +1,35 @@
 """FastAPI control API. External callers use HTTP; agents call the same Store in-process."""
 
+import json
 import logging
+import os
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
 from research.config import Settings
+from research.epoch import EpochRecord, EpochSpec, git_revision
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
+from research.queue import EpochManager, QueueState
 from research.runtime import Runtime, build_runtime
+from research.spend import SpendError
 from research.store import CORPUS_NAMESPACES, Store
 
 log = logging.getLogger("research.api")
+DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard" / "index.html"
+GITHUB_REPO = os.environ.get("RESEARCH_GITHUB_REPO", "illyanyc/alpha-intertia-tech-research")
+CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
 
 
 class WarmRequest(BaseModel):
@@ -35,6 +48,35 @@ class ReviewCompleteRequest(BaseModel):
 
 class ReviewCompleteResponse(BaseModel):
     text: str
+
+
+class CapsUpdate(BaseModel):
+    epoch_usd: float | None = Field(default=None, ge=0)
+    day_usd: float | None = Field(default=None, ge=0)
+    month_usd: float | None = Field(default=None, ge=0)
+    epochs_per_day: int | None = Field(default=None, ge=0)
+
+
+class EpochSummary(BaseModel):
+    epoch_id: str
+    corpus: str
+    phenomenon: str
+    outcome: str | None
+    prompt_version: int
+    git_rev: str
+    started_at: str
+    finished_at: str | None
+    cost_usd: float
+    failed_checks: int
+
+
+def summarize(r: EpochRecord) -> EpochSummary:
+    return EpochSummary(
+        epoch_id=r.epoch_id, corpus=r.spec.corpus, phenomenon=r.spec.phenomenon, outcome=r.outcome,
+        prompt_version=r.prompt_version, git_rev=r.git_rev, started_at=r.started_at.isoformat(),
+        finished_at=r.finished_at.isoformat() if r.finished_at else None,
+        cost_usd=round(sum(u.cost_usd for u in r.usage), 6), failed_checks=sum(1 for c in r.checks if not c.passed),
+    )
 
 
 def _check_bearer(token: SecretStr | None, authorization: str | None, name: str) -> None:
@@ -58,9 +100,14 @@ def create_app(
             rt = await build_runtime(cfg)
         app.state.runtime = rt
         app.state.store = rt.store if rt else store
+        app.state.manager = EpochManager(rt.runner) if rt else None
+        if app.state.manager is not None:
+            app.state.manager.start()
         try:
             yield
         finally:
+            if app.state.manager is not None:
+                await app.state.manager.stop()
             if rt is not None and runtime is None:
                 await rt.close()
 
@@ -81,8 +128,15 @@ def create_app(
     def require_reviewer(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
         _check_bearer(request.app.state.settings.reviewer_token, authorization, "RESEARCH_REVIEWER_TOKEN")
 
+    def get_manager(request: Request) -> EpochManager:
+        mgr = request.app.state.manager
+        if mgr is None:
+            raise HTTPException(503, "epoch runtime is not configured")
+        return mgr
+
     StoreDep = Annotated[Store, Depends(get_store)]
     RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
+    ManagerDep = Annotated[EpochManager, Depends(get_manager)]
     auth = [Depends(require_token)]
 
     @app.get("/healthz")
@@ -107,6 +161,93 @@ def create_app(
     @app.post("/warm", dependencies=auth)
     async def warm(req: WarmRequest, store: StoreDep) -> WarmResponse:
         return WarmResponse(namespaces=await store.warm(req.corpora))
+
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard() -> HTMLResponse:
+        return HTMLResponse(DASHBOARD.read_text(), headers={
+            "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store",
+        })
+
+    @app.get("/status", dependencies=auth)
+    async def status(rt: RuntimeDep, mgr: ManagerDep) -> dict[str, Any]:
+        q = mgr.state(events=0)
+        return {
+            "git_rev": git_revision(rt.settings.repo_dir),
+            "prompt_version": rt.prompts.version,
+            "sandbox": rt.sandbox_mode,
+            "providers": sorted(rt.models.providers),
+            "routing": {role: r.model for role, r in rt.models.routing.agents.items()},
+            "caps": rt.ledger.caps.model_dump(),
+            "prices_confirmed": rt.ledger.prices.confirmed,
+            "spend": await rt.ledger.totals(),
+            "epochs_today": await rt.ledger.epochs_today(),
+            "queue": {"paused": q.paused, "running": q.running, "queued": len(q.queued), "last_error": q.last_error},
+            "corpora": CORPUS_NAMESPACES,
+            "github": {"repo": f"https://github.com/{GITHUB_REPO}",
+                       "pulls": f"https://github.com/{GITHUB_REPO}/pulls"},
+        }
+
+    @app.get("/live", dependencies=auth)
+    async def live(mgr: ManagerDep, events: int = 100) -> QueueState:
+        return mgr.state(events=min(max(events, 0), 500))
+
+    @app.get("/epochs", dependencies=auth)
+    async def list_epochs(rt: RuntimeDep, limit: int = 50) -> list[EpochSummary]:
+        return [summarize(r) for r in await rt.sink.list_records(min(max(limit, 1), 500))]
+
+    @app.get("/epochs/{epoch_id}", dependencies=auth)
+    async def get_epoch(epoch_id: str, rt: RuntimeDep) -> EpochRecord:
+        record = await rt.sink.load(epoch_id) if epoch_id.replace("-", "").isalnum() else None
+        if record is None:
+            raise HTTPException(404, "epoch not found")
+        return record
+
+    @app.get("/epochs/{epoch_id}/trace", dependencies=auth)
+    async def get_trace(epoch_id: str, rt: RuntimeDep) -> list[dict[str, Any]]:
+        if not epoch_id.replace("-", "").isalnum():
+            raise HTTPException(404, "trace not found")
+        path = rt.sink.traces / f"{epoch_id}.json"
+        if not path.exists():
+            raise HTTPException(404, "trace not found")
+        return [
+            {"seq": t["seq"], "at": t["at"], "role": t["role"], "model": t["body"].get("model"),
+             "reasoning_kind": t["body"].get("reasoning_kind"), "reasoning": t["body"].get("reasoning"),
+             "output": (t["body"].get("text") or "")[:20_000], "cost_usd": t["body"].get("cost_usd"),
+             "input_tokens": t["body"].get("input_tokens"), "output_tokens": t["body"].get("output_tokens")}
+            for t in json.loads(path.read_text()).get("traces", [])
+        ]
+
+    @app.post("/epochs", dependencies=auth)
+    async def start_epoch(spec: EpochSpec, rt: RuntimeDep, mgr: ManagerDep) -> EpochSpec:
+        try:
+            rt.ledger.check_confirmed()
+        except SpendError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return mgr.submit(spec)
+
+    @app.post("/queue/pause", dependencies=auth)
+    async def pause(mgr: ManagerDep) -> dict[str, bool]:
+        mgr.pause()
+        return {"paused": True}
+
+    @app.post("/queue/resume", dependencies=auth)
+    async def resume(mgr: ManagerDep) -> dict[str, bool]:
+        mgr.resume()
+        return {"paused": False}
+
+    @app.post("/queue/cancel", dependencies=auth)
+    async def cancel(mgr: ManagerDep) -> dict[str, bool]:
+        return {"cancelled": mgr.cancel_current()}
+
+    @app.post("/caps", dependencies=auth)
+    async def lower_caps(update: CapsUpdate, rt: RuntimeDep) -> dict[str, Any]:
+        """Lower caps for this process. Raising above config/caps.toml is refused."""
+        try:
+            caps = rt.ledger.lower_caps(**update.model_dump(exclude_none=True))
+        except SpendError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        return caps.model_dump()
 
     @app.post("/internal/review/complete", dependencies=[Depends(require_reviewer)])
     async def review_complete(req: ReviewCompleteRequest, rt: RuntimeDep) -> ReviewCompleteResponse:

@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Research epochs</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel-2: #1c2330; --line: #2a3340; --text: #e6edf3; --muted: #8b98a8;
+    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222b38;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f8fa; --panel: #ffffff; --panel-2: #f3f5f8; --line: #d8dee4; --text: #1f2328; --muted: #59636e;
+            --chip: #eef1f4; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+           padding: 12px 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; letter-spacing: .2px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
+          font-size: 12px; white-space: nowrap; }
+  .chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+  .chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+  .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+  .spacer { flex: 1; }
+  main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; padding: 16px 20px 40px; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  input, select, textarea { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+                            border-radius: 8px; padding: 7px 9px; font: inherit; }
+  textarea { min-height: 84px; resize: vertical; }
+  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 7px 12px; font: inherit;
+           font-weight: 600; cursor: pointer; }
+  button.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
+  button.danger { background: var(--bad); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > * { flex: 1; }
+  .bar { height: 6px; background: var(--chip); border-radius: 999px; overflow: hidden; margin-top: 4px; }
+  .bar > span { display: block; height: 100%; background: var(--accent); }
+  .bar.hot > span { background: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover, tbody tr.sel { background: var(--panel-2); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .events { max-height: 340px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+  .event { border-left: 3px solid var(--line); padding: 4px 10px; background: var(--panel-2); border-radius: 0 8px 8px 0; }
+  .event.completion { border-color: var(--accent); }
+  .event.stage { border-color: var(--ok); }
+  .event.rejected, .event.finished.error { border-color: var(--bad); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+  .hit { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--panel-2); }
+  .hit blockquote { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--text); }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--panel-2); border: 1px solid var(--line);
+        border-radius: 8px; padding: 8px 10px; margin: 6px 0; font-family: var(--mono); font-size: 12px; max-height: 360px; overflow: auto; }
+  details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; background: var(--panel-2); }
+  summary { cursor: pointer; }
+  .claim { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: start; padding: 8px 0;
+           border-bottom: 1px solid var(--line); }
+  .empty { color: var(--muted); font-style: italic; }
+  #login { max-width: 460px; margin: 12vh auto; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px #0006; max-width: 420px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<section id="login" class="hidden" aria-labelledby="login-title">
+  <h2 id="login-title">Connect</h2>
+  <p class="small muted">Open this page through the SSH tunnel or tailnet. Paste the dashboard token
+    (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this tab's session storage only.</p>
+  <label for="token">Token</label>
+  <input id="token" type="password" autocomplete="off">
+  <div class="row" style="margin-top:10px"><button id="connect">Connect</button></div>
+</section>
+
+<div id="app" class="hidden">
+<header>
+  <h1>Research epochs</h1>
+  <div class="meta" id="meta"></div>
+  <div class="spacer"></div>
+  <div class="meta">
+    <a id="pulls" target="_blank" rel="noopener noreferrer">Open PRs</a>
+    <button class="secondary" id="logout" title="Forget the token for this tab">Disconnect</button>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section aria-labelledby="h-spend">
+      <h2 id="h-spend">Spend</h2>
+      <div id="spend"></div>
+    </section>
+
+    <section aria-labelledby="h-start">
+      <h2 id="h-start">Start an epoch</h2>
+      <label for="preset">Preset</label>
+      <select id="preset"><option value="">Custom</option></select>
+      <label for="corpus">Corpus</label>
+      <select id="corpus"></select>
+      <label for="phenomenon">Phenomenon</label>
+      <textarea id="phenomenon" placeholder="One phenomenon, in plain language"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="start">Queue epoch</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="secondary" id="pause">Pause queue</button>
+        <button class="secondary" id="resume">Resume</button>
+        <button class="danger" id="cancel">Cancel running</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-caps">
+      <h2 id="h-caps">Lower caps</h2>
+      <p class="small muted">Caps can only go down from here. Raising one means editing
+        <span class="mono">config/caps.toml</span>.</p>
+      <div class="grid2">
+        <div><label for="cap-epoch">Epoch $</label><input id="cap-epoch" type="number" min="0" step="0.5"></div>
+        <div><label for="cap-day">Day $</label><input id="cap-day" type="number" min="0" step="1"></div>
+        <div><label for="cap-month">Month $</label><input id="cap-month" type="number" min="0" step="5"></div>
+        <div><label for="cap-epd">Epochs / day</label><input id="cap-epd" type="number" min="0" step="1"></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="secondary" id="caps-save">Apply</button></div>
+    </section>
+
+    <section aria-labelledby="h-search">
+      <h2 id="h-search">Search</h2>
+      <div class="row">
+        <select id="s-corpus" aria-label="Search corpus"></select>
+        <select id="s-modality" aria-label="Modality">
+          <option value="">All modalities</option><option value="chunk,abstract">Text</option>
+          <option value="figure">Figures</option><option value="transcript,frame">Video</option>
+        </select>
+      </div>
+      <label for="s-query">Query</label>
+      <input id="s-query" placeholder="quantum inequalities">
+      <div class="row" style="margin-top:8px">
+        <label class="small" style="display:flex;gap:6px;align-items:center;margin:0">
+          <input id="s-visual" type="checkbox" style="width:auto"> Rescore figures/frames</label>
+        <button id="s-go">Search</button>
+      </div>
+      <div id="s-results" style="margin-top:10px"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section aria-labelledby="h-live">
+      <h2 id="h-live">Live</h2>
+      <div id="live-head" class="small muted"></div>
+      <div id="events" class="events" aria-live="polite"></div>
+    </section>
+
+    <section aria-labelledby="h-epochs">
+      <h2 id="h-epochs">Epochs</h2>
+      <table>
+        <thead><tr><th>Epoch</th><th>Corpus</th><th>Phenomenon</th><th>Outcome</th><th>Checks</th><th>Cost</th></tr></thead>
+        <tbody id="epochs"></tbody>
+      </table>
+    </section>
+
+    <section aria-labelledby="h-detail" id="detail-wrap" class="hidden">
+      <h2 id="h-detail">Epoch detail</h2>
+      <div id="detail"></div>
+    </section>
+  </div>
+</main>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const TOKEN_KEY = "research-token";
+let status = null, selected = null, presets = [];
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+const money = (x) => "$" + Number(x || 0).toFixed(x >= 1 ? 2 : 4);
+const short = (s, n = 80) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
+const outcomeClass = (o) => ({ matched: "ok", refused: "warn", blocked: "warn", error: "bad", budget: "bad" })[o] || "";
+
+function toast(msg, bad) {
+  const t = h("div", { class: "toast", role: "status" }, msg);
+  if (bad) t.style.borderColor = "var(--bad)";
+  document.body.append(t);
+  setTimeout(() => t.remove(), 4200);
+}
+
+async function api(path, opts = {}) {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  const res = await fetch(path, {
+    ...opts,
+    headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json", ...(opts.headers || {}) },
+  });
+  if (res.status === 401) { logout(); throw new Error("token rejected"); }
+  const body = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) throw new Error((body && body.detail) ? JSON.stringify(body.detail) : res.statusText);
+  return body;
+}
+
+function logout() {
+  sessionStorage.removeItem(TOKEN_KEY);
+  $("app").classList.add("hidden"); $("login").classList.remove("hidden");
+}
+
+function bar(label, used, cap) {
+  const pct = cap > 0 ? Math.min(100, (used / cap) * 100) : 100;
+  return h("div", { style: "margin-bottom:10px" },
+    h("div", { class: "row small" }, h("span", {}, label), h("span", { class: "mono", style: "text-align:right" },
+      `${money(used)} / ${money(cap)}`)),
+    h("div", { class: "bar" + (pct > 80 ? " hot" : "") }, h("span", { style: `width:${pct}%` })));
+}
+
+function renderStatus(s) {
+  status = s;
+  const q = s.queue;
+  $("meta").replaceChildren(
+    h("span", { class: "chip mono", title: s.git_rev }, "rev " + s.git_rev.slice(0, 8)),
+    h("span", { class: "chip" }, "prompts v" + s.prompt_version),
+    h("span", { class: "chip " + (s.sandbox === "unconfigured" ? "bad" : "ok") }, "sandbox: " + s.sandbox),
+    h("span", { class: "chip " + (s.providers.length ? "ok" : "bad") }, "providers: " + (s.providers.join(", ") || "none")),
+    h("span", { class: "chip " + (s.caps.confirmed && s.prices_confirmed ? "ok" : "bad") },
+      s.caps.confirmed && s.prices_confirmed ? "caps confirmed" : "caps/prices not confirmed"),
+    h("span", { class: "chip " + (q.paused ? "warn" : "ok") }, q.paused ? "queue paused" : "queue running"),
+    q.running ? h("span", { class: "chip ok mono" }, "running " + q.running) : null,
+    q.queued ? h("span", { class: "chip" }, q.queued + " queued") : null,
+  );
+  $("pulls").href = s.github.pulls;
+  $("spend").replaceChildren(
+    bar("Today", s.spend.day_usd, s.caps.day_usd),
+    bar("This month", s.spend.month_usd, s.caps.month_usd),
+    h("div", { class: "small muted" }, `Epoch cap ${money(s.caps.epoch_usd)} · ${s.epochs_today} of ${s.caps.epochs_per_day} epochs today`),
+    q.last_error ? h("div", { class: "small", style: "color:var(--bad);margin-top:6px" }, q.last_error) : null,
+  );
+  for (const [id, key] of [["cap-epoch", "epoch_usd"], ["cap-day", "day_usd"], ["cap-month", "month_usd"], ["cap-epd", "epochs_per_day"]]) {
+    if (document.activeElement !== $(id)) $(id).value = s.caps[key];
+  }
+  for (const sel of [$("corpus"), $("s-corpus")]) {
+    if (!sel.options.length) for (const c of Object.keys(s.corpora)) sel.append(h("option", { value: c }, `${c} (${s.corpora[c]})`));
+  }
+}
+
+function eventLine(e) {
+  const p = e.payload || {};
+  const time = new Date(e.at).toLocaleTimeString();
+  let body;
+  if (e.kind === "completion") {
+    body = h("div", {},
+      h("div", { class: "small" }, h("b", {}, p.role), " · ", h("span", { class: "mono" }, p.model), " · ",
+        money(p.cost_usd), " · ", `${p.input_tokens} in / ${p.output_tokens} out`),
+      p.reasoning ? h("details", {}, h("summary", { class: "small muted" }, `thinking (${p.reasoning_kind}, as returned by the provider)`),
+        h("pre", {}, p.reasoning)) : h("div", { class: "small muted" }, "no reasoning returned"));
+  } else if (e.kind === "stage") {
+    body = h("div", { class: "small" }, "stage ", h("b", {}, p.stage), " written");
+  } else if (e.kind === "finished") {
+    body = h("div", { class: "small" }, "finished: ", h("b", {}, p.outcome), p.error ? " · " + short(p.error, 160) : "");
+  } else if (e.kind === "rejected") {
+    body = h("div", { class: "small" }, "not started: " + p.error);
+  } else {
+    body = h("div", { class: "small" }, e.kind, " ", short(p.phenomenon || "", 120));
+  }
+  return h("div", { class: `event ${e.kind} ${p.outcome === "error" ? "error" : ""}` },
+    h("div", { class: "small muted mono" }, `${time} · ${e.epoch_id}`), body);
+}
+
+function renderLive(state) {
+  $("live-head").textContent = state.running ? `Running ${state.running}` : (state.paused ? "Queue paused" : "Idle");
+  const events = state.events.slice().reverse();
+  $("events").replaceChildren(...(events.length ? events.map(eventLine) : [h("div", { class: "empty" }, "No events yet")]));
+}
+
+function renderEpochs(list) {
+  $("epochs").replaceChildren(...(list.length ? list.map((e) => h("tr", {
+      class: e.epoch_id === selected ? "sel" : "", onclick: () => openEpoch(e.epoch_id), tabindex: 0,
+      onkeydown: (ev) => { if (ev.key === "Enter") openEpoch(e.epoch_id); } },
+    h("td", { class: "mono" }, e.epoch_id),
+    h("td", {}, e.corpus),
+    h("td", { title: e.phenomenon }, short(e.phenomenon, 70)),
+    h("td", {}, h("span", { class: "chip " + outcomeClass(e.outcome) }, e.outcome || "running")),
+    h("td", {}, e.failed_checks ? h("span", { class: "chip bad" }, e.failed_checks + " failed") : h("span", { class: "chip ok" }, "all pass")),
+    h("td", { class: "mono" }, money(e.cost_usd)),
+  )) : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "No epochs yet"))]));
+}
+
+function hitCard(hit) {
+  return h("div", { class: "hit" },
+    h("div", { class: "small" }, h("span", { class: "chip" }, hit.modality), " ", h("b", {}, hit.title || hit.id),
+      hit.year ? ` (${hit.year})` : "", " · ", h("span", { class: "mono" }, hit.id)),
+    h("div", { class: "small muted" }, hit.citation, hit.locator ? " · " + hit.locator : "", " · score ",
+      Number(hit.score).toFixed(4)),
+    h("blockquote", { class: "small" }, hit.quote));
+}
+
+function kv(obj) {
+  const entries = Object.entries(obj || {});
+  if (!entries.length) return h("div", { class: "empty small" }, "none");
+  return h("table", {}, h("tbody", {}, entries.map(([k, v]) => h("tr", {}, h("td", { class: "mono" }, k),
+    h("td", { class: "mono" }, v === null ? "null" : String(v))))));
+}
+
+function list(items, empty = "none") {
+  return items && items.length ? h("ul", { class: "small" }, items.map((x) => h("li", {}, x))) : h("div", { class: "empty small" }, empty);
+}
+
+async function openEpoch(id) {
+  selected = id;
+  const [r, trace] = await Promise.all([api(`/epochs/${encodeURIComponent(id)}`), api(`/epochs/${encodeURIComponent(id)}/trace`).catch(() => [])]);
+  const card = r.card, path = r.path, model = r.model, pack = r.pack;
+  $("detail-wrap").classList.remove("hidden");
+  $("detail").replaceChildren(
+    h("div", { class: "row small" },
+      h("span", {}, h("b", { class: "mono" }, r.epoch_id)),
+      h("span", { class: "chip " + outcomeClass(r.outcome) }, r.outcome || "running"),
+      h("span", { class: "chip mono" }, "rev " + r.git_rev.slice(0, 8)),
+      h("span", { class: "chip" }, "prompts v" + r.prompt_version),
+      h("span", { class: "chip" }, r.spec.corpus)),
+    h("p", {}, r.spec.phenomenon),
+    r.error ? h("pre", { style: "border-color:var(--bad)" }, r.error) : null,
+    h("h3", { class: "small muted" }, "Checks (computed by the runner)"),
+    h("div", { class: "row", style: "flex-wrap:wrap;justify-content:flex-start" },
+      (r.checks || []).map((c) => h("span", { class: "chip " + (c.passed ? "ok" : "bad"), title: c.detail, style: "flex:0 0 auto" },
+        `${c.passed ? "✓" : "✗"} ${c.name}`))),
+    h("details", { open: true }, h("summary", {}, "Mechanism card"),
+      card ? h("div", {},
+        h("div", { class: "row small" }, h("span", { class: "chip " + (card.refused ? "warn" : "ok") }, card.refused ? "refused" : "mechanism"),
+          h("span", { class: "chip" }, "confidence " + card.confidence)),
+        h("p", {}, card.statement),
+        h("div", { class: "grid2" },
+          h("div", {}, h("div", { class: "small muted" }, "Steps"), list(card.steps)),
+          h("div", {}, h("div", { class: "small muted" }, "Constraints"), list(card.constraints))),
+        h("div", { class: "small muted" }, "Falsifier"), h("p", { class: "small" }, card.falsifier || "—"),
+        h("div", { class: "grid2" },
+          h("div", {}, h("div", { class: "small muted" }, "Inputs (visible to the notebook)"),
+            kv(Object.fromEntries((card.inputs || []).map((i) => [`${i.name} [${i.unit}]`, i.value])))),
+          h("div", {}, h("div", { class: "small muted" }, "Predictions (hidden from the modeling agent)"),
+            kv(Object.fromEntries(Object.entries(card.predictions || {}).map(([k, v]) => [`${k} [${card.prediction_units[k]}]`, v]))))),
+        h("div", { class: "small muted", style: "margin-top:8px" }, "Math claims: English beside the locked Lean statement. Only Illya can confirm they match."),
+        (card.math_claims || []).length ? card.math_claims.map((c) => h("div", { class: "claim" },
+          h("div", { class: "small" }, h("span", { class: "chip" }, c.kind), " ", c.english),
+          c.lean_statement ? h("pre", {}, c.lean_statement) : h("div", { class: "empty small" }, c.kind === "physics" ? "checked by the notebook" : "not formalized"),
+          h("span", { class: "chip " + ({ proved: "ok", failed: "bad", unverified: "warn" })[c.status] }, c.status)))
+          : h("div", { class: "empty small" }, "no math claims"))
+        : h("div", { class: "empty" }, "no card")),
+    h("details", {}, h("summary", {}, `Evidence pack (${pack ? pack.support.length + pack.contradict.length + pack.context.length : 0} hits)`),
+      pack ? h("div", {},
+        ...[["Support", pack.support], ["Contradict", pack.contradict], ["Context", pack.context]].map(([name, hits]) =>
+          h("div", {}, h("div", { class: "small muted", style: "margin:8px 0 4px" }, `${name} (${hits.length})`),
+            hits.length ? hits.map(hitCard) : h("div", { class: "empty small" }, "none"))),
+        h("div", { class: "small muted", style: "margin-top:8px" }, "Gaps"), list(pack.gaps))
+        : h("div", { class: "empty" }, "no pack")),
+    h("details", {}, h("summary", {}, "Model run"),
+      model ? h("div", {},
+        h("div", { class: "row small" }, h("span", { class: "chip " + (model.matched ? "ok" : "bad") }, model.matched ? "matched" : "not matched"),
+          h("span", { class: "chip" }, model.library || "—"), h("span", { class: "mono small" }, model.notebook || "")),
+        h("div", { class: "grid2" }, h("div", {}, h("div", { class: "small muted" }, "Predicted"), kv(model.predicted)),
+          h("div", {}, h("div", { class: "small muted" }, "Observed"), kv(model.observed))),
+        h("pre", {}, model.log_excerpt || "")) : h("div", { class: "empty" }, "no model run")),
+    h("details", {}, h("summary", {}, "Lean"),
+      r.lean ? h("div", {}, h("span", { class: "chip " + (r.lean.ok ? "ok" : (r.lean.required ? "bad" : "")) },
+        r.lean.required ? (r.lean.ok ? "all proved" : "not all proved") : "not required"),
+        h("pre", {}, r.lean.log_excerpt || ""), (r.lean.files || []).map((f) => h("details", {}, h("summary", { class: "small" }, "Lean file"), h("pre", {}, f))))
+        : h("div", { class: "empty" }, "no Lean result")),
+    h("details", { open: true }, h("summary", {}, "Product path"),
+      path ? h("div", {},
+        h("span", { class: "chip " + (path.refused ? "warn" : "ok") }, path.refused ? "refused" : "product path"),
+        path.artifact ? h("p", {}, h("b", {}, "Artifact: "), path.artifact) : null,
+        path.next_experiment ? h("p", { class: "small" }, h("b", {}, "Next experiment: "), path.next_experiment) : null,
+        path.who_it_is_for ? h("p", { class: "small" }, h("b", {}, "For: "), path.who_it_is_for) : null,
+        h("div", { class: "small muted" }, "Claims refused"), list(path.claims_refused),
+        h("div", { class: "small muted" }, "Already exists (from the pack)"), list(path.already_exists),
+        h("div", { class: "small muted" }, "Risks"), list(path.risks))
+        : h("div", { class: "empty" }, "no product path")),
+    h("details", {}, h("summary", {}, `Agent trace (${trace.length} calls)`),
+      trace.length ? trace.map((t) => h("details", {},
+        h("summary", { class: "small" }, h("b", {}, t.role), " · ", h("span", { class: "mono" }, t.model), " · ", money(t.cost_usd),
+          " · thinking: ", t.reasoning_kind),
+        t.reasoning ? h("div", {}, h("div", { class: "small muted" }, `Reasoning (${t.reasoning_kind}, as returned by the provider)`), h("pre", {}, t.reasoning)) : null,
+        h("div", { class: "small muted" }, "Output"), h("pre", {}, t.output))) : h("div", { class: "empty small" }, "trace not available")),
+  );
+  refreshEpochs();
+}
+
+async function refreshStatus() {
+  try { renderStatus(await api("/status")); renderLive(await api("/live?events=80")); }
+  catch (e) { if (String(e).includes("token")) return; }
+}
+async function refreshEpochs() { try { renderEpochs(await api("/epochs?limit=50")); } catch (e) { /* shown elsewhere */ } }
+
+async function loadPresets() {
+  try { presets = await api("/epoch-configs"); } catch (e) { presets = []; }
+  const sel = $("preset");
+  sel.replaceChildren(h("option", { value: "" }, "Custom"), ...presets.map((p, i) => h("option", { value: String(i) }, p.name)));
+}
+
+function wire() {
+  $("connect").onclick = () => {
+    const t = $("token").value.trim();
+    if (!t) return;
+    sessionStorage.setItem(TOKEN_KEY, t); $("token").value = "";
+    boot();
+  };
+  $("token").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect").click(); });
+  $("logout").onclick = logout;
+  $("preset").onchange = () => {
+    const p = presets[Number($("preset").value)];
+    if (p) { $("corpus").value = p.corpus; $("phenomenon").value = p.phenomenon; }
+  };
+  $("start").onclick = async () => {
+    const phenomenon = $("phenomenon").value.trim();
+    if (phenomenon.length < 3) return toast("Write the phenomenon first", true);
+    const preset = presets[Number($("preset").value)];
+    try {
+      const spec = await api("/epochs", { method: "POST", body: JSON.stringify({ corpus: $("corpus").value, phenomenon,
+        config_name: preset && preset.phenomenon === phenomenon ? preset.name : null }) });
+      toast("Queued " + spec.epoch_id); refreshStatus();
+    } catch (e) { toast("Not queued: " + e.message, true); }
+  };
+  $("pause").onclick = async () => { await api("/queue/pause", { method: "POST" }); refreshStatus(); };
+  $("resume").onclick = async () => { await api("/queue/resume", { method: "POST" }); refreshStatus(); };
+  $("cancel").onclick = async () => {
+    if (!confirm("Cancel the running epoch? Its record is still written.")) return;
+    const r = await api("/queue/cancel", { method: "POST" }); toast(r.cancelled ? "Cancelling" : "Nothing running");
+  };
+  $("caps-save").onclick = async () => {
+    const body = { epoch_usd: +$("cap-epoch").value, day_usd: +$("cap-day").value, month_usd: +$("cap-month").value,
+                   epochs_per_day: Math.floor(+$("cap-epd").value) };
+    try { await api("/caps", { method: "POST", body: JSON.stringify(body) }); toast("Caps applied"); refreshStatus(); }
+    catch (e) { toast("Refused: " + e.message, true); }
+  };
+  $("s-go").onclick = async () => {
+    const q = $("s-query").value.trim();
+    if (!q) return;
+    const mod = $("s-modality").value;
+    const body = { corpus: $("s-corpus").value, query: q, k: 12, visual: $("s-visual").checked,
+                   filters: mod ? { modality: mod.split(",") } : {} };
+    $("s-results").replaceChildren(h("div", { class: "small muted" }, "Searching…"));
+    try {
+      const r = await api("/search", { method: "POST", body: JSON.stringify(body) });
+      $("s-results").replaceChildren(h("div", { class: "small muted" }, `${r.hits.length} hits in ${r.took_ms.toFixed(0)} ms · ${r.namespace}` +
+        (r.vector_leg ? "" : " · BM25 only (no embedder)")), ...r.hits.map(hitCard));
+    } catch (e) { $("s-results").replaceChildren(h("div", { class: "small", style: "color:var(--bad)" }, e.message)); }
+  };
+  $("s-query").addEventListener("keydown", (e) => { if (e.key === "Enter") $("s-go").click(); });
+}
+
+let timers = [];
+async function boot() {
+  if (!sessionStorage.getItem(TOKEN_KEY)) { logout(); return; }
+  try { renderStatus(await api("/status")); } catch (e) { toast("Could not connect: " + e.message, true); return; }
+  $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  timers.forEach(clearInterval);
+  refreshStatus(); refreshEpochs(); loadPresets();
+  timers = [setInterval(refreshStatus, 3000), setInterval(refreshEpochs, 10000)];
+}
+
+wire();
+boot();
+</script>
+</body>
+</html>
