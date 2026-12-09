@@ -1,0 +1,12 @@
+[Unit]
+Description=Forward the tailnet listener to the research API on loopback
+Requires=research-tailnet.socket
+After=research-api.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8710
+DynamicUser=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes

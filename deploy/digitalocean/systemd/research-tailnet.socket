@@ -1,0 +1,10 @@
+[Unit]
+Description=Research API on the tailnet address only (forwards to 127.0.0.1:8710)
+
+[Socket]
+# The droplet's Tailscale IPv4. FreeBind lets the socket come up before tailscaled has the address.
+ListenStream=100.117.5.22:8710
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target
