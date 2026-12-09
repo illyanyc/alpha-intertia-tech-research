@@ -92,7 +92,7 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, mode
     plan = await deps.call_json("research", plan_ctx, ResearchQueries, model=model)
     queries = [q.strip() for q in plan.queries if q.strip()][:max_queries] or [phenomenon[:500]]
 
-    hits = await gather_hits(deps, corpus, queries)
+    hits = await deps.graph_rerank(await gather_hits(deps, corpus, queries))
     if not hits:
         return build_pack(corpus, phenomenon, [], ResearchLabels(gaps=[f"no hits for: {q}" for q in queries]))
 

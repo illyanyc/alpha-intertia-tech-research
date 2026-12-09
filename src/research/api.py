@@ -28,6 +28,8 @@ from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
 from research.epoch_configs import ConfigPreset, presets
+from research.graph import open_graph_service
+from research.graph.api import graph_router
 from research.library import LibraryClient, StoreLibraryClient, library_router
 from research.login import CODE_TTL_S, SESSION_TTL_S, LoginBroker
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
@@ -41,6 +43,7 @@ log = logging.getLogger("research.api")
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard" / "index.html"
 CHAT_DASHBOARD = DASHBOARD.with_name("chat.html")
 LIBRARY_DASHBOARD = DASHBOARD.with_name("library.html")
+GRAPH_DASHBOARD = DASHBOARD.with_name("graph.html")
 GITHUB_REPO = os.environ.get("RESEARCH_GITHUB_REPO", "illyanyc/alpha-intertia-tech-research")
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -160,6 +163,8 @@ def create_app(
             limits=rt.discovery.config.limits if rt and rt.discovery else None, raw_root=cfg.state_dir / "raw")
         if bulk_registry is not None and bulk_registry.is_empty() and app.state.store is not None:
             app.state.registry_backfill = asyncio.create_task(backfill_registry(app.state.store, bulk_registry))
+        own_graph = rt is None or rt.graph is None
+        app.state.graph = open_graph_service(cfg.state_dir, app.state.store) if own_graph else rt.graph
         app.state.manager = EpochManager(rt.runner) if rt else None
         if app.state.manager is not None:
             app.state.manager.start()
@@ -170,6 +175,8 @@ def create_app(
         finally:
             if app.state.manager is not None:
                 await app.state.manager.stop()
+            if own_graph:
+                app.state.graph.close()
             if rt is not None and runtime is None:
                 await rt.close()
 
@@ -277,6 +284,12 @@ def create_app(
 
     app.include_router(chat_router(auth))
     app.include_router(library_router(auth))
+
+    @app.get("/graph", response_class=HTMLResponse)
+    async def graph_dashboard() -> HTMLResponse:
+        return page(GRAPH_DASHBOARD)
+
+    app.include_router(graph_router(auth))
 
     @app.get("/status", dependencies=auth)
     async def status(rt: RuntimeDep, mgr: ManagerDep) -> dict[str, Any]:

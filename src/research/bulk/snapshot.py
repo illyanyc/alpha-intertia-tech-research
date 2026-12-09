@@ -25,6 +25,8 @@ import pyarrow.compute as pc
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 
+from research.bulk.openalex import authorship
+
 BUCKET = "openalex"
 PREFIX = "data/parquet/works/"
 COLUMNS = [
@@ -72,6 +74,7 @@ def row_to_meta(r: dict[str, Any]) -> dict[str, Any]:
         "venue": (loc.get("source") or {}).get("display_name"),
         "authors": [((a or {}).get("author") or {}).get("display_name") or ""
                     for a in (r.get("authorships") or [])][:20],
+        "authorships": [authorship(a) for a in (r.get("authorships") or [])[:20]],
         "abstract": abstract_text(r.get("abstract_inverted_index")),
         "oa_status": (r.get("open_access") or {}).get("oa_status"),
         "license": best.get("license"),

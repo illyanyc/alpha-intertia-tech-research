@@ -38,7 +38,7 @@ ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(re.compile(p) for p in (
 
 # Protected core. Order matters only for the checkpoint kind; any match makes the path protected.
 PROTECTED: tuple[tuple[re.Pattern[str], Checkpoint], ...] = tuple((re.compile(p), kind) for p, kind in (
-    (r"^config/(caps|prices|eval-caps)\.toml$", "cap_increase"),
+    (r"^config/(caps|prices|eval-caps|graph-caps)\.toml$", "cap_increase"),
     (r"^config/(models|discovery)\.toml$", "new_paid_resource"),
     (r"^(pyproject\.toml|uv\.lock)$", "new_paid_resource"),
     (r"^deploy/", "new_paid_resource"),

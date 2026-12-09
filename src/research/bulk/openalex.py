@@ -50,6 +50,16 @@ def abstract_from_index(inverted: dict[str, list[int]] | None) -> str:
     return " ".join(w for _, w in sorted((p, w) for w, ps in inverted.items() for p in ps))
 
 
+def authorship(a: dict[str, Any] | None) -> dict[str, Any]:
+    """Author and institution ids for the graph's authored_by and affiliated_with edges."""
+    author = (a or {}).get("author") or {}
+    return {
+        "author": {k: author.get(k) for k in ("id", "display_name", "orcid")},
+        "institutions": [{k: i.get(k) for k in ("id", "display_name", "ror", "country_code")}
+                         for i in ((a or {}).get("institutions") or [])[:5] if i],
+    }
+
+
 def to_meta(w: dict[str, Any]) -> dict[str, Any]:
     topic = w.get("primary_topic") or {}
     best = w.get("best_oa_location") or {}
@@ -71,6 +81,7 @@ def to_meta(w: dict[str, Any]) -> dict[str, Any]:
         "field": ((topic.get("field") or {}).get("display_name")),
         "venue": ((loc.get("source") or {}).get("display_name")),
         "authors": [((a.get("author") or {}).get("display_name") or "") for a in (w.get("authorships") or [])][:20],
+        "authorships": [authorship(a) for a in (w.get("authorships") or [])[:20]],
         "abstract": abstract_from_index(w.get("abstract_inverted_index")),
         "oa_status": (w.get("open_access") or {}).get("oa_status"),
         "license": best.get("license"),
