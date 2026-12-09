@@ -75,6 +75,12 @@ tier = "undergrad"
 max_tokens = 4096
 expected_output_tokens = 3300
 
+# Graph concept extraction (abstracts only), charged to config/graph-caps.toml, never the epoch caps.
+[agents.graph_concepts]
+tier = "undergrad"
+max_tokens = 1200
+expected_output_tokens = 300
+
 [agents.chat_digest]
 tier = "undergrad"
 max_tokens = 2048

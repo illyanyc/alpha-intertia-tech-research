@@ -1,0 +1,22 @@
+# Spend caps in USD for the graph layer only: concept extraction from abstracts on the undergrad tier
+# (config/models.toml [agents.graph_concepts]). Separate from config/caps.toml (epochs) and
+# config/ingest.toml (embedding and storage): its own ledger in state/graph/graph-spend.sqlite.
+# Building the graph, PageRank, clusters, and gap lists make no model calls and cost nothing.
+#
+# Design note (knowledge-graph-and-agentic-research.md, 9 Dec 2026): ~650 input + ~250 output tokens per
+# abstract. The pilot (~56k abstracts) is about $23 on DeepSeek V4.1 Flash ($0.25/$1 per M tokens) and
+# about $11 on the Haiku-class fallback. epoch_usd is the cap for one extraction run.
+
+confirmed = true
+
+epoch_usd = 25.00
+day_usd = 25.00
+month_usd = 50.00
+epochs_per_day = 4  # unused: extraction runs never start an epoch
+
+[extraction]
+concurrency = 8
+max_abstract_chars = 4000
+min_abstract_chars = 200
+# Hand-check 200 extractions before any run over this many abstracts (pass --hand-checked).
+hand_check_over = 10000
