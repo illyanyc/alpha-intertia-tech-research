@@ -9,7 +9,7 @@ users:
   - name: research
     system: true
     shell: /bin/bash
-    home: /srv/research
+    homedir: /srv/research
   - name: research-reviewer
     system: true
     shell: /usr/sbin/nologin
@@ -20,7 +20,7 @@ write_files:
   - path: /etc/sudoers.d/research-restart
     permissions: "0440"
     content: |
-      research ALL=(root) NOPASSWD: /usr/bin/systemctl restart research-api, /usr/bin/systemctl restart research-reviewer
+      research ALL=(root) NOPASSWD: /usr/bin/systemctl restart research-api, /usr/bin/systemctl restart research-reviewer, /usr/bin/systemctl restart research-scheduler
   - path: /etc/research/README
     content: |
       service.env  : root:root 0600. TURBOPUFFER_API_KEY, provider keys, RESEARCH_API_TOKEN, RESEARCH_REVIEWER_TOKEN,
@@ -39,7 +39,11 @@ runcmd:
   - cp /srv/research/app/deploy/digitalocean/systemd/research-*.service /srv/research/app/deploy/digitalocean/systemd/research-*.timer /etc/systemd/system/
   - rm -f /etc/systemd/system/research-sandbox-worker.service
   - systemctl daemon-reload
-  - systemctl enable research-update.timer research-embedder.service
-  - ufw default deny incoming && ufw default allow outgoing && ufw allow 22/tcp && ufw --force enable
+  # The embedder unit is installed but not enabled: service.env points EMBEDDER_URL at Modal.
+  - systemctl enable research-update.timer
   - curl -fsSL https://tailscale.com/install.sh | sh
-  # Then, by hand: tailscale up; write /etc/research/{service,reviewer}.env; systemctl enable --now research-api research-reviewer
+  # Inbound only on the tailnet interface. Port 22 stays open on eth0 for the bootstrap SSH that the
+  # cloud firewall limits to one address; `ufw delete allow 22/tcp` once Tailscale is up.
+  - ufw default deny incoming && ufw default allow outgoing && ufw allow in on tailscale0 && ufw allow 22/tcp && ufw --force enable
+  # Then, by hand: tailscale up --hostname=research-agent; tailscale serve --bg 8710;
+  # write /etc/research/{service,reviewer,scheduler}.env; systemctl enable --now research-api research-reviewer research-scheduler
