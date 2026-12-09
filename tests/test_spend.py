@@ -86,8 +86,9 @@ def test_price_schedule_switches_on_date():
         table.cost("unknown", 1, 1)
 
 
-def test_shipped_configs_parse_and_are_unconfirmed():
+def test_shipped_configs_are_confirmed_and_conservative():
     table = PriceTable.load()
     c = Caps.load()
-    assert not table.confirmed and not c.confirmed
+    assert table.confirmed and c.confirmed
+    assert c.day_usd <= 10 and c.month_usd <= 150 and c.epochs_per_day <= 3 and c.epoch_usd <= c.day_usd
     assert table.models["gemini-3.8-flash"].at(date(2027, 2, 1)) == (1.5, 7.5)

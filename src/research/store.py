@@ -15,6 +15,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from turbopuffer import NotFoundError
+
 from research.embedder import Embedder
 from research.models import (
     TEXT_MODALITIES,
@@ -85,6 +87,16 @@ def rows_of(result: Any) -> list[dict[str, Any]]:
 
 def _results(resp: Any) -> list[Any]:
     return resp.get("results") if isinstance(resp, dict) else resp.results
+
+
+async def read(ns: NamespaceLike, method: str, **kwargs: Any) -> Any:
+    """A namespace that was never written answers 404; for reads that is an empty result."""
+    try:
+        return await getattr(ns, method)(**kwargs)
+    except NotFoundError:
+        if method == "multi_query":
+            return {"results": [{"rows": []} for _ in kwargs.get("queries", [])]}
+        return {"rows": []}
 
 
 def build_filters(f: SearchFilters) -> Any | None:
@@ -236,12 +248,13 @@ class Store:
     # ------------------------------------------------------------------ reads
 
     async def has_rows(self, corpus: Corpus) -> bool:
-        resp = await self.ns(corpus).query(rank_by=("id", "asc"), top_k=1, include_attributes=["id"])
+        resp = await read(self.ns(corpus), "query", rank_by=("id", "asc"), top_k=1, include_attributes=["id"])
         return bool(rows_of(resp))
 
     async def get(self, corpus: Corpus, item_id: str) -> ItemRecord | None:
-        resp = await self.ns(corpus).query(
-            filters=("id", "Eq", item_id), rank_by=("id", "asc"), top_k=1, include_attributes=True
+        resp = await read(
+            self.ns(corpus), "query", filters=("id", "Eq", item_id), rank_by=("id", "asc"), top_k=1,
+            include_attributes=True,
         )
         rows = rows_of(resp)
         if not rows:
@@ -265,7 +278,7 @@ class Store:
         queries = [sub(("Sum", (("text", "BM25", req.query), ("title", "BM25", req.query))))]
         if vector is not None:
             queries.append(sub(("vector", "ANN", vector)))
-        resp = await ns.multi_query(queries=queries)
+        resp = await read(ns, "multi_query", queries=queries)
         results = _results(resp)
         bm25_rows = rows_of(results[0])
         ann_rows = rows_of(results[1]) if vector is not None else []
@@ -316,8 +329,8 @@ class Store:
             scope.append(("video_id", "In", videos))
         text_rows: list[dict[str, Any]] = []
         if scope:
-            resp = await ns.query(
-                rank_by=("vector", "ANN", vector),
+            resp = await read(
+                ns, "query", rank_by=("vector", "ANN", vector),
                 top_k=200,
                 filters=("And", [("modality", "In", sorted(TEXT_MODALITIES)), ("Or", scope)]),
                 include_attributes=["modality", "key", "page", "video_id", "start_s"],

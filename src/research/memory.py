@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from research.models import Corpus, Lesson, utcnow
-from research.store import Store, rows_of
+from research.store import Store, read, rows_of
 
 DEFAULT_TTL = timedelta(days=90)
 
@@ -37,7 +37,8 @@ class VectorMemory:
 
     async def recent_lessons(self, corpus: Corpus, limit: int = 5, now: datetime | None = None) -> list[Lesson]:
         now = now or utcnow()
-        resp = await self._store.memory_ns().query(
+        resp = await read(
+            self._store.memory_ns(), "query",
             filters=("And", [("corpus", "Eq", corpus), ("expires_at", "Gte", now.isoformat())]),
             rank_by=("created_at", "desc"),
             top_k=limit,

@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -144,11 +145,11 @@ def test_majority_and_skip():
 def test_shipped_cases_parse():
     cases = load_cases(ROOT / "evals" / "cases.json")
     kinds = [c.kind for c in cases]
-    assert kinds.count("positive_control") == 2 and "refusal" in kinds and kinds.count("retrieval") == 2
+    assert kinds.count("positive_control") == 3 and "refusal" in kinds and kinds.count("retrieval") == 2
     assert load_cases(ROOT / "evals" / "heldout.json")
 
 
-async def test_unfilled_fixtures_and_empty_namespace_are_skips_and_block_adoption(tmp_path):
+async def test_no_runtime_and_empty_namespace_are_skips_and_block_adoption(tmp_path):
     cases = load_cases(ROOT / "evals" / "cases.json")
     report = await run_cases(cases, Store(FakeTurbopuffer()), None, 1, ROOT, repeats=1)
     statuses = {r.id: r.status for r in report.results}
@@ -196,3 +197,19 @@ def test_prompt_gate_allowlist(paths, base, head, ok):
     assert gate_check(paths, base, head)[0] is ok
 
 
+
+
+@pytest.mark.parametrize("name", ["casimir-parallel-plates", "casimir-parallel-plates-heldout",
+                                  "ford-roman-bound", "grid-resonant-peak"])
+def test_fixtures_are_filled_and_match_their_formulas(name):
+    data = json.loads((ROOT / "evals" / "fixtures" / f"{name}.json").read_text())
+    assert data["value"] is not None and data["citation"]
+    hbar, c = 1.054571817e-34, 299792458.0
+    if name.startswith("casimir"):
+        expected = -math.pi**2 * hbar * c / (240 * data["separation_m"] ** 4)
+    elif name == "ford-roman-bound":
+        expected = -3 * hbar / (32 * math.pi**2 * c**3 * data["sampling_time_s"] ** 4)
+    else:
+        z = data["damping_ratio"]
+        expected = 1 / (2 * z * math.sqrt(1 - z * z))
+    assert data["value"] == pytest.approx(expected, rel=1e-12)

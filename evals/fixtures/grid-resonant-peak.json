@@ -1,0 +1,11 @@
+{
+  "phenomenon": "The peak steady-state amplitude gain of a single lightly damped electromechanical oscillation mode, modeled as the second-order system G(s) = wn^2 / (s^2 + 2 zeta wn s + wn^2), under sinusoidal forcing swept over all frequencies, for damping ratio zeta = 0.1.",
+  "prediction_key": "resonant_peak",
+  "unit": "dimensionless (peak |G(jw)|)",
+  "value": 5.02518907629606,
+  "damping_ratio": 0.1,
+  "formula": "M_r = 1 / (2 zeta sqrt(1 - zeta^2)), valid for zeta <= 1/sqrt(2)",
+  "citation": "K. Ogata, Modern Control Engineering, 5th ed., Prentice Hall (2010), frequency-response analysis of second-order systems (resonant peak M_r). Electromechanical mode as a second-order system: P. Kundur, Power System Stability and Control, McGraw-Hill (1994), ch. 12.",
+  "source_hit_id": null,
+  "status": "filled 2026-12-09. Grid positive control: the bound the first epoch computes reduces to this for one mode."
+}

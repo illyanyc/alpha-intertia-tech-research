@@ -1,10 +1,12 @@
 {
-  "phenomenon": "The Casimir pressure between two ideal parallel plates at a second separation stated in the fixture paper.",
+  "phenomenon": "The Casimir pressure between two ideal, perfectly conducting, uncharged parallel plates in vacuum at zero temperature, separated by 0.5 micrometres.",
   "prediction_key": "pressure_pa",
   "unit": "Pa",
-  "value": null,
-  "separation_m": null,
-  "citation": null,
+  "value": -0.020802012359164058,
+  "separation_m": 5e-07,
+  "formula": "P = -pi^2 * hbar * c / (240 * a^4)",
+  "constants": "CODATA 2018: hbar = 1.054571817e-34 J s, c = 299792458 m/s",
+  "citation": "H. B. G. Casimir, Proc. K. Ned. Akad. Wet. 51, 793 (1948); G. Bressi et al., Phys. Rev. Lett. 88, 041804 (2002), doi:10.1103/PhysRevLett.88.041804.",
   "source_hit_id": null,
-  "status": "unfilled: skip until a published value and its stored hit id are entered."
+  "status": "filled 2026-12-09"
 }

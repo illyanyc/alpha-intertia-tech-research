@@ -1,5 +1,7 @@
+import httpx
 import pytest
 from pydantic import ValidationError
+from turbopuffer import NotFoundError
 
 from fakes import FakeEmbedder, FakeTurbopuffer, mix, unit
 from research.models import AddItemsRequest, ItemRow, SearchFilters, SearchRequest
@@ -163,3 +165,23 @@ async def test_get_and_warm(tp):
     names = await store.warm()
     assert set(names) == {"negative-energy", "quantum-compute", "energy-grid", "agent-memory"}
     assert tp.namespace("agent-memory").warmed == 1
+
+
+async def test_never_written_namespace_reads_as_empty():
+    class Missing(FakeTurbopuffer):
+        def namespace(self, namespace):
+            ns = super().namespace(namespace)
+
+            async def boom(**kw):
+                request = httpx.Request("POST", "https://example.invalid")
+                raise NotFoundError("namespace not found", response=httpx.Response(404, request=request), body=None)
+
+            ns.query = boom
+            ns.multi_query = boom
+            return ns
+
+    store = Store(Missing(), FakeEmbedder())
+    resp = await store.search(SearchRequest(corpus="energy-grid", query="oscillation"))
+    assert resp.hits == []
+    assert await store.get("energy-grid", "x#0") is None
+    assert await store.has_rows("energy-grid") is False

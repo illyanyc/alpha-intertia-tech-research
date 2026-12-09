@@ -1,20 +1,27 @@
-# USD per million tokens, standard tier, as listed in research-system-scope.md ("Model tokens, rate card only").
-# Only Illya edits this file. The service refuses to start an epoch until `confirmed = true`.
-# Before confirming: check each model id below against the provider's current price page,
-# because the scope doc names price lines ("$4 / $20 line") rather than model ids.
-# Gemini 3.8 Flash doubles to $1.50 / $7.50 on 2027-01-01 (same source); `effective_from` handles that.
+# USD per million tokens, standard tier, short context. Only Illya edits this file.
+# Checked 2026-12-09 against the providers' published pages:
+#   Anthropic: https://docs.claude.com/en/docs/about-claude/pricing
+#   OpenAI:    https://developers.openai.com/api/docs/pricing  (short-context column)
+#   Google:    https://ai.google.dev/gemini-api/docs/pricing   (paid tier; output includes thinking tokens)
+# Not modeled: prompt caching discounts (reservations stay conservative), OpenAI long-context rates,
+# Claude Haiku 5.5 over-100k-token rates. Prompts are trimmed far below those thresholds.
 
-confirmed = false
+confirmed = true
 
 [models."claude-fable-5-2"]
 provider = "anthropic"
 input = 8.00
 output = 40.00
 
-[models."claude-sonnet-5-5"]
+[models."claude-opus-5-5"]
 provider = "anthropic"
 input = 4.00
 output = 20.00
+
+[models."claude-sonnet-5-5"]
+provider = "anthropic"
+input = 2.00
+output = 10.00
 
 [models."claude-haiku-5-5"]
 provider = "anthropic"
@@ -41,6 +48,7 @@ provider = "gemini"
 input = 0.75
 output = 3.75
 
+# Published increase on 2027-01-01 (same Google page).
 [[models."gemini-3.8-flash".schedule]]
 effective_from = "2027-01-01"
 input = 1.50
