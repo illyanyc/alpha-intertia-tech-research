@@ -19,7 +19,10 @@ _SAFE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def _run(args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=30, check=False)  # noqa: S603
+    try:
+        return subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=30, check=False)  # noqa: S603
+    except FileNotFoundError:  # no `security` or `vm_stat` off macOS
+        return subprocess.CompletedProcess(args, 127, "", f"{args[0]}: not found")
 
 
 def ram_mb() -> tuple[int | None, int | None]:

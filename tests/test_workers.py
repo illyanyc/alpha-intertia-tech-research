@@ -334,6 +334,7 @@ async def test_cli_register_keeps_the_token_out_of_the_config(tmp_path, monkeypa
         monkeypatch.setattr(cli, "read_code", lambda: code)
         monkeypatch.setattr(system, "store_token", lambda name, token: stored.update({name: token}))
         monkeypatch.setattr(system, "read_token", lambda name: stored.get(name))
+        monkeypatch.setattr(system, "delete_token", lambda name: stored.pop(name, None) is not None)
         monkeypatch.setattr(cli, "ControlPlane",
                             lambda url, token=None: ControlPlane(url, token, transport=httpx.ASGITransport(app=app)))
         cfg = WorkerConfig(control_url="http://cp", name="mac-mini", app_dir=tmp_path, state_dir=tmp_path / "w")
