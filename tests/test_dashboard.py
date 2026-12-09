@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from pathlib import Path
 
@@ -109,3 +110,52 @@ async def test_caps_can_only_go_down(tmp_path, body, code):
     settings, rt = await make_runtime(tmp_path)
     with TestClient(create_app(settings, runtime=rt)) as c:
         assert c.post("/caps", json=body, headers=H).status_code == code
+
+
+PAGES = {"/": "index.html", "/library": "library.html", "/chat": "chat.html", "/graph": "graph.html"}
+SHELL = DASHBOARD.with_name("shell.js")
+
+
+async def test_shell_assets_are_served_strictly_and_nothing_else_is(tmp_path):
+    settings, rt = await make_runtime(tmp_path)
+    with TestClient(create_app(settings, runtime=rt)) as c:
+        css, js = c.get("/ui/ui.css"), c.get("/ui/shell.js")
+        assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
+        assert js.status_code == 200 and js.headers["content-type"].startswith("text/javascript")
+        assert js.headers["x-content-type-options"] == "nosniff" and js.headers["cache-control"] == "no-store"
+        for bad in ("index.html", "..%2Fpyproject.toml", "nope.js"):
+            assert c.get(f"/ui/{bad}").status_code == 404
+        for path in PAGES:
+            page = c.get(path).text
+            assert '<link rel="stylesheet" href="/ui/ui.css">' in page
+            assert '<script src="/ui/shell.js"></script>' in page and 'id="sidebar"' in page
+
+
+def test_every_sidebar_entry_has_a_section_on_its_page():
+    nav = re.findall(r'\["(\w+)", "([^"]+)", "(/\w*)", "(\w+)"\]', SHELL.read_text())
+    assert {label for _, label, _, _ in nav} >= {
+        "Overview", "Epochs", "Lab", "Conversations", "Library", "Wanted", "Graph", "Citations", "Ingest jobs",
+        "Execution and workers", "Autonomy", "Spend and caps", "Settings"}
+    for _, label, path, section in nav:
+        assert f'data-section="{section}"' in DASHBOARD.with_name(PAGES[path]).read_text(), label
+    source = SHELL.read_text()
+    assert "innerHTML" not in source and "insertAdjacentHTML" not in source and "eval(" not in source
+    assert "localStorage" not in source and "http" not in source.replace("http://www.w3.org/2000/svg", "")
+
+
+def test_pages_never_hand_null_to_replace_children():
+    # replaceChildren(null) renders the text "null"; every page goes through put(), which drops it.
+    for name in PAGES.values():
+        source = DASHBOARD.with_name(name).read_text()
+        calls = [line for line in source.splitlines() if ".replaceChildren(" in line]
+        assert all("const put" in line or "svg.replaceChildren(...kids)" in line for line in calls), name
+
+
+async def test_status_reports_lab_tiers_and_agents(tmp_path):
+    settings, rt = await make_runtime(tmp_path)
+    with TestClient(create_app(settings, runtime=rt)) as c:
+        lab = c.get("/status", headers=H).json()["lab"]
+        assert set(lab["agents"]) == set(rt.models.routing.agents)
+        for role, agent in lab["agents"].items():
+            assert agent["model"] == rt.models.routing.agents[role].model and agent["max_tokens"] > 0
+        assert set(lab["tiers"]) == set(rt.models.routing.tiers)

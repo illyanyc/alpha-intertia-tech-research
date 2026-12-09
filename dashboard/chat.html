@@ -5,164 +5,127 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Agent conversations</title>
+<link rel="stylesheet" href="/ui/ui.css">
+<script src="/ui/shell.js"></script>
 <style>
-  :root {
-    --bg: #0d1117; --panel: #161b22; --panel-2: #1c2330; --line: #2a3340; --text: #e6edf3; --muted: #8b98a8;
-    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222b38;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #f6f8fa; --panel: #ffffff; --panel-2: #f3f5f8; --line: #d8dee4; --text: #1f2328; --muted: #59636e;
-            --chip: #eef1f4; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
-           padding: 12px 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
-           border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 16px; margin: 0 8px 0 0; }
-  .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
-  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
-          font-size: 12px; white-space: nowrap; display: inline-block; }
-  .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
-  .spacer { flex: 1; }
-  main { display: grid; grid-template-columns: minmax(300px, 400px) 1fr; gap: 16px; padding: 16px 20px 40px; }
-  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
-  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
-  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
-  input, select, textarea { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
-                            border-radius: 8px; padding: 7px 9px; font: inherit; }
-  textarea { min-height: 70px; resize: vertical; }
-  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 7px 12px; font: inherit;
-           font-weight: 600; cursor: pointer; }
-  button.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
-  button.danger { background: var(--bad); }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .row > * { flex: 1; }
-  .row.tight > * { flex: 0 0 auto; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .roles { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
-  .roles label { display: flex; gap: 6px; align-items: center; margin: 2px 0; color: var(--text); font-size: 13px; }
+  .roles label { display: flex; gap: 8px; align-items: center; margin: 3px 0; color: var(--text); font-size: 13px; font-weight: 400; }
   .roles input { width: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; font-size: 12px; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover, tbody tr.sel { background: var(--panel-2); }
-  .mono { font-family: var(--mono); font-size: 12px; }
-  .muted { color: var(--muted); } .small { font-size: 12px; }
-  .empty { color: var(--muted); font-style: italic; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
-  .tabs button.on { background: var(--accent); color: #fff; }
-  .scroll { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-  svg text { fill: var(--text); font-size: 11px; }
+  .gpane { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+  .graph-grid { display: grid; grid-template-columns: minmax(370px, 1fr) 1.4fr; gap: 12px; margin-top: 10px; }
+  @media (max-width: 1180px) { .graph-grid { grid-template-columns: 1fr; } }
+  svg text { fill: var(--text); font-size: 11px; font-family: var(--font); }
   svg .edge { stroke: var(--muted); fill: none; color: var(--muted); }
   svg .edge-hit { stroke: transparent; stroke-width: 14; fill: none; cursor: pointer; pointer-events: stroke; }
   svg .edge-hit:hover { stroke: color-mix(in srgb, var(--accent) 25%, transparent); }
   svg .node { cursor: pointer; }
   svg .node.sel circle { stroke: var(--text); stroke-width: 3; }
-  .msg { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 8px 10px;
-         margin: 6px 0; background: var(--panel-2); }
-  .msg.sel { outline: 2px solid var(--accent); }
-  .msg pre, pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; margin: 6px 0;
-                  max-height: 300px; overflow: auto; }
-  details { margin-top: 4px; } summary { cursor: pointer; }
-  #login { max-width: 460px; margin: 12vh auto; }
-  .hidden { display: none !important; }
-  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel); border: 1px solid var(--line);
-           border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px #0006; max-width: 420px; }
-  a { color: var(--accent); }
+  .msg { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 10px 12px;
+         margin: 8px 0; background: var(--panel-2); }
+  .msg.sel { box-shadow: 0 0 0 2px var(--accent-soft); border-color: var(--accent); }
+  .msg pre { max-height: 300px; background: var(--panel); }
 </style>
 </head>
 <body>
-<section id="login" class="hidden" aria-labelledby="login-title">
-  <h2 id="login-title">Connect</h2>
-  <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
-    tab's session storage only.</p>
-  <label for="token">Token</label>
-  <input id="token" type="password" autocomplete="off">
-  <div class="row" style="margin-top:10px"><button id="connect">Connect</button></div>
-</section>
+<div id="login" class="login-wrap hidden">
+  <section class="login-card" aria-labelledby="login-title">
+    <div class="brand-mark" aria-hidden="true">α</div>
+    <h2 id="login-title">Connect</h2>
+    <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
+      tab's session storage only.</p>
+    <label for="token">Token</label>
+    <input id="token" type="password" autocomplete="off">
+    <div class="row" style="margin-top:14px"><button id="connect">Connect</button></div>
+  </section>
+</div>
 
 <div id="app" class="hidden">
-<header>
-  <h1>Agent conversations</h1>
-  <div class="meta"><a href="/">Epochs</a><a href="/library">Library</a><span id="running" class="chip">no rooms running</span></div>
+<aside id="sidebar" class="sidebar"></aside>
+<div class="content">
+<header class="topbar">
+  <div class="meta"><span id="running" class="chip">no rooms running</span></div>
   <div class="spacer"></div>
-  <div class="meta">
-    <button class="secondary" id="export" title="Download the listed conversations as versioned JSON">Export JSON</button>
-    <label class="small" style="margin:0"><span class="hidden">Import JSON</span>
-      <input id="import" type="file" accept="application/json,.json" class="hidden"></label>
-    <button class="secondary" id="import-btn">Import JSON</button>
-    <button class="secondary" id="logout">Disconnect</button>
-  </div>
+  <button class="secondary small" id="logout" title="Forget the token for this tab">Disconnect</button>
 </header>
 
-<main>
-  <div class="col">
-    <section aria-labelledby="h-room">
-      <h2 id="h-room">Start a room</h2>
-      <label for="r-title">Title</label>
-      <input id="r-title" placeholder="Casimir pressure: is the fixture value reachable?">
-      <label for="r-topic">Topic</label>
-      <textarea id="r-topic" placeholder="What the agents should discuss"></textarea>
-      <label>Agents</label>
-      <div class="roles" id="r-roles"></div>
-      <label for="r-adhoc">Ad-hoc personas, one per line: <span class="mono">name | route | persona</span></label>
-      <textarea id="r-adhoc" placeholder="skeptic | review | You argue the strongest case against every claim."></textarea>
-      <div class="grid2">
-        <div><label for="r-policy">Turn-taking</label>
-          <select id="r-policy"><option value="round_robin">Round robin</option><option value="addressed">Addressed</option>
-            <option value="moderator">Moderator</option></select></div>
-        <div><label for="r-turns">Max turns</label><input id="r-turns" type="number" min="1" max="60" value="12"></div>
-        <div><label for="r-budget">Room budget $</label><input id="r-budget" type="number" min="0.01" step="0.05" value="0.5"></div>
-        <div><label for="r-epoch">Evidence from epoch</label><input id="r-epoch" placeholder="epoch id (optional)"></div>
-      </div>
-      <label for="r-context">Context</label>
-      <textarea id="r-context" placeholder="Optional background shared with every agent"></textarea>
-      <p class="small muted">The room budget is clamped to the epoch cap and still counts toward the day and month caps.</p>
-      <div class="row"><button id="r-start">Start room</button></div>
-    </section>
-
-    <section aria-labelledby="h-list">
-      <h2 id="h-list">Conversations</h2>
-      <div class="row">
-        <select id="f-kind" aria-label="Kind"><option value="">All</option><option value="room">Rooms</option>
-          <option value="handoff">Handoffs</option></select>
-        <input id="f-epoch" placeholder="epoch id" aria-label="Epoch id">
-      </div>
-      <table style="margin-top:8px">
-        <thead><tr><th>Conversation</th><th>Msgs</th><th>Cost</th><th>Status</th></tr></thead>
-        <tbody id="list"></tbody>
-      </table>
-    </section>
+<main class="page">
+<div data-section="conversations">
+  <div class="page-head">
+    <div><h2>Conversations</h2><p>Agent rooms and handoffs: who talked to whom, in what order, and what it cost.</p></div>
+    <div class="actions">
+      <button class="secondary" id="export" title="Download the listed conversations as versioned JSON">Export JSON</button>
+      <label class="small" style="margin:0"><span class="hidden">Import JSON</span>
+        <input id="import" type="file" accept="application/json,.json" class="hidden"></label>
+      <button class="secondary" id="import-btn">Import JSON</button>
+    </div>
   </div>
-
-  <div class="col">
-    <section>
-      <div class="tabs">
-        <button class="secondary on" id="tab-graph">Graph</button>
-        <button class="secondary" id="tab-thread">Thread</button>
-      </div>
-      <div id="pane-graph">
-        <div class="small muted" id="g-head">Agents (who talked to whom; click an arrow) and the message flow (time runs
-          down, branches open new lanes; click a dot).</div>
-        <div class="grid2" style="grid-template-columns: minmax(260px, 1fr) 1.4fr; margin-top:8px">
-          <div class="scroll" id="g-net"></div>
-          <div class="scroll" id="g-flow"></div>
+  <div class="grid cols-side">
+    <div class="stack">
+      <section class="card" aria-labelledby="h-room">
+        <div class="card-head"><h3 id="h-room">Start a room</h3></div>
+        <label for="r-title" style="margin-top:0">Title</label>
+        <input id="r-title" placeholder="Casimir pressure: is the fixture value reachable?">
+        <label for="r-topic">Topic</label>
+        <textarea id="r-topic" placeholder="What the agents should discuss"></textarea>
+        <label>Agents</label>
+        <div class="roles" id="r-roles"></div>
+        <label for="r-adhoc">Ad-hoc personas, one per line: <span class="mono">name | route | persona</span></label>
+        <textarea id="r-adhoc" placeholder="skeptic | review | You argue the strongest case against every claim."></textarea>
+        <div class="grid2">
+          <div><label for="r-policy">Turn-taking</label>
+            <select id="r-policy"><option value="round_robin">Round robin</option><option value="addressed">Addressed</option>
+              <option value="moderator">Moderator</option></select></div>
+          <div><label for="r-turns">Max turns</label><input id="r-turns" type="number" min="1" max="60" value="12"></div>
+          <div><label for="r-budget">Room budget $</label><input id="r-budget" type="number" min="0.01" step="0.05" value="0.5"></div>
+          <div><label for="r-epoch">Evidence from epoch</label><input id="r-epoch" placeholder="epoch id (optional)"></div>
         </div>
-      </div>
-      <div id="pane-thread" class="hidden"><div id="thread" class="empty">Pick a conversation</div></div>
-    </section>
-    <section aria-labelledby="h-reader">
-      <h2 id="h-reader">Messages</h2>
-      <div id="reader" class="empty">Click an arrow, a dot, or a conversation</div>
-    </section>
+        <label for="r-context">Context</label>
+        <textarea id="r-context" placeholder="Optional background shared with every agent"></textarea>
+        <p class="small muted">The room budget is clamped to the epoch cap and still counts toward the day and month caps.</p>
+        <div class="row"><button id="r-start">Start room</button></div>
+      </section>
+
+      <section class="card flush" aria-labelledby="h-list">
+        <div class="card-head"><h3 id="h-list">Conversations</h3></div>
+        <div class="row" style="padding:0 18px 10px">
+          <select id="f-kind" aria-label="Kind"><option value="">All</option><option value="room">Rooms</option>
+            <option value="handoff">Handoffs</option></select>
+          <input id="f-epoch" placeholder="epoch id" aria-label="Epoch id">
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Conversation</th><th class="num">Msgs</th><th class="num">Cost</th><th>Status</th></tr></thead>
+          <tbody id="list"></tbody>
+        </table></div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <div class="card-head">
+          <div class="seg" role="tablist" aria-label="View">
+            <button class="on" id="tab-graph">Graph</button>
+            <button id="tab-thread">Thread</button>
+          </div>
+        </div>
+        <div id="pane-graph">
+          <div class="small muted" id="g-head">Agents (who talked to whom; click an arrow) and the message flow (time runs
+            down, branches open new lanes; click a dot).</div>
+          <div class="graph-grid">
+            <div class="gpane" id="g-net"></div>
+            <div class="gpane" id="g-flow"></div>
+          </div>
+        </div>
+        <div id="pane-thread" class="hidden"><div id="thread" class="empty">Pick a conversation</div></div>
+      </section>
+      <section class="card" aria-labelledby="h-reader">
+        <div class="card-head"><h3 id="h-reader">Messages</h3></div>
+        <div id="reader" class="empty">Click an arrow, a dot, or a conversation</div>
+      </section>
+    </div>
   </div>
+</div>
 </main>
+</div>
 </div>
 
 <script>
@@ -197,6 +160,8 @@ function setAttrs(el, attrs) {
   }
 }
 const money = (x) => "$" + Number(x || 0).toFixed(x >= 1 ? 2 : 4);
+// replaceChildren turns null into the text "null"; drop empty children first.
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
 const short = (t, n = 80) => (t && t.length > n ? t.slice(0, n - 1) + "…" : t || "");
 function hue(name) { let x = 0; for (const c of name) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
 const color = (name) => `hsl(${hue(name)} 65% 55%)`;
@@ -231,7 +196,8 @@ async function refreshList() {
   const running = (await api("/chat/rooms/running")).running;
   $("running").textContent = running.length ? `${running.length} room(s) running` : "no rooms running";
   $("running").className = "chip " + (running.length ? "ok" : "");
-  $("list").replaceChildren(...(listed.length ? listed.map((x) => {
+  Shell.badge("conversations", running.length, "ok");
+  put($("list"), ...(listed.length ? listed.map((x) => {
     const c = x.conversation;
     return h("tr", { class: c.id === selected ? "sel" : "", tabindex: 0, onclick: () => openConversation(c.id),
                      onkeydown: (e) => { if (e.key === "Enter") openConversation(c.id); } },
@@ -283,7 +249,7 @@ function drawNetwork(g) {
       s("text", { y: 30, "text-anchor": "middle" }, node.id),
       s("title", {}, `${node.id}: sent ${node.sent}, received ${node.received}`)));
   }
-  $("g-net").replaceChildren(n ? svg : h("div", { class: "empty", style: "padding:10px" }, "No messages yet"));
+  put($("g-net"), n ? svg : h("div", { class: "empty", style: "padding:12px" }, "No messages yet"));
 }
 
 function drawFlow(g) {
@@ -305,7 +271,7 @@ function drawFlow(g) {
       s("text", { x: textX, y: y + 4 }, `${m.sender} → ${short(to, 40)}${m.kind === "message" ? "" : " [" + m.kind + "]"}: ${short(m.preview, 70)}`),
       s("title", {}, `${m.conversation_kind} ${m.conversation_id}\n${m.created_at}`)));
   }
-  $("g-flow").replaceChildren(g.flow.length ? svg : h("div", { class: "empty", style: "padding:10px" }, "No messages yet"));
+  put($("g-flow"), g.flow.length ? svg : h("div", { class: "empty", style: "padding:12px" }, "No messages yet"));
 }
 
 // ---------------------------------------------------------------- reading
@@ -340,7 +306,7 @@ async function showMessages(ids, label, conversationId) {
     for (const m of t.messages.filter((x) => mids.includes(x.id))) cards.push(messageCard(m));
   }
   $("reader").className = "";
-  $("reader").replaceChildren(h("div", { class: "small muted" }, `${label} · ${cards.length} message(s)`), ...cards);
+  put($("reader"), h("div", { class: "small muted" }, `${label} · ${cards.length} message(s)`), ...cards);
   if (conversationId) openConversation(conversationId, false);
   drawFlow(graph);
 }
@@ -355,8 +321,8 @@ async function openConversation(id, switchTab = true) {
   }
   const total = t.messages.reduce((a, m) => a + m.cost_usd, 0);
   $("thread").className = "";
-  $("thread").replaceChildren(
-    h("div", { class: "row tight small" }, h("b", {}, c.title), h("span", { class: "chip" }, c.kind),
+  put($("thread"), 
+    h("div", { class: "chips small" }, h("b", {}, c.title), h("span", { class: "chip" }, c.kind),
       h("span", { class: "chip " + (c.status === "running" ? "ok" : "") }, c.status), h("span", { class: "chip mono" }, money(total)),
       c.budget_usd ? h("span", { class: "chip mono" }, "budget " + money(c.budget_usd)) : null,
       c.status === "running" ? h("button", { class: "danger", onclick: () => stopRoom(c.id) }, "Stop room") : null,
@@ -424,7 +390,7 @@ async function refreshAll() {
 }
 
 function wire() {
-  $("r-roles").replaceChildren(...ROLES.map((r) => h("label", {}, h("input", { type: "checkbox", id: "role-" + r,
+  put($("r-roles"), ...ROLES.map((r) => h("label", {}, h("input", { type: "checkbox", id: "role-" + r,
     checked: ["research", "solver", "review"].includes(r) }), r)));
   $("connect").onclick = () => { const t = $("token").value.trim(); if (!t) return;
     sessionStorage.setItem(TOKEN_KEY, t); $("token").value = ""; boot(); };

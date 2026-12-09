@@ -5,100 +5,75 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Research graph</title>
+<link rel="stylesheet" href="/ui/ui.css">
+<script src="/ui/shell.js"></script>
 <style>
-  :root {
-    --bg: #0d1117; --panel: #161b22; --panel-2: #1c2330; --line: #2a3340; --text: #e6edf3; --muted: #8b98a8;
-    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222b38;
-    --paper: #6ea8fe; --concept: #d29922; --cluster: #a371f7; --stub: #59636e;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
+  :root { --paper: #5b8cff; --concept: #e0a83a; --cluster: #a37cff; --stub: #5c5c66; }
+  :root[data-theme="light"] { --paper: #2f6bff; --concept: #b7791f; --cluster: #7c4dff; --stub: #b4b4bc; }
   @media (prefers-color-scheme: light) {
-    :root { --bg: #f6f8fa; --panel: #ffffff; --panel-2: #f3f5f8; --line: #d8dee4; --text: #1f2328; --muted: #59636e;
-            --chip: #eef1f4; --stub: #b0b8c1; }
+    :root:not([data-theme="dark"]) { --paper: #2f6bff; --concept: #b7791f; --cluster: #7c4dff; --stub: #b4b4bc; }
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
-           padding: 12px 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
-           border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 16px; margin: 0 8px 0 0; }
-  .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
-  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; }
-  .chip.warn { color: var(--warn); }
-  .spacer { flex: 1; }
-  main { display: grid; grid-template-columns: minmax(280px, 340px) 1fr minmax(280px, 360px); gap: 16px;
-         padding: 16px 20px 40px; }
-  @media (max-width: 1180px) { main { grid-template-columns: 1fr; } }
-  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
-  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
-  input { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
-          padding: 7px 9px; font: inherit; }
-  input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 7px 12px; font: inherit;
-           font-weight: 600; cursor: pointer; }
-  button.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .row > input { flex: 1; }
+  .graph-layout { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr) minmax(280px, 340px); gap: 16px; align-items: start; }
+  @media (max-width: 1280px) { .graph-layout { grid-template-columns: 1fr; } }
   .list { display: flex; flex-direction: column; gap: 4px; max-height: 420px; overflow: auto; }
   .item { text-align: left; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
-          border-radius: 8px; padding: 6px 9px; font-weight: 400; cursor: pointer; }
-  .item:hover { border-color: var(--accent); }
-  .muted { color: var(--muted); } .small { font-size: 12px; } .mono { font-family: var(--mono); font-size: 12px; }
-  .note { font-size: 12px; color: var(--warn); border-left: 3px solid var(--warn); padding: 4px 10px; margin: 0 0 10px; }
+          border-radius: 8px; padding: 7px 10px; font-weight: 400; cursor: pointer; white-space: normal; }
+  .item:hover { border-color: var(--line-strong); background: var(--hover); filter: none; }
+  .item button { margin: 0 2px; }
+  .note { font-size: 12px; color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 6px 10px; margin: 0 0 12px; }
   #canvas { width: 100%; height: 640px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
-            touch-action: none; }
-  #canvas text { font-size: 10px; fill: var(--text); pointer-events: none; }
-  #canvas line { stroke: var(--line); stroke-width: 1; }
+            touch-action: none; display: block; }
+  #canvas text { font-size: 10px; fill: var(--text); pointer-events: none; font-family: var(--font); }
+  #canvas line { stroke: var(--line-strong); stroke-width: 1; }
   #canvas line.cites { stroke: color-mix(in srgb, var(--paper) 45%, var(--line)); }
   #canvas line.mentions_concept { stroke: color-mix(in srgb, var(--concept) 45%, var(--line)); stroke-dasharray: 3 2; }
   #canvas circle { cursor: pointer; stroke: var(--bg); stroke-width: 1.5; }
   #canvas circle.center { stroke: var(--text); stroke-width: 2.5; }
-  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
-  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
-  .empty { color: var(--muted); font-style: italic; }
-  #login { max-width: 460px; margin: 12vh auto; }
-  .hidden { display: none !important; }
-  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel); border: 1px solid var(--line);
-           border-radius: 10px; padding: 10px 14px; max-width: 420px; }
-  a { color: var(--accent); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .legend .dot { margin-right: 6px; vertical-align: 0; box-shadow: none; }
 </style>
 </head>
 <body>
-<section id="login" class="hidden" aria-labelledby="login-title">
-  <h2 id="login-title">Connect</h2>
-  <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
-    tab's session storage only.</p>
-  <label for="token">Token</label>
-  <input id="token" type="password" autocomplete="off">
-  <div class="row" style="margin-top:10px"><button id="connect">Connect</button></div>
-</section>
+<div id="login" class="login-wrap hidden">
+  <section class="login-card" aria-labelledby="login-title">
+    <div class="brand-mark" aria-hidden="true">α</div>
+    <h2 id="login-title">Connect</h2>
+    <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
+      tab's session storage only.</p>
+    <label for="token">Token</label>
+    <input id="token" type="password" autocomplete="off">
+    <div class="row" style="margin-top:14px"><button id="connect">Connect</button></div>
+  </section>
+</div>
 
 <div id="app" class="hidden">
-<header>
-  <h1>Citation and concept graph</h1>
+<aside id="sidebar" class="sidebar"></aside>
+<div class="content">
+<header class="topbar">
   <div class="meta" id="meta"></div>
   <div class="spacer"></div>
-  <div class="meta"><a href="/">Epochs</a><a href="/library">Library</a><a href="/chat">Agent conversations</a></div>
+  <button class="secondary small" id="logout" title="Forget the token for this tab">Disconnect</button>
 </header>
-<main>
-  <div class="col">
-    <section aria-labelledby="h-find">
-      <h2 id="h-find">Find a paper or concept</h2>
-      <div class="row"><input id="q" placeholder="title, DOI, OpenAlex id, or concept" aria-label="Search the graph">
-        <button id="go">Find</button></div>
-      <div id="found" class="list" style="margin-top:8px"></div>
-    </section>
-    <section aria-labelledby="h-clusters">
-      <h2 id="h-clusters">Clusters</h2>
-      <div id="clusters" class="list"></div>
-    </section>
+<main class="page">
+<div data-section="graph">
+  <div class="page-head">
+    <div><h2>Graph</h2><p>Citation and concept graph: clusters, neighbourhoods, unexplored concept pairs, and bridges.</p></div>
   </div>
-  <div class="col">
-    <section aria-labelledby="h-view">
-      <h2 id="h-view">Neighbourhood</h2>
+  <div class="graph-layout">
+    <div class="stack">
+      <section class="card" aria-labelledby="h-find">
+        <div class="card-head"><h3 id="h-find">Find a paper or concept</h3></div>
+        <div class="row"><input id="q" placeholder="title, DOI, OpenAlex id, or concept" aria-label="Search the graph">
+          <button id="go" style="flex:0 0 auto">Find</button></div>
+        <div id="found" class="list" style="margin-top:8px"></div>
+      </section>
+      <section class="card" aria-labelledby="h-clusters">
+        <div class="card-head"><h3 id="h-clusters">Clusters</h3></div>
+        <div id="clusters" class="list"></div>
+      </section>
+    </div>
+    <section class="card" aria-labelledby="h-view">
+      <div class="card-head"><h3 id="h-view">Neighbourhood</h3></div>
       <p class="note">Graph paths are hints, not evidence. A card may cite only quoted store hits that pass quote-match.</p>
       <svg id="canvas" role="img" aria-label="Graph neighbourhood"></svg>
       <div class="legend">
@@ -108,25 +83,27 @@
         <span><span class="dot" style="background:var(--cluster)"></span>cluster</span>
       </div>
     </section>
+    <div class="stack">
+      <section class="card" aria-labelledby="h-node">
+        <div class="card-head"><h3 id="h-node">Selected</h3></div>
+        <div id="node"><div class="empty">Pick a cluster, paper, or concept.</div></div>
+      </section>
+      <section class="card" aria-labelledby="h-gaps">
+        <div class="card-head"><h3 id="h-gaps">Unexplored concept pairs</h3></div>
+        <div id="gaps" class="list"></div>
+      </section>
+      <section class="card" aria-labelledby="h-bridges">
+        <div class="card-head"><h3 id="h-bridges">Bridges (A → B → C)</h3></div>
+        <label for="ba" style="margin-top:0">Concept A</label><input id="ba">
+        <label for="bc">Concept C</label><input id="bc">
+        <div class="row" style="margin-top:10px"><button class="secondary" id="bridge-go">Find bridges</button></div>
+        <div id="bridges" class="list" style="margin-top:8px"></div>
+      </section>
+    </div>
   </div>
-  <div class="col">
-    <section aria-labelledby="h-node">
-      <h2 id="h-node">Selected</h2>
-      <div id="node"><div class="empty">Pick a cluster, paper, or concept.</div></div>
-    </section>
-    <section aria-labelledby="h-gaps">
-      <h2 id="h-gaps">Unexplored concept pairs</h2>
-      <div id="gaps" class="list"></div>
-    </section>
-    <section aria-labelledby="h-bridges">
-      <h2 id="h-bridges">Bridges (A → B → C)</h2>
-      <label for="ba">Concept A</label><input id="ba">
-      <label for="bc">Concept C</label><input id="bc">
-      <div class="row" style="margin-top:8px"><button class="secondary" id="bridge-go">Find bridges</button></div>
-      <div id="bridges" class="list" style="margin-top:8px"></div>
-    </section>
-  </div>
+</div>
 </main>
+</div>
 </div>
 
 <script>
@@ -155,6 +132,8 @@ function s(tag, attrs) {
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
   return el;
 }
+// replaceChildren turns null into the text "null"; drop empty children first.
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
 const short = (t, n = 60) => (t && t.length > n ? t.slice(0, n - 1) + "…" : t || "");
 
 function toast(msg, bad) {
@@ -189,7 +168,7 @@ function renderStatus(st) {
   if (sp.month_usd !== undefined) chips.push(h("span", { class: "chip" }, `concept spend $${(sp.month_spent_usd || 0).toFixed(2)} of $${sp.month_usd.toFixed(2)} this month`));
   const claims = Object.entries(st.claims || {}).map(([k, v]) => `${k} ${v}`).join(", ");
   if (claims) chips.push(h("span", { class: "chip" }, "claims: " + claims));
-  $("meta").replaceChildren(...chips);
+  put($("meta"), ...chips);
 }
 
 function nodeButton(n) {
@@ -200,20 +179,20 @@ function nodeButton(n) {
 async function loadClusters() {
   try {
     const r = await api("/graph/clusters?limit=60");
-    $("clusters").replaceChildren(...(r.items.length ? r.items.map((c) => h("button", { class: "item", onclick: () => show(`cluster:${c.cluster_id}`) },
+    put($("clusters"), ...(r.items.length ? r.items.map((c) => h("button", { class: "item", onclick: () => show(`cluster:${c.cluster_id}`) },
       h("span", { class: "small muted" }, `#${c.cluster_id} · ${c.size} papers `), short(c.label, 80))) : [h("div", { class: "empty" }, "no clusters")]));
-  } catch (e) { $("clusters").replaceChildren(h("div", { class: "empty" }, e.message)); }
+  } catch (e) { put($("clusters"), h("div", { class: "empty" }, e.message)); }
 }
 
 async function loadGaps(concept) {
   try {
     const r = await api("/graph/gaps?n=15" + (concept ? "&concept=" + encodeURIComponent(concept) : ""));
-    $("gaps").replaceChildren(...(r.items.length ? r.items.map((g) => h("div", { class: "item" },
+    put($("gaps"), ...(r.items.length ? r.items.map((g) => h("div", { class: "item" },
       h("button", { class: "secondary small", onclick: () => show(`concept:${g.a.concept_id}`) }, g.a.label), " + ",
       h("button", { class: "secondary small", onclick: () => show(`concept:${g.b.concept_id}`) }, g.b.label),
       h("div", { class: "small muted" }, `score ${g.score.toFixed(2)}` + (g.via.length ? ` · via ${g.via.join(", ")}` : "")))) :
       [h("div", { class: "empty" }, "no gaps (needs concept extraction)")]));
-  } catch (e) { $("gaps").replaceChildren(h("div", { class: "empty" }, e.message)); }
+  } catch (e) { put($("gaps"), h("div", { class: "empty" }, e.message)); }
 }
 
 function layout(view, width, height) {
@@ -290,7 +269,7 @@ async function show(node) {
   try {
     const view = await api("/graph/neighbourhood?limit=60&node=" + encodeURIComponent(node));
     draw(view);
-    $("node").replaceChildren(detail(view));
+    put($("node"), detail(view));
     const center = view.nodes.find((n) => n.center);
     if (center && center.type === "concept") { loadGaps(center.id.slice(8)); $("ba").value = center.label; }
   } catch (e) { toast(e.message, true); }
@@ -301,7 +280,7 @@ async function find() {
   if (!q) return;
   try {
     const r = await api("/graph/search?limit=20&q=" + encodeURIComponent(q));
-    $("found").replaceChildren(...(r.items.length ? r.items.map(nodeButton) : [h("div", { class: "empty" }, "no match")]));
+    put($("found"), ...(r.items.length ? r.items.map(nodeButton) : [h("div", { class: "empty" }, "no match")]));
     if (r.items.length) show(r.items[0].id);
   } catch (e) { toast(e.message, true); }
 }
@@ -316,8 +295,8 @@ async function bridges() {
       h("button", { class: "secondary small", onclick: () => show(`concept:${b.concept.concept_id}`) }, b.concept.label),
       h("div", { class: "small muted" }, `A–B: ${b.works_ab.map((w) => short(w.title || w.work_id, 40)).join("; ") || "–"}`),
       h("div", { class: "small muted" }, `B–C: ${b.works_bc.map((w) => short(w.title || w.work_id, 40)).join("; ") || "–"}`)));
-    $("bridges").replaceChildren(head, ...(rows.length ? rows : [h("div", { class: "empty" }, "no bridge concepts")]));
-  } catch (e) { $("bridges").replaceChildren(h("div", { class: "empty" }, e.message)); }
+    put($("bridges"), head, ...(rows.length ? rows : [h("div", { class: "empty" }, "no bridge concepts")]));
+  } catch (e) { put($("bridges"), h("div", { class: "empty" }, e.message)); }
 }
 
 async function boot() {
@@ -338,6 +317,7 @@ $("token").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connec
 $("go").onclick = find;
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") find(); });
 $("bridge-go").onclick = bridges;
+$("logout").onclick = logout;
 boot();
 </script>
 </body>

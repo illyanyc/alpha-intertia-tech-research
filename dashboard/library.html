@@ -5,128 +5,60 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Library</title>
+<link rel="stylesheet" href="/ui/ui.css">
+<script src="/ui/shell.js"></script>
 <style>
-  :root {
-    --bg: #0d1117; --panel: #161b22; --panel-2: #1c2330; --line: #2a3340; --text: #e6edf3; --muted: #8b98a8;
-    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222b38;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #f6f8fa; --panel: #ffffff; --panel-2: #f3f5f8; --line: #d8dee4; --text: #1f2328; --muted: #59636e;
-            --chip: #eef1f4; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
-           padding: 12px 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
-           border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 16px; margin: 0 8px 0 0; }
-  .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
-  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
-          font-size: 12px; white-space: nowrap; }
-  .chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
-  .chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
-  .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
-  .spacer { flex: 1; }
-  main { display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 40px; }
-  .split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr); gap: 16px; align-items: start; }
-  @media (max-width: 1100px) { .split { grid-template-columns: 1fr; } }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
-  .totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-  @media (max-width: 720px) { .totals { grid-template-columns: repeat(2, 1fr); } }
-  .stat { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-  input, select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
-                  padding: 6px 8px; font: inherit; min-width: 0; }
-  input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 6px 12px; font: inherit;
-           font-weight: 600; cursor: pointer; }
-  button.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .filters input[type=search] { flex: 1 1 220px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .bar { height: 6px; background: var(--chip); border-radius: 999px; overflow: hidden; margin-top: 4px; min-width: 80px; }
-  .bar > span { display: block; height: 100%; background: var(--accent); }
-  .bar.hot > span { background: var(--warn); }
-  .scroll { overflow-x: auto; }
   #docs-table { min-width: 1080px; }
   #docs-table td:first-child { min-width: 240px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  tbody.click tr { cursor: pointer; }
-  tbody.click tr:hover, tbody tr.sel { background: var(--panel-2); }
-  .mono { font-family: var(--mono); font-size: 12px; }
-  .muted { color: var(--muted); }
-  .small { font-size: 12px; }
-  .empty { color: var(--muted); font-style: italic; }
-  .hit { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--panel-2);
-         cursor: pointer; }
-  .hit blockquote { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--line); }
-  pre { white-space: pre-wrap; word-break: break-word; background: var(--panel-2); border: 1px solid var(--line);
-        border-radius: 8px; padding: 8px 10px; margin: 6px 0; font-family: var(--mono); font-size: 12px; max-height: 420px; overflow: auto; }
-  details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 8px 0; background: var(--panel-2); }
-  summary { cursor: pointer; }
-  #detail-wrap { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
   .preview { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
   .preview-img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
-  .chunk { border-left: 3px solid var(--line); padding: 4px 10px; margin: 6px 0; background: var(--panel-2); border-radius: 0 8px 8px 0; }
-  #login { max-width: 460px; margin: 12vh auto; }
-  .hidden { display: none !important; }
-  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel); border: 1px solid var(--line);
-           border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px #0006; max-width: 420px; }
-  a { color: var(--accent); }
+  .chunk { border-left: 2px solid var(--line-strong); padding: 6px 12px; margin: 6px 0; background: var(--panel-2); border-radius: 0 8px 8px 0; }
+  .hit { cursor: pointer; }
+  .hit:hover { border-color: var(--line-strong); }
+  #detail h3 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 </style>
 </head>
 <body>
-<section id="login" class="hidden" aria-labelledby="login-title">
-  <h2 id="login-title">Connect</h2>
-  <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
-    tab's session storage only.
-    Or run <span class="mono">research-dashboard</span> on the server to open this page signed in.</p>
-  <input id="token" type="password" autocomplete="off" aria-label="Token" style="width:100%">
-  <div class="row" style="margin-top:10px"><button id="connect">Connect</button></div>
-</section>
+<div id="login" class="login-wrap hidden">
+  <section class="login-card" aria-labelledby="login-title">
+    <div class="brand-mark" aria-hidden="true">α</div>
+    <h2 id="login-title">Connect</h2>
+    <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
+      tab's session storage only.
+      Or run <span class="mono">research-dashboard</span> on the server to open this page signed in.</p>
+    <input id="token" type="password" autocomplete="off" aria-label="Token">
+    <div class="row" style="margin-top:14px"><button id="connect">Connect</button></div>
+  </section>
+</div>
 
 <div id="app" class="hidden">
-<header>
-  <h1>Library</h1>
+<aside id="sidebar" class="sidebar"></aside>
+<div class="content">
+<header class="topbar">
   <div class="meta" id="meta"></div>
   <div class="spacer"></div>
-  <div class="meta">
-    <a href="/">Epochs</a>
-    <a href="/graph">Graph</a>
-    <a href="/chat">Agent conversations</a>
-    <button class="secondary" id="logout" title="Forget the token for this tab">Disconnect</button>
-  </div>
+  <button class="secondary small" id="logout" title="Forget the token for this tab">Disconnect</button>
 </header>
 
-<main>
-  <section aria-labelledby="h-totals">
-    <h2 id="h-totals">Totals</h2>
-    <div class="totals" id="totals"></div>
-    <div class="scroll" style="margin-top:10px"><table>
+<main class="page">
+
+<!-- ============================================================ documents -->
+<div data-section="documents" data-alias="doc">
+  <div class="page-head">
+    <div><h2>Library</h2><p>Every document the agents can cite: metadata, the raw file, extracted text, and chunks.
+      Raw files are fetched through this API with your session; there is no public URL.</p></div>
+  </div>
+  <div class="kpis" id="totals"></div>
+  <section class="card flush" aria-labelledby="h-totals" style="margin-bottom:16px">
+    <div class="card-head"><h3 id="h-totals">Per namespace</h3></div>
+    <div class="scroll"><table>
       <thead><tr><th>Namespace</th><th class="num">Documents</th><th class="num">Chunks</th><th class="num">Vectors</th>
         <th class="num">With raw file</th><th class="num">Raw bytes</th></tr></thead>
       <tbody id="per-corpus"></tbody></table></div>
   </section>
-
-  <section aria-labelledby="h-ingest">
-    <h2 id="h-ingest">Ingest</h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Job</th><th>Namespace</th><th>Status</th><th>Phase</th><th>Per hop: discovered · kept · pruned · fetched · wanted · embedded · stored · failed</th>
-        <th class="num">Rate</th><th>Spend / cap</th><th>Updated</th><th></th></tr></thead>
-      <tbody id="jobs"></tbody></table></div>
-  </section>
-
-  <div class="split">
-    <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
-      <section aria-labelledby="h-docs">
-        <h2 id="h-docs">Documents</h2>
+  <div class="stack">
+      <section class="card" aria-labelledby="h-docs">
+        <div class="card-head"><h3 id="h-docs">Documents</h3><span id="page-info" class="sub"></span></div>
         <div class="filters">
           <input id="f-q" type="search" placeholder="Title or DOI contains…" aria-label="Title or DOI">
           <select id="f-corpus" aria-label="Namespace"><option value="">All namespaces</option></select>
@@ -137,20 +69,19 @@
             <option>wanted</option><option>failed</option></select>
           <select id="f-raw" aria-label="Raw file"><option value="">Raw: any</option><option value="true">Raw stored</option>
             <option value="false">No raw</option></select>
-          <input id="f-license" placeholder="License (cc-by)" aria-label="License" style="width:120px">
+          <input id="f-license" placeholder="License (cc-by)" aria-label="License" style="width:130px">
         </div>
         <div class="scroll"><table id="docs-table">
           <thead><tr><th>Title</th><th>Authors</th><th>Year</th><th>Source</th><th>DOI / arXiv</th><th>License</th>
             <th>Namespace</th><th class="num">Chunks / vectors</th><th>Raw</th><th>Ingested</th><th>Added by</th></tr></thead>
           <tbody id="docs" class="click"></tbody></table></div>
-        <div class="row small" style="margin-top:8px">
-          <button class="secondary" id="prev">Previous</button><button class="secondary" id="next">Next</button>
-          <span id="page-info" class="muted"></span>
+        <div class="row start small" style="margin-top:12px">
+          <button class="secondary small" id="prev">Previous</button><button class="secondary small" id="next">Next</button>
         </div>
       </section>
 
-      <section aria-labelledby="h-search">
-        <h2 id="h-search">Search inside documents</h2>
+      <section class="card" aria-labelledby="h-search">
+        <div class="card-head"><h3 id="h-search">Search inside documents</h3></div>
         <div class="filters">
           <input id="s-q" type="search" placeholder="What the text says, e.g. small-signal stability of data-center loads" aria-label="Search text">
           <select id="s-mode" aria-label="Search mode"><option value="hybrid">Semantic + keyword</option>
@@ -159,27 +90,49 @@
         </div>
         <div id="s-results"></div>
       </section>
-
-      <section aria-labelledby="h-wanted">
-        <h2 id="h-wanted">Wanted (paywalled or unfetchable)</h2>
-        <div class="filters">
-          <select id="w-corpus" aria-label="Wanted namespace"><option value="">All namespaces</option></select>
-          <select id="w-hop" aria-label="Wanted hop"><option value="">Any hop</option><option>0</option><option>1</option><option>2</option></select>
-          <span id="w-info" class="small muted"></span>
-        </div>
-        <div class="scroll"><table>
-          <thead><tr><th>Title</th><th>Year</th><th>DOI</th><th class="num">Hop</th><th class="num">Cited by kept</th></tr></thead>
-          <tbody id="wanted"></tbody></table></div>
-        <div class="row small" style="margin-top:8px"><button class="secondary" id="w-more">More</button></div>
-      </section>
-    </div>
-
-    <section id="detail-wrap" aria-labelledby="h-detail">
-      <h2 id="h-detail">Document</h2>
-      <div id="detail"><div class="empty">Pick a document to see its metadata, raw file, text and chunks.</div></div>
-    </section>
   </div>
+  <section class="card drawer" id="detail-wrap" aria-labelledby="h-detail" role="dialog">
+    <div class="card-head"><h3 id="h-detail">Document</h3>
+      <div class="actions"><button class="secondary small" id="detail-close" title="Close (Esc)">Close</button></div></div>
+    <div id="detail"><div class="empty">Pick a document to see its metadata, raw file, text and chunks.</div></div>
+  </section>
+</div>
+
+<!-- ============================================================ ingest -->
+<div data-section="ingest">
+  <div class="page-head">
+    <div><h2>Ingest jobs</h2><p>Bulk citation-graph ingest: per-hop progress, rate, and spend against each job's cap.</p></div>
+  </div>
+  <section class="card flush" aria-labelledby="h-ingest">
+    <div class="card-head"><h3 id="h-ingest">Jobs</h3></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Job</th><th>Namespace</th><th>Status</th><th>Phase</th><th>Per hop: discovered · kept · pruned · fetched · wanted · embedded · stored · failed</th>
+        <th class="num">Rate</th><th>Spend / cap</th><th>Updated</th><th></th></tr></thead>
+      <tbody id="jobs"></tbody></table></div>
+  </section>
+</div>
+
+<!-- ============================================================ wanted -->
+<div data-section="wanted">
+  <div class="page-head">
+    <div><h2>Wanted</h2><p>Papers the graph wants but could not fetch: paywalled or unreachable.</p></div>
+  </div>
+  <section class="card flush" aria-labelledby="h-wanted">
+    <div class="card-head"><h3 id="h-wanted">Wanted (paywalled or unfetchable)</h3>
+      <div class="actions">
+        <select id="w-corpus" aria-label="Wanted namespace" style="width:auto"><option value="">All namespaces</option></select>
+        <select id="w-hop" aria-label="Wanted hop" style="width:auto"><option value="">Any hop</option><option>0</option><option>1</option><option>2</option></select>
+        <span id="w-info" class="small muted"></span>
+      </div></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Title</th><th>Year</th><th>DOI</th><th class="num">Hop</th><th class="num">Cited by kept</th></tr></thead>
+      <tbody id="wanted"></tbody></table></div>
+    <div class="table-foot row start small"><button class="secondary small" id="w-more">More</button></div>
+  </section>
+</div>
+
 </main>
+</div>
 </div>
 
 <script>
@@ -204,6 +157,8 @@ function h(tag, attrs, ...children) {
   }
   return el;
 }
+// replaceChildren turns null into the text "null"; drop empty children first.
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
 const short = (s, n = 80) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 const num = (x) => (x === null || x === undefined ? "—" : Number(x).toLocaleString());
 const money = (x) => "$" + Number(x || 0).toFixed(x >= 1 ? 2 : 4);
@@ -263,17 +218,17 @@ const statusClass = (s) => ({ indexed: "ok", wanted: "warn", failed: "bad", runn
 async function refreshStats() {
   try {
     const s = await api("/library/stats");
-    $("totals").replaceChildren(
-      h("div", { class: "stat" }, h("span", { class: "small muted" }, "Documents"), h("b", {}, num(s.documents))),
-      h("div", { class: "stat" }, h("span", { class: "small muted" }, "Chunks"), h("b", {}, num(s.chunks))),
-      h("div", { class: "stat" }, h("span", { class: "small muted" }, "Vectors"), h("b", {}, num(s.vectors))),
-      h("div", { class: "stat" }, h("span", { class: "small muted" }, "Raw bytes stored"), h("b", {}, bytes(s.raw_bytes))));
-    $("per-corpus").replaceChildren(...s.corpora.map((c) => h("tr", {},
+    put($("totals"), 
+      h("div", { class: "kpi" }, h("div", { class: "label" }, "Documents"), h("div", { class: "value" }, num(s.documents))),
+      h("div", { class: "kpi" }, h("div", { class: "label" }, "Chunks"), h("div", { class: "value" }, num(s.chunks))),
+      h("div", { class: "kpi" }, h("div", { class: "label" }, "Vectors"), h("div", { class: "value" }, num(s.vectors))),
+      h("div", { class: "kpi" }, h("div", { class: "label" }, "Raw bytes stored"), h("div", { class: "value" }, bytes(s.raw_bytes))));
+    put($("per-corpus"), ...s.corpora.map((c) => h("tr", {},
       h("td", {}, c.namespace, " ", h("span", { class: "muted small" }, `(${c.corpus})`)),
       h("td", { class: "num" }, num(c.documents)), h("td", { class: "num" }, num(c.chunks)),
       h("td", { class: "num" }, num(c.vectors)), h("td", { class: "num" }, num(c.with_raw)),
       h("td", { class: "num" }, bytes(c.raw_bytes)))));
-  } catch (e) { if (!String(e).includes("token")) $("totals").replaceChildren(h("div", { class: "empty" }, "Totals unavailable: " + e.message)); }
+  } catch (e) { if (!String(e).includes("token")) put($("totals"), h("div", { class: "empty" }, "Totals unavailable: " + e.message)); }
 }
 
 // ------------------------------------------------------------------ ingest jobs
@@ -305,15 +260,16 @@ async function refreshJobs() {
   let jobs;
   try { jobs = await api("/ingest/jobs"); } catch (e) { return; }
   const running = jobs.filter((j) => j.status === "running").length;
-  $("meta").replaceChildren(h("span", { class: "chip " + (running ? "ok" : "") }, running ? `${running} ingest job(s) running` : "no ingest running"));
-  $("jobs").replaceChildren(...(jobs.length ? jobs.map((j) => {
+  put($("meta"), h("span", { class: "chip " + (running ? "ok" : "") }, running ? `${running} ingest job(s) running` : "no ingest running"));
+  Shell.badge("ingest", running, "ok");
+  put($("jobs"), ...(jobs.length ? jobs.map((j) => {
     const sp = j.spend || {}, pct = sp.cap_usd > 0 ? Math.min(100, (sp.total_usd / sp.cap_usd) * 100) : 0, rate = rateOf(j);
     const canPause = j.status === "running" || j.status === "queued", canResume = j.status === "paused";
     return h("tr", {},
       h("td", { title: j.job_id }, short(j.name, 60), h("div", { class: "mono small muted" }, j.job_id)),
       h("td", {}, corpora[j.corpus] || j.corpus),
       h("td", {}, h("span", { class: "chip " + statusClass(j.status) }, j.status),
-        j.last_error ? h("div", { class: "small", style: "color:var(--bad)", title: j.last_error }, short(j.last_error, 90)) : null),
+        j.last_error ? h("div", { class: "small err", title: j.last_error }, short(j.last_error, 90)) : null),
       h("td", {}, j.phase),
       h("td", {}, hopLine(j.counts)),
       h("td", { class: "num mono" }, rate === null || rate === undefined ? "—" : `${rate.toFixed(1)}/min`),
@@ -337,7 +293,7 @@ async function loadDocs() {
   try {
     const page = await api("/library/documents?" + qs(params));
     cursors[pageIdx + 1] = page.next_cursor;
-    $("docs").replaceChildren(...(page.items.length ? page.items.map((d) => h("tr", {
+    put($("docs"), ...(page.items.length ? page.items.map((d) => h("tr", {
         class: selected && selected.doc_id === d.doc_id && selected.corpus === d.corpus ? "sel" : "", tabindex: 0,
         onclick: () => openDoc(d), onkeydown: (ev) => { if (ev.key === "Enter") openDoc(d); } },
       h("td", { title: d.doc_id }, short(d.title, 90)),
@@ -355,18 +311,18 @@ async function loadDocs() {
     const start = pageIdx * PAGE;
     $("page-info").textContent = page.total ? `${num(start + 1)}–${num(start + page.items.length)} of ${num(page.total)}` : "0 documents";
     $("prev").disabled = pageIdx === 0; $("next").disabled = !page.next_cursor;
-  } catch (e) { $("page-info").textContent = ""; $("docs").replaceChildren(h("tr", {}, h("td", { colspan: 11, style: "color:var(--bad)" }, e.message))); }
+  } catch (e) { $("page-info").textContent = ""; put($("docs"), h("tr", {}, h("td", { colspan: 11, class: "err" }, e.message))); }
 }
 function resetDocs() { cursors = [null]; pageIdx = 0; loadDocs(); }
 
 function kv(pairs) {
-  return h("table", {}, h("tbody", {}, pairs.filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) =>
+  return h("table", { class: "kv" }, h("tbody", {}, pairs.filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) =>
     h("tr", {}, h("td", { class: "muted small", style: "white-space:nowrap" }, k), h("td", { class: "small" }, v)))));
 }
 
 async function rawPreview(d, box) {
-  if (!d.raw) { box.replaceChildren(h("div", { class: "empty small" }, "No raw file stored for this document.")); return; }
-  box.replaceChildren(h("div", { class: "small muted" }, "Loading raw file…"));
+  if (!d.raw) { put(box, h("div", { class: "empty small" }, "No raw file stored for this document.")); return; }
+  put(box, h("div", { class: "small muted" }, "Loading raw file…"));
   try {
     const res = await fetch(`${docPath(d)}/raw?${qs({ corpus: d.corpus })}`,
       { headers: { "Authorization": "Bearer " + sessionStorage.getItem(TOKEN_KEY) } });
@@ -384,9 +340,9 @@ async function rawPreview(d, box) {
       view.srcdoc = await blob.text();
     } else if (type.startsWith("text/") || type === "application/json") view = h("pre", {}, (await blob.text()).slice(0, 200000));
     else view = h("div", { class: "empty small" }, `No inline preview for ${type || "this type"}.`);
-    box.replaceChildren(h("div", { class: "row small muted" }, `${type} · ${bytes(d.raw.size)}`,
+    put(box, h("div", { class: "chips small muted", style: "margin-bottom:8px" }, `${type} · ${bytes(d.raw.size)}`,
       d.raw.sha256 ? h("span", { class: "mono", title: d.raw.sha256 }, "sha256 " + d.raw.sha256.slice(0, 12)) : null, dl), view);
-  } catch (e) { box.replaceChildren(h("div", { class: "small", style: "color:var(--bad)" }, "Raw file: " + e.message)); }
+  } catch (e) { put(box, h("div", { class: "small err" }, "Raw file: " + e.message)); }
 }
 
 function chunkList(chunks) {
@@ -409,25 +365,27 @@ function chunkList(chunks) {
 async function citationsFor(d, box) {
   try {
     const cites = await api("/library/citations?" + qs({ doc_id: d.doc_id }));
-    box.replaceChildren(...(cites.length ? cites.map((c) => h("div", { class: "small" },
+    put(box, ...(cites.length ? cites.map((c) => h("div", { class: "small" },
       h("a", { href: `/#epoch=${encodeURIComponent(c.epoch_id)}` }, c.epoch_id), " · ", c.section, " · ",
       h("span", { class: "mono" }, c.hit_id), " · ", short(c.phenomenon, 80))) : [h("div", { class: "empty small" }, "No epoch has cited this document yet.")]));
-  } catch (e) { box.replaceChildren(h("div", { class: "empty small" }, "Citations unavailable: " + e.message)); }
+  } catch (e) { put(box, h("div", { class: "empty small" }, "Citations unavailable: " + e.message)); }
 }
 
 async function openDoc(ref) {
   selected = { doc_id: ref.doc_id, corpus: ref.corpus };
   history.replaceState(null, "", `#doc=${encodeURIComponent(ref.corpus)}/${encodeURIComponent(ref.doc_id)}`);
+  Shell.route();
+  $("detail-wrap").classList.add("open");
   for (const tr of $("docs").children) tr.classList.remove("sel");
-  $("detail").replaceChildren(h("div", { class: "small muted" }, "Loading…"));
+  put($("detail"), h("div", { class: "small muted" }, "Loading…"));
   let d;
   try { d = await api(`${docPath(ref)}?${qs({ corpus: ref.corpus })}`); }
-  catch (e) { $("detail").replaceChildren(h("div", { style: "color:var(--bad)" }, e.message)); return; }
+  catch (e) { put($("detail"), h("div", { class: "err" }, e.message)); return; }
   const rawBox = h("div", {}), citeBox = h("div", { class: "small muted" }, "Loading…");
   const text = d.chunks.filter((c) => c.modality !== "abstract").map((c) => c.text).join("\n\n");
-  $("detail").replaceChildren(
+  put($("detail"), 
     h("h3", { style: "margin:0 0 6px;font-size:15px" }, d.title),
-    h("div", { class: "row small", style: "margin-bottom:8px" }, kindChip(d), h("span", { class: "chip " + statusClass(d.status) }, d.status),
+    h("div", { class: "chips small", style: "margin-bottom:10px" }, kindChip(d), h("span", { class: "chip " + statusClass(d.status) }, d.status),
       h("span", { class: "chip" }, d.modality === "abstract" ? "abstract only" : "full text"), h("span", { class: "chip" }, d.license || "license unknown")),
     kv([["Document id", h("span", { class: "mono" }, d.doc_id)], ["Namespace", `${corpora[d.corpus] || d.corpus} (${d.corpus})`],
         ["Authors", (d.authors || []).join(", ")], ["Year", d.year], ["Venue", d.venue], ["DOI / arXiv", idCell(d)],
@@ -444,20 +402,27 @@ async function openDoc(ref) {
   citationsFor(d, citeBox);
 }
 
+function closeDoc() {
+  $("detail-wrap").classList.remove("open");
+  selected = null;
+  for (const tr of $("docs").children) tr.classList.remove("sel");
+  if (location.hash.startsWith("#doc=")) history.replaceState(null, "", "#documents");
+}
+
 // ------------------------------------------------------------------ search and wanted
 
 async function runSearch() {
   const q = $("s-q").value.trim();
   if (!q) return;
-  $("s-results").replaceChildren(h("div", { class: "small muted" }, "Searching…"));
+  put($("s-results"), h("div", { class: "small muted" }, "Searching…"));
   try {
     const r = await api("/library/search?" + qs({ q, corpus: $("f-corpus").value, mode: $("s-mode").value, limit: 20 }));
-    $("s-results").replaceChildren(h("div", { class: "small muted" }, `${r.hits.length} documents` + (r.vector_leg ? "" : " · keyword only")),
+    put($("s-results"), h("div", { class: "small muted" }, `${r.hits.length} documents` + (r.vector_leg ? "" : " · keyword only")),
       ...r.hits.map((x) => h("div", { class: "hit", tabindex: 0, onclick: () => openDoc(x), onkeydown: (ev) => { if (ev.key === "Enter") openDoc(x); } },
         h("div", { class: "small" }, h("b", {}, x.title || x.doc_id), x.year ? ` (${x.year})` : "", " · ", corpora[x.corpus] || x.corpus),
         h("div", { class: "small muted mono" }, x.chunk_id, x.locator ? " · " + x.locator : "", " · score ", Number(x.score).toFixed(4)),
         h("blockquote", { class: "small" }, short(x.quote, 400)))));
-  } catch (e) { $("s-results").replaceChildren(h("div", { class: "small", style: "color:var(--bad)" }, e.message)); }
+  } catch (e) { put($("s-results"), h("div", { class: "small err" }, e.message)); }
 }
 
 async function loadWanted(append) {
@@ -471,8 +436,9 @@ async function loadWanted(append) {
       h("td", { class: "small" }, w.doi ? httpsLink(`https://doi.org/${w.doi}`, w.doi) : "—"),
       h("td", { class: "num" }, w.hop ?? "—"), h("td", { class: "num" }, num(w.cited_by_kept))));
     if (append) $("wanted").append(...rows);
-    else $("wanted").replaceChildren(...(rows.length ? rows : [h("tr", {}, h("td", { colspan: 5, class: "empty" }, "Nothing wanted"))]));
+    else put($("wanted"), ...(rows.length ? rows : [h("tr", {}, h("td", { colspan: 5, class: "empty" }, "Nothing wanted"))]));
     $("w-info").textContent = `${num(page.total)} wanted`;
+    Shell.badge("wanted", page.total);
     $("w-more").disabled = !page.next_cursor;
   } catch (e) { $("w-info").textContent = "Wanted list unavailable: " + e.message; }
 }
@@ -498,6 +464,8 @@ function wire() {
   $("w-corpus").onchange = () => loadWanted(false);
   $("w-hop").onchange = () => loadWanted(false);
   $("w-more").onclick = () => loadWanted(true);
+  $("detail-close").onclick = closeDoc;
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("detail-wrap").classList.contains("open")) closeDoc(); });
 }
 
 let timers = [];
@@ -525,6 +493,7 @@ async function boot() {
     if (sel.options.length === 1) for (const [c, ns] of Object.entries(corpora)) sel.append(h("option", { value: c }, ns));
   }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  Shell.route();
   timers.forEach(clearInterval);
   refreshStats(); refreshJobs(); resetDocs(); loadWanted(false);
   const m = /^#doc=([^/]+)\/(.+)$/.exec(location.hash);
