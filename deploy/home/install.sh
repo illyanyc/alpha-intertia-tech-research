@@ -10,7 +10,8 @@
 #   3. creates ~/.config/research/{service,reviewer}.env (mode 600) with generated dashboard and reviewer
 #      tokens; provider and Turbopuffer keys are left blank for Illya to fill
 #   4. builds the sandbox's Python 3.12 venv (NumPy, SciPy, QuTiP, Qiskit Aer, OMPython)
-#   5. optional: elan + Lean + prebuilt Mathlib (--with-lean, several GB); query embedder venv (--with-embedder)
+#   5. optional: elan + Lean + prebuilt Mathlib (--with-lean, about 10 GB; the toolchain bundles the
+#      comparator and nanoda the sandbox's fidelity checks use); query embedder venv (--with-embedder)
 #   6. installs launchd agents (or systemd user units): api, sandbox worker, reviewer, autonomous
 #      scheduler (creates scheduler.env with the API and developer tokens), 5-minute auto-updater
 set -euo pipefail
@@ -32,7 +33,7 @@ for arg in "$@"; do
     --skip-sandbox-libs) SKIP_SANDBOX_LIBS=1 ;;
     --no-start) START=0 ;;
     --dry-run) DRY=1 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "unknown option $arg" >&2; exit 2 ;;
   esac
 done

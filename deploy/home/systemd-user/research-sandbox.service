@@ -6,6 +6,8 @@ WorkingDirectory=@APP_DIR@
 Environment=SANDBOX_PYTHON=@SANDBOX_VENV@/bin/python
 Environment=SANDBOX_LEAN_PROJECT=@APP_DIR@/sandbox/lean
 Environment=SANDBOX_ELAN_HOME=@ELAN_HOME@
+Environment="SANDBOX_COMPARATOR_CMD=@SANDBOX_VENV@/bin/python {lean}/checks/fidelity.py comparator {work}"
+Environment="SANDBOX_KERNEL2_CMD=@SANDBOX_VENV@/bin/python {lean}/checks/fidelity.py kernel2 {work}"
 ExecStart=@APP_DIR@/.venv/bin/research-sandbox-worker --root @SANDBOX_ROOT@ --backend bwrap
 Restart=on-failure
 RestartSec=10

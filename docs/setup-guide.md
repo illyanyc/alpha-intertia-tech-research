@@ -135,7 +135,15 @@ statement + proof), `Challenge.lean` (the locked statement with `sorry`, written
 the prover), and `fidelity.json` (theorem names, permitted axioms). After `lake env lean`, the worker
 runs `SANDBOX_COMPARATOR_CMD` and `SANDBOX_KERNEL2_CMD` when they are set, jailed, from the Lean
 project. The placeholders `{work}`, `{lean}`, `{challenge}`, `{solution}`, and `{config}` are filled with
-the jail's paths. Neither tool is installed by `install.sh` or cloud-init yet. `config/verification.toml`
+the jail's paths. Both tools ship with the Lean toolchain (`lake comparator` and `nanoda_bin` are bundled
+since Lean 4.35), so `install.sh --with-lean` is all the home machine needs. The launchd and systemd-user
+sandbox units point both variables at `sandbox/lean/checks/fidelity.py`, run by the sandbox venv's Python
+inside the jail. It compiles and exports Challenge before Solution (exports restricted to the theorem's
+dependency closure), runs `lake comparator` on the two exports, and runs nanoda on the solution's export.
+nanoda must report a nonzero checked count, because it exits 0 on an empty export. `lake comparator` runs
+with `--inadvisably-no-sandbox`, because its own sandbox is bwrap (Linux only), so the worker's jail is the
+sandbox (no network, writes only to the job's work dir). Cost per claim on the home machine is about 30 s
+(compile + exports + both checks). The DigitalOcean sandbox unit does not set them yet. `config/verification.toml`
 sets each check to `off`, `auto` (the default: run it when installed; a failure fails the claim; an
 absent tool leaves the claim `unverified` in the claim ledger), or `required` (an absent tool fails the
 claim).
