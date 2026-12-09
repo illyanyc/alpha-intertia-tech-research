@@ -1,0 +1,12 @@
+[Unit]
+Description=Research bulk-ingest worker (home)
+After=network-online.target
+
+[Service]
+WorkingDirectory=@APP_DIR@
+ExecStart=/bin/bash @APP_DIR@/deploy/run-with-env.sh @CONF_DIR@/service.env -- @APP_DIR@/.venv/bin/research-bulk worker
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

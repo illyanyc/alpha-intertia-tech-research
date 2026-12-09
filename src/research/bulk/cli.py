@@ -12,9 +12,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import json
 import logging
+import os
+import shutil
+import subprocess
 import sys
+from pathlib import Path
 
 import httpx
 
@@ -55,13 +60,28 @@ async def build(settings: Settings, config: IngestConfig) -> tuple[BulkIngest, h
 
 
 async def worker(settings: Settings, config: IngestConfig, once: bool = False) -> None:
+    lock_path = settings.state_dir / "ingest-worker.lock"
+    lock = lock_path.open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log.info("another ingest worker holds %s; exiting", lock_path)
+        return
     ingest, http = await build(settings, config)
+    ingest.snapshot_dir = settings.state_dir / "snapshots"
     try:
         while True:
             runnable = [j for j in ingest.jobs.list_jobs() if j.status in ("queued", "running")]
             for job in runnable:
                 log.info("running job %s (%s)", job.job_id, job.name)
-                status = await ingest.run(job.job_id)
+                # Keep a Mac awake only while a job runs; the assertion ends with this process or the job.
+                awake = (subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])  # noqa: S603, ASYNC220
+                         if sys.platform == "darwin" else None)
+                try:
+                    status = await ingest.run(job.job_id)
+                finally:
+                    if awake is not None:
+                        awake.terminate()
                 log.info("job %s -> %s", job.job_id, status)
             if once:
                 return
@@ -85,6 +105,14 @@ def main() -> None:
     s.add_argument("job_id", nargs="?")
     for name in ("pause", "resume"):
         sub.add_parser(name).add_argument("job_id")
+    imp = sub.add_parser("import-snapshot")
+    imp.add_argument("job_id")
+    imp.add_argument("--hop", type=int, required=True)
+    imp.add_argument("--file", type=Path, required=True)
+    se = sub.add_parser("set")
+    se.add_argument("job_id")
+    se.add_argument("--cap", type=float, default=None)
+    se.add_argument("--hops", type=int, default=None)
     sub.add_parser("backfill-registry")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -107,6 +135,22 @@ def main() -> None:
             jobs.set(args.job_id, status="paused")
         case "resume":
             jobs.set(args.job_id, status="queued", last_error=None)
+        case "import-snapshot":
+            target = settings.state_dir / "snapshots" / args.job_id / f"hop{args.hop}.jsonl.gz"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(args.file, target)
+            jobs.set(args.job_id, status="queued", last_error=None)
+            print(target)
+        case "set":
+            job = jobs.summary(args.job_id)
+            if job is None:
+                raise SystemExit("no such job")
+            if args.cap is not None:
+                jobs.set(args.job_id, cap_usd=args.cap)
+            if args.hops is not None:
+                spec = {**(job.params.get("spec") or {}), "hops": args.hops}
+                jobs.set(args.job_id, params=json.dumps({**job.params, "spec": spec}))
+            print(json.dumps(jobs.summary(args.job_id).model_dump(include={"job_id", "status", "spend", "params"})))
         case "backfill-registry":
             store = build_store(settings)
             assert store.registry is not None

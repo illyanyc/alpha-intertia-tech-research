@@ -25,11 +25,11 @@ trap 'rmdir "$lock"' EXIT
 restart_services() {
   case "$(uname -s)" in
     Darwin)
-      for svc in api sandbox reviewer scheduler; do
+      for svc in api sandbox reviewer scheduler bulk; do
         launchctl kickstart -k "gui/$(id -u)/com.alphainertia.research.$svc" 2>/dev/null || true
       done ;;
     Linux)
-      for svc in research-api research-reviewer research-scheduler; do
+      for svc in research-api research-reviewer research-scheduler research-bulk; do
         sudo -n systemctl restart "$svc" 2>/dev/null || systemctl --user restart "$svc" 2>/dev/null || true
       done ;;
   esac

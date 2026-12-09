@@ -16,7 +16,7 @@ import tomllib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -27,6 +27,7 @@ from research.bulk.jobs import JobStore
 from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, keep
 from research.bulk.rawstore import RawStore
 from research.bulk.registry import DocRegistry
+from research.bulk.snapshot import read_metas, write_ids
 from research.embedder import DocumentEmbedder
 from research.models import AddItemsRequest, ItemRow
 from research.seed_ingest import chunk_words, pdf_pages
@@ -55,6 +56,12 @@ class PilotSpec(BaseModel):
     cited_min: int = 5
     max_core: int = 7000
     hops: int = 1
+    # "api" fetches hop metadata from the OpenAlex API; "snapshot" waits for an import from the public snapshot.
+    metadata_source: Literal["api", "snapshot"] = "api"
+    # Hops whose pruned papers are still indexed (metadata + abstract row, no full-text fetch) so they can be
+    # upgraded later; their kept papers get the full-text path.
+    abstract_tier_hops: list[int] = Field(default_factory=list)
+    min_parents_by_hop: dict[str, int] = Field(default_factory=lambda: {"1": 2, "2": 3})
 
 
 class Batching(BaseModel):
@@ -62,6 +69,8 @@ class Batching(BaseModel):
     fetch_concurrency: int = 12
     embed_batch: int = 64
     max_chunks_per_doc: int = 120
+    embed_concurrency: int = 4    # parallel embedder requests (one GPU container each)
+    abstract_window: int = 512    # papers per window on the abstract-only tier (no fetch)
 
 
 class IngestConfig(BaseModel):
@@ -89,6 +98,10 @@ class JobPaused(RuntimeError):
     pass
 
 
+class JobWaiting(RuntimeError):
+    """The next hop needs a snapshot import; the needed ids have been written for the extractor."""
+
+
 @dataclass
 class BulkIngest:
     jobs: JobStore
@@ -100,6 +113,7 @@ class BulkIngest:
     fetcher: LegitFetcher
     config: IngestConfig
     gpu: bool = True
+    snapshot_dir: Path | None = None
     _oa_charged: int = 0
     _oa_usd_charged: float = 0.0
     window_seq: int = 0
@@ -147,18 +161,53 @@ class BulkIngest:
         for p in parents:
             counts.update(set(p["meta"].get("refs") or []))
         todo = [oid for oid in counts if oid not in known]
+        spec = self._spec(job_id)
+        rule = rule.model_copy(update={"min_parents": spec.min_parents_by_hop.get(str(hop), rule.min_parents)})
         kept = pruned = 0
+        if spec.metadata_source == "snapshot":
+            snap = self.snapshot_path(job_id, hop)
+            if not snap.exists():
+                ids_path = snap.with_name(f"hop{hop}-ids.txt.gz")
+                write_ids(ids_path, sorted(todo))
+                raise JobWaiting(f"waiting for the snapshot import of hop {hop}: {len(todo)} ids in {ids_path}")
+            batch: list[dict[str, Any]] = []
+            for m in read_metas(snap):
+                if m["openalex_id"] in known or m["openalex_id"] not in counts:
+                    continue
+                batch.append(m)
+                if len(batch) >= 5000:
+                    k, p_ = self._admit(job_id, hop, batch, counts, rule)
+                    kept, pruned, batch = kept + k, pruned + p_, []
+            k, p_ = self._admit(job_id, hop, batch, counts, rule)
+            return kept + k, pruned + p_
         for i in range(0, len(todo), 500):
             self._check(job_id)
             metas = await self.openalex.works(todo[i:i + 500])
             self._charge_openalex(job_id)
-            self.jobs.add_papers(job_id, hop, [(m["openalex_id"], m, counts[m["openalex_id"]]) for m in metas])
-            for m in metas:
-                ok, reason = keep(m, counts[m["openalex_id"]], rule)
-                self.jobs.mark(job_id, m["openalex_id"], "kept" if ok else "pruned", error=None if ok else reason)
-                kept += ok
-                pruned += not ok
+            k, p_ = self._admit(job_id, hop, metas, counts, rule)
+            kept, pruned = kept + k, pruned + p_
         return kept, pruned
+
+    def _admit(self, job_id: str, hop: int, metas: list[dict[str, Any]], counts: Counter, rule: PruneRule
+               ) -> tuple[int, int]:
+        if not metas:
+            return 0, 0
+        self.jobs.add_papers(job_id, hop, [(m["openalex_id"], m, counts[m["openalex_id"]]) for m in metas])
+        kept = pruned = 0
+        for m in metas:
+            ok, reason = keep(m, counts[m["openalex_id"]], rule)
+            self.jobs.mark(job_id, m["openalex_id"], "kept" if ok else "pruned", error=None if ok else reason)
+            kept += ok
+            pruned += not ok
+        return kept, pruned
+
+    def snapshot_path(self, job_id: str, hop: int) -> Path:
+        root = self.snapshot_dir or Path("state/snapshots")
+        return root / job_id / f"hop{hop}.jsonl.gz"
+
+    def _spec(self, job_id: str) -> PilotSpec:
+        s = self.jobs.summary(job_id)
+        return PilotSpec.model_validate((s.params if s else {}).get("spec") or self.config.pilot.model_dump())
 
     async def ingest_kept(self, job_id: str, corpus: str) -> None:
         self.jobs.set(job_id, phase="fetch")
@@ -167,8 +216,58 @@ class BulkIngest:
             self._check(job_id)
             batch = self.jobs.papers(job_id, states=("kept",), limit=win)
             if not batch:
-                return
+                break
             await self._window(job_id, corpus, batch)
+        for hop in self._spec(job_id).abstract_tier_hops:
+            self.jobs.set(job_id, phase="embed")
+            while True:
+                self._check(job_id)
+                batch = self.jobs.papers(job_id, hop=hop, states=("pruned",),
+                                         limit=self.config.batching.abstract_window)
+                if not batch:
+                    break
+                await self._abstract_window(job_id, corpus, batch)
+
+    async def _embed(self, texts: list[str]) -> list[list[float]]:
+        """Split across ``embed_concurrency`` parallel requests (one GPU container each)."""
+        if not texts:
+            return []
+        n = max(1, min(self.config.batching.embed_concurrency, len(texts) // self.config.batching.embed_batch or 1))
+        size = -(-len(texts) // n)
+        parts = await asyncio.gather(*(self.embedder.embed_documents(texts[i:i + size])
+                                       for i in range(0, len(texts), size)))
+        return [v for part in parts for v in part]
+
+    async def _abstract_window(self, job_id: str, corpus: str, papers: list[dict[str, Any]]) -> None:
+        """Abstract-only tier: one embedded title+abstract row per paper, no fetch; upgradeable later."""
+        texts = [f"{p['meta']['title']}\n\n{p['meta'].get('abstract') or ''}".strip() for p in papers]
+        rate = self.config.rates.modal_gpu_usd_per_second if self.gpu else self.config.rates.modal_cpu_usd_per_second
+        self._check(job_id, len(texts) / (50.0 if self.gpu else 1.2) * rate)
+        t0 = time.monotonic()
+        vectors = await self._embed(texts)
+        self.jobs.add_spend(job_id, modal=(time.monotonic() - t0) * rate)
+        written = 0
+        rows_out: list[dict[str, Any]] = []
+        for p, text, vec in zip(papers, texts, vectors, strict=True):
+            m = p["meta"]
+            doc_id = f"openalex:{p['openalex_id']}"
+            row = ItemRow(id=f"{doc_id}#a", modality="abstract", vector=vec, text=text, title=m["title"][:1000],
+                          year=m.get("year"), doi=m.get("doi"), url=m.get("landing_url"),
+                          authors=m.get("authors") or [],
+                          cited_by=m.get("cited_by"), kind="bulk", license=m.get("license") or "unknown",
+                          extract_version="bulk-v1", shelf=m.get("field") or "unknown")
+            await self.store.upsert(AddItemsRequest(corpus=corpus, source_key=doc_id, rows=[row]))
+            self.registry.upsert(corpus, doc_id, hop=p["hop"], status="indexed", oa_status=m.get("oa_status"),
+                                 openalex_id=p["openalex_id"], venue=m.get("venue"), cited_by=m.get("cited_by"),
+                                 cited_by_kept=p.get("parent_count") or 0, abstract=m.get("abstract") or None)
+            self.jobs.mark(job_id, p["openalex_id"], "abstract", rows=1)
+            written += len(text.encode()) + 768 * 4 + 200
+            rows_out.append({"id": row.id, "key": doc_id, "modality": "abstract", "vector": vec, "text": text,
+                             "title": row.title, "doi": row.doi, "year": row.year, "hop": p["hop"],
+                             "license": row.license, "file": None, "page": None})
+        self.jobs.add_spend(job_id, turbopuffer=written / 1e9 * self.config.rates.turbopuffer_usd_per_gb)
+        self.window_seq += 1
+        await self._snapshot(job_id, corpus, rows_out)
 
     async def _window(self, job_id: str, corpus: str, papers: list[dict[str, Any]]) -> None:
         sem = asyncio.Semaphore(self.config.batching.fetch_concurrency)
@@ -213,7 +312,7 @@ class BulkIngest:
         est_seconds = len(texts) / (250.0 if self.gpu else 1.2)
         self._check(job_id, est_seconds * rate)
         t0 = time.monotonic()
-        vectors = await self.embedder.embed_documents(texts) if texts else []
+        vectors = await self._embed(texts)
         seconds = time.monotonic() - t0
         self.jobs.add_spend(job_id, modal=seconds * rate)
         self.stats["embed_seconds"] += seconds
@@ -285,6 +384,8 @@ class BulkIngest:
             self.jobs.set(job_id, status="done", phase="done")
         except JobPaused:
             self.jobs.set(job_id, status="paused")
+        except JobWaiting as exc:
+            self.jobs.set(job_id, status="paused", last_error=str(exc))
         except JobCapped as exc:
             self.jobs.set(job_id, status="capped", last_error=str(exc))
         except OpenAlexBudget as exc:

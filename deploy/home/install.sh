@@ -159,7 +159,7 @@ render() {
       -e "s#@ELAN_HOME@#$ELAN_HOME_DIR#g" -e "s#@EMBED_VENV@#$EMBED_VENV#g" -e "s#@HOME@#$HOME#g" "$1"
 }
 
-services="api sandbox reviewer scheduler updater"
+services="api sandbox reviewer scheduler bulk updater"
 [ "$WITH_EMBEDDER" = 1 ] && services="$services embedder"
 
 if [ "$OS" = Darwin ]; then

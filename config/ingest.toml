@@ -4,7 +4,7 @@
 
 [caps]
 job_usd_default = 50.0      # the pilot's approved cap
-day_usd = 60.0              # all ingest jobs together, per UTC day
+day_usd = 150.0             # the whole crawl's approved cap (9 Dec 2026), droplet time included
 
 [rates]
 # Modal L4 GPU $0.000206/s (modal.com/pricing, 9 Dec 2026); the bulk endpoint bills while a batch runs.
@@ -26,10 +26,14 @@ phrases = [
 year_min = 2010
 cited_min = 5
 max_core = 7000
-hops = 1
+hops = 1                       # raised to 2 with `research-bulk set JOB --hops 2` once the pilot passes review
+metadata_source = "snapshot"   # hop metadata from the public OpenAlex snapshot (API only for the core search)
+abstract_tier_hops = [1, 2]    # pruned papers at these hops still get an embedded abstract row, no fetch
 
 [batching]
 window_papers = 48          # papers fetched concurrently, then embedded and written together
 fetch_concurrency = 12
 embed_batch = 64            # texts per embedder request
 max_chunks_per_doc = 120
+embed_concurrency = 4
+abstract_window = 512

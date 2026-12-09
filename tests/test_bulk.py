@@ -1,4 +1,7 @@
+import fcntl
+import gzip
 import io
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +13,7 @@ from pydantic import SecretStr
 
 from fakes import FakeTurbopuffer, unit
 from research.api import create_app
+from research.bulk import cli
 from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import LegitFetcher, blocked, candidate_urls
 from research.bulk.jobs import JobStore
@@ -17,6 +21,7 @@ from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, ke
 from research.bulk.pipeline import BulkIngest, IngestConfig, PilotSpec, core_filter
 from research.bulk.rawstore import LocalRawStore, S3RawStore, content_key
 from research.bulk.registry import DocRegistry, normalize_doi
+from research.bulk.snapshot import read_ids, row_to_meta
 from research.config import Settings
 from research.models import AddItemsRequest, ItemRow
 from research.store import Store
@@ -425,11 +430,25 @@ async def test_library_page_api_is_served_by_the_bulk_backend(tmp_path):
 async def test_backfill_registers_existing_rows_in_every_corpus(tmp_path):
     tp = FakeTurbopuffer()
     plain = Store(tp)  # written before the registry existed
-    await plain.upsert(AddItemsRequest(corpus="energy-grid", source_key="nerc", rows=[
-        ItemRow(id=f"nerc#{i}", modality="chunk", vector=unit(i), title="NERC", text="t", kind="seed")
-        for i in range(3)]))
-    await plain.upsert(AddItemsRequest(corpus="negative-energy", source_key="arxiv:1", rows=[
-        ItemRow(id="arxiv:1#a", modality="abstract", vector=unit(1), title="QI", text="abs", kind="discovered")]))
+    await plain.upsert(
+        AddItemsRequest(
+            corpus="energy-grid",
+            source_key="nerc",
+            rows=[
+                ItemRow(id=f"nerc#{i}", modality="chunk", vector=unit(i), title="NERC", text="t", kind="seed")
+                for i in range(3)
+            ],
+        )
+    )
+    await plain.upsert(
+        AddItemsRequest(
+            corpus="negative-energy",
+            source_key="arxiv:1",
+            rows=[
+                ItemRow(id="arxiv:1#a", modality="abstract", vector=unit(1), title="QI", text="abs", kind="discovered")
+            ],
+        )
+    )
     reg = DocRegistry(tmp_path / "lib.sqlite")
     assert reg.is_empty()
     counts = await backfill_registry(Store(tp, registry=reg), reg)
@@ -450,15 +469,17 @@ async def test_openalex_pages_without_a_key_and_uses_cursors_with_one():
         seen.append(dict(request.url.params))
         page = int(request.url.params.get("page", "1"))
         n = 200 if page == 1 else 5
-        return httpx.Response(200, json={"meta": {"next_cursor": None},
-                                         "results": [work(f"W{page}{i}", title="t") for i in range(n)]})
+        return httpx.Response(
+            200, json={"meta": {"next_cursor": None}, "results": [work(f"W{page}{i}", title="t") for i in range(n)]}
+        )
 
     keyless = OpenAlexClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0)
     out = await keyless.search("x", max_results=1000)
     assert len(out) == 205 and [s.get("page") for s in seen] == ["1", "2"] and "cursor" not in seen[0]
     seen.clear()
-    keyed = OpenAlexClient(api_key="k-test", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-                           min_interval_s=0)
+    keyed = OpenAlexClient(
+        api_key="k-test", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0
+    )
     await keyed.search("x", max_results=10)
     assert seen[0]["cursor"] == "*" and seen[0]["api_key"] == "k-test"
 
@@ -467,8 +488,13 @@ async def test_all_namespaces_listing_in_the_library_api(tmp_path):
     reg = DocRegistry(tmp_path / "library.sqlite")
     store = Store(FakeTurbopuffer(), registry=reg)
     for corpus, key in (("energy-grid", "a"), ("quantum", "b")):
-        await store.upsert(AddItemsRequest(corpus=corpus, source_key=key, rows=[
-            ItemRow(id=f"{key}#a", modality="abstract", vector=unit(1), title=key, text="t", kind="seed")]))
+        await store.upsert(
+            AddItemsRequest(
+                corpus=corpus,
+                source_key=key,
+                rows=[ItemRow(id=f"{key}#a", modality="abstract", vector=unit(1), title=key, text="t", kind="seed")],
+            )
+        )
     app = create_app(Settings(api_token=SecretStr("tok-all"), state_dir=tmp_path), store=store)
     with TestClient(app) as c:
         h = {"Authorization": "Bearer tok-all"}
@@ -489,8 +515,9 @@ async def test_openalex_burst_429_is_retried_and_cost_comes_from_the_header(monk
         calls["n"] += 1
         if calls["n"] == 1:
             return httpx.Response(429, headers={"x-ratelimit-remaining-usd": "0.07", "retry-after": "1"})
-        return httpx.Response(200, headers={"x-ratelimit-cost-usd": "0.001"},
-                              json={"meta": {}, "results": [work("W1", title="t")]})
+        return httpx.Response(
+            200, headers={"x-ratelimit-cost-usd": "0.001"}, json={"meta": {}, "results": [work("W1", title="t")]}
+        )
 
     oa = OpenAlexClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0)
     out = await oa.search("x", max_results=5)
@@ -504,3 +531,82 @@ async def test_openalex_429_with_no_budget_left_raises_budget():
     oa = OpenAlexClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0)
     with pytest.raises(OpenAlexBudget):
         await oa.search("x", max_results=5)
+
+
+def test_snapshot_row_to_meta_matches_the_api_shape():
+    row = {
+        "id": "https://openalex.org/W9",
+        "doi": "https://doi.org/10.1/z",
+        "title": "Forced oscillations",
+        "publication_year": 2021,
+        "cited_by_count": 12,
+        "referenced_works": ["https://openalex.org/W1", "https://openalex.org/W2"],
+        "primary_topic": {"id": "https://openalex.org/T10305", "field": {"display_name": "Engineering"}},
+        "open_access": {"oa_status": "green"},
+        "best_oa_location": {"license": "cc-by"},
+        "locations": [
+            {
+                "pdf_url": "https://arxiv.org/pdf/1.pdf",
+                "landing_page_url": "https://arxiv.org/abs/1",
+                "license": "cc-by",
+                "version": "acceptedVersion",
+                "is_oa": True,
+                "source": {"display_name": "arXiv"},
+            }
+        ],
+        "authorships": [{"author": {"display_name": "A. Author"}}],
+        "abstract_inverted_index": '{"Forced": [0], "oscillations": [1], "grow": [2]}',
+        "ids": [("openalex", "W9"), ("pmcid", "PMC1")],
+        "primary_location": {"landing_page_url": "https://doi.org/10.1/z", "source": {"display_name": "TPWRS"}},
+        "type": "article",
+    }
+    m = row_to_meta(row)
+    api = to_meta(
+        {**row, "ids": {"pmcid": "PMC1"}, "abstract_inverted_index": json.loads(row["abstract_inverted_index"])}
+    )
+    assert m == api
+    assert m["refs"] == ["W1", "W2"] and m["abstract"] == "Forced oscillations grow" and m["pmcid"] == "PMC1"
+
+
+async def test_snapshot_source_waits_for_import_then_continues_with_abstract_tier(tmp_path):
+    works = {
+        "W1": work("W1", title="Core forced oscillations A", refs=["W10", "W12"]),
+        "W10": work("W10", title="In-topic ref", pdf="https://repo.example/W10.pdf"),
+        "W12": work("W12", title="Off-topic ref", topic="T99999"),
+    }
+    ingest, job_id, tp, reg = make_ingest(tmp_path, works, {"https://repo.example/W10.pdf": tiny_pdf("swing " * 9)})
+    ingest.snapshot_dir = tmp_path / "snapshots"
+    spec = PilotSpec(
+        topics=["T10305"],
+        phrases=["forced oscillation"],
+        hops=1,
+        max_core=100,
+        metadata_source="snapshot",
+        abstract_tier_hops=[1],
+    )
+    ingest.jobs.set(job_id, params=json.dumps({"spec": spec.model_dump()}))
+
+    assert await ingest.run(job_id) == "paused"
+    s = ingest.jobs.summary(job_id)
+    assert "waiting for the snapshot import of hop 1" in s.last_error
+    ids_file = tmp_path / "snapshots" / job_id / "hop1-ids.txt.gz"
+    assert read_ids(ids_file) == {"W10", "W12"}
+
+    snap = tmp_path / "snapshots" / job_id / "hop1.jsonl.gz"
+    with gzip.open(snap, "wt") as f:
+        for wid in ("W10", "W12"):
+            f.write(json.dumps(to_meta(works[wid])) + "\n")
+    ingest.jobs.set(job_id, status="queued")
+    assert await ingest.run(job_id) == "done"
+    s = ingest.jobs.summary(job_id)
+    assert s.counts["1"].stored == 1 and s.counts["1"].abstract == 1
+    off = reg.get("energy-grid", "openalex:W12")
+    assert off.status == "indexed" and off.modality == "abstract" and off.hop == 1 and off.raw is None
+    assert "openalex:W12#a" in tp.namespace("energy-grid").rows
+
+
+async def test_worker_lock_allows_one_worker(tmp_path):
+    lock = (tmp_path / "ingest-worker.lock").open("w")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # a second worker sees the lock and returns without building anything
+    await cli.worker(Settings(state_dir=tmp_path), IngestConfig.load())

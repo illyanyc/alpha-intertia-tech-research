@@ -19,7 +19,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 JobStatus = Literal["queued", "running", "paused", "done", "failed", "capped"]
-PAPER_STATES = ("discovered", "kept", "pruned", "stored", "wanted", "failed", "duplicate")
+PAPER_STATES = ("discovered", "kept", "pruned", "stored", "wanted", "failed", "duplicate", "abstract")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -51,6 +51,7 @@ class HopCounts(BaseModel):
     stored: int = 0
     failed: int = 0
     duplicate: int = 0
+    abstract: int = 0  # pruned papers indexed on the abstract-only tier
 
 
 class JobSpend(BaseModel):
