@@ -10,7 +10,9 @@ One job at a time. Each run executes inside a jail:
 * ``none``: no isolation. Refused unless ``allow_unsafe`` is set; tests only.
 
 Notebooks run as their code cells in order (``notebook_code``) under the sandbox's own Python
-3.12 venv. Lean runs ``lake env lean`` against the Mathlib project baked into the image.
+3.12 venv. Lean runs ``lake env lean`` against the Mathlib project baked into the image, then each
+fidelity check the job asks for (``SANDBOX_COMPARATOR_CMD``, ``SANDBOX_KERNEL2_CMD``); a check whose
+command is not configured is reported as skipped, never as passed.
 
     python -m research.sandbox_worker --root /srv/sandbox --backend bwrap
 """
@@ -23,6 +25,7 @@ import json
 import logging
 import os
 import resource
+import shlex
 import shutil
 import signal
 import sys
@@ -31,7 +34,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from research.sandbox import JobResult, JobSpec, RunOutput, notebook_code
+from research.sandbox import (
+    CHALLENGE_FILE,
+    FIDELITY_CONFIG,
+    JobResult,
+    JobSpec,
+    LeanCheck,
+    RunOutput,
+    notebook_code,
+)
 
 Backend = Literal["bwrap", "sandbox-exec", "none"]
 log = logging.getLogger("research.sandbox_worker")
@@ -52,6 +63,9 @@ class WorkerConfig:
     extra_ro: list[Path] = field(default_factory=list)
     mem_mb: int = 6144
     allow_unsafe: bool = False
+    # Lean fidelity checks: argv templates with {work} {lean} {challenge} {solution} {config}
+    # placeholders, run jailed from the Lean project. Exit 0 means the check passed.
+    check_cmds: dict[LeanCheck, list[str]] = field(default_factory=dict)
 
     @classmethod
     def from_env(cls, root: Path, backend: Backend) -> WorkerConfig:
@@ -59,6 +73,10 @@ class WorkerConfig:
             value = os.environ.get(name)
             return Path(value) if value else None
 
+        checks: dict[LeanCheck, list[str]] = {}
+        for check, var in (("comparator", "SANDBOX_COMPARATOR_CMD"), ("kernel2", "SANDBOX_KERNEL2_CMD")):
+            if value := os.environ.get(var):
+                checks[check] = shlex.split(value)
         return cls(
             root=root,
             backend=backend,
@@ -67,6 +85,7 @@ class WorkerConfig:
             elan_home=path("SANDBOX_ELAN_HOME"),
             extra_ro=[Path(p) for p in os.environ.get("SANDBOX_EXTRA_RO", "").split(":") if p],
             mem_mb=int(os.environ.get("SANDBOX_MEM_MB", "6144")),
+            check_cmds=checks,
         )
 
     def ro_paths(self) -> list[Path]:
@@ -195,6 +214,28 @@ def _paths(cfg: WorkerConfig, workdir: Path) -> tuple[str, str]:
     return str(workdir), str(cfg.lean_project or "")
 
 
+def check_argv(template: list[str], *, work: str, lean: str, entry: str) -> list[str]:
+    values = {"{work}": work, "{lean}": lean, "{challenge}": f"{work}/{CHALLENGE_FILE}",
+              "{solution}": f"{work}/{entry}", "{config}": f"{work}/{FIDELITY_CONFIG}"}
+    out = []
+    for arg in template:
+        for key, value in values.items():
+            arg = arg.replace(key, value)
+        out.append(arg)
+    return out
+
+
+async def run_check(cfg: WorkerConfig, work: Path, check: LeanCheck, job: JobSpec, work_seen: str,
+                    lean_seen: str) -> RunOutput:
+    template = cfg.check_cmds.get(check)
+    if not template:
+        return RunOutput(exit_code=None, stdout="", stderr=f"{check} is not installed on the sandbox",
+                         label=check, skipped=True)
+    argv = check_argv(template, work=work_seen, lean=lean_seen, entry=job.entry)
+    out = await run_jailed(cfg, work, argv, job.timeout_s, cwd_lean=True)
+    return out.model_copy(update={"label": check})
+
+
 async def process_job(cfg: WorkerConfig, job_dir: Path) -> JobResult:
     started = time.monotonic()
     job = JobSpec.model_validate({**json.loads((job_dir / "job.json").read_text()), "files": {}})
@@ -217,12 +258,14 @@ async def process_job(cfg: WorkerConfig, job_dir: Path) -> JobResult:
             work = cfg.root / "work" / job.id
             shutil.rmtree(work, ignore_errors=True)
             shutil.copytree(job_dir, work, ignore=shutil.ignore_patterns("job.json"))
-            work_seen, _ = _paths(cfg, work)
+            work_seen, lean_seen = _paths(cfg, work)
             runs.append(await run_jailed(cfg, work, ["lake", "env", "lean", f"{work_seen}/{job.entry}"],
                                          job.timeout_s, cwd_lean=True))
+            for check in job.checks:
+                runs.append(await run_check(cfg, work, check, job, work_seen, lean_seen))
     except Exception as exc:  # noqa: BLE001 - reported in the result file
         error = f"{type(exc).__name__}: {exc}"
-    ok = error is None and bool(runs) and all(r.exit_code == 0 and not r.timed_out for r in runs)
+    ok = error is None and bool(runs) and all(r.skipped or r.succeeded for r in runs)
     return JobResult(id=job.id, kind=job.kind, ok=ok, runs=runs, error=error, backend=cfg.backend,
                      elapsed_s=time.monotonic() - started)
 

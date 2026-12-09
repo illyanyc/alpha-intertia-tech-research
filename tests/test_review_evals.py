@@ -55,7 +55,7 @@ async def test_epoch_record_carries_checks_and_lesson_gets_failures(tmp_path):
     run, _, tp = await runner(tmp_path, refusing)
     record = await run.run(EpochSpec(corpus="quantum", phenomenon=TRAVEL, epoch_id="e-chk"))
     names = [c.name for c in record.checks]
-    assert names == ["Pack", "Refusal shape", "Lean", "Model", "Product", "Spend"]
+    assert names == ["Pack", "Refusal shape", "Lean", "Model", "Product", "Spend", "Ledger"]
     assert all(c.passed for c in record.checks), [c.line() for c in record.checks]
     manifest = json.loads((tmp_path / "state" / "records" / "e-chk.manifest.json").read_text())
     assert manifest["checks"][0].startswith("Pack: pass")

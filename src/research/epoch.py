@@ -6,6 +6,8 @@
     gates.lean  -> sandboxed Lean check of locked statements
     gates.model -> blinded notebook run (skipped when refused)
     engineering -> ProductPath (refused unless the rule allows it)
+    ledger      -> ClaimLedger: every claim with its evidence, checks, and verifier (research.ledger);
+                   a matched epoch whose product path rests on a failed claim is blocked
 
 With ``[lab] enabled = true`` the runner uses the lab pipeline instead (``research.lab.pipeline``):
 a PI agenda and decision, cross-family referees on the card and on the notebook and product path,
@@ -35,10 +37,11 @@ from research.agents.research import run_research
 from research.agents.solver import run_solver
 from research.chat.handoffs import HandoffLog
 from research.chat.service import ConversationService
-from research.checks import CheckResult, compute_checks
+from research.checks import CheckResult, compute_checks, unmatched_quotes
 from research.discovery.service import DiscoveryService
 from research.lab.lean_batch import LeanBatchQueue
 from research.lab.pipeline import run_lab_stages
+from research.ledger import CitationVerdicts, ClaimLedger, build_ledger, check_ledger
 from research.memory import VectorMemory, make_lesson
 from research.models import (
     Budget,
@@ -96,6 +99,7 @@ class EpochRecord(BaseModel):
     trace_key: str | None = None
     scratch_sha256: str | None = None
     lab: LabRecord | None = None
+    ledger: ClaimLedger | None = None
 
 
 class EpochManifest(BaseModel):
@@ -120,6 +124,8 @@ class EpochManifest(BaseModel):
     scratch_sha256: str | None
     finished_at: datetime | None
     checks: list[str] = Field(default_factory=list)
+    ledger_sha256: str | None = None
+    claim_status: dict[str, int] = Field(default_factory=dict)
 
 
 class Gates(Protocol):
@@ -244,6 +250,8 @@ def build_manifest(record: EpochRecord) -> EpochManifest:
         scratch_sha256=record.scratch_sha256,
         finished_at=record.finished_at,
         checks=[c.line() for c in record.checks],
+        ledger_sha256=sha256_json(record.ledger.model_dump(mode="json")) if record.ledger else None,
+        claim_status=record.ledger.counts() if record.ledger else {},
     )
 
 
@@ -310,9 +318,18 @@ class EpochRunner:
             finally:
                 self.models.set_trace(None)
             record.budget = await self.models.ledger.budget(epoch_id)
+            unmatched = await unmatched_quotes(record.pack, self.store) if record.pack is not None else None
+            try:
+                record.ledger = self.claim_ledger(record, unmatched)
+            except ValueError as exc:  # fail closed: no ledger fails the Ledger check
+                record.error = (record.error or "") + f" claim ledger: {exc}"[:500]
+            ledger_check = check_ledger(record.ledger, record.card, record.path)
+            if record.outcome == "matched" and not ledger_check.passed:
+                record.outcome = "blocked"
             record.checks = await compute_checks(
                 pack=record.pack, card=record.card, lean=record.lean, model=record.model, path=record.path,
                 budget=record.budget, store=self.store, day_usd=(await self.models.ledger.totals())["day_usd"],
+                unmatched=unmatched, ledger=ledger_check,
             )
             record.finished_at = utcnow()
             exported = await scratch.export()
@@ -323,6 +340,23 @@ class EpochRunner:
         await self.after_manifest(record, [c.line() for c in record.checks if not c.passed])
         await self._notify(epoch_id, "finished", {"outcome": record.outcome, "error": record.error})
         return record
+
+    def citation_verdicts(self, record: EpochRecord) -> CitationVerdicts | None:
+        """Hook for the citation agent: return its epoch report and the ledger applies its entailment
+        verdicts by claim id. Until it is wired in, entailment stays ``not_run`` on every cited claim."""
+        return None
+
+    def claim_ledger(self, record: EpochRecord, unmatched: list[str] | None) -> ClaimLedger:
+        authors = {u.role: u.model for u in record.usage}
+        context = [record.spec.phenomenon]
+        if record.lab is not None:
+            if card_author := record.lab.authors.get("card"):
+                authors["solver"] = card_author
+            if record.lab.agenda is not None:
+                context.append(record.lab.agenda.question)
+        return build_ledger(epoch_id=record.epoch_id, pack=record.pack, card=record.card, lean=record.lean,
+                            model=record.model, path=record.path, authors=authors, unmatched=unmatched,
+                            citations=self.citation_verdicts(record), context=context)
 
     async def after_manifest(self, record: EpochRecord, failed: list[str] | None = None) -> None:
         """Lessons are written only after the manifest is persisted."""

@@ -24,6 +24,7 @@ from research.prompting import PromptLibrary
 from research.sandbox import LocalDirTransport, SandboxClient, SshTransport
 from research.spend import Caps, PriceTable, SpendLedger
 from research.store import Store
+from research.verification import VerificationConfig
 
 
 @dataclass
@@ -67,15 +68,16 @@ def build_gates(settings: Settings) -> tuple[Gates, str]:
     """SANDBOX_TRANSPORT=local (shared inbox dir) or ssh (sandbox droplet). Unset: nothing ships."""
     mode = os.environ.get("SANDBOX_TRANSPORT", "")
     notebooks = settings.state_dir / "notebooks"
+    verification = VerificationConfig.load()
     if mode == "local":
         root = Path(os.environ.get("SANDBOX_ROOT", str(settings.state_dir / "sandbox")))
-        return SandboxGates(SandboxClient(LocalDirTransport(root)), notebooks), "local"
+        return SandboxGates(SandboxClient(LocalDirTransport(root)), notebooks, verification=verification), "local"
     if mode == "ssh":
         transport = SshTransport(
             os.environ["SANDBOX_SSH_HOST"], os.environ.get("SANDBOX_REMOTE_ROOT", "/srv/sandbox/jobs"),
             identity=os.environ.get("SANDBOX_SSH_KEY"), staging=settings.state_dir / "sandbox-staging",
         )
-        return SandboxGates(SandboxClient(transport, poll_s=2.0), notebooks), "ssh"
+        return SandboxGates(SandboxClient(transport, poll_s=2.0), notebooks, verification=verification), "ssh"
     return UnconfiguredGates(), "unconfigured"
 
 

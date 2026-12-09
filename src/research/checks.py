@@ -7,6 +7,7 @@
 | Model   | blinded comparison matched and the perturbed rerun moved, when the card is not refused |
 | Product | refused exactly when the card is refused, a formalized Lean check failed, or the model did not match |
 | Spend   | settled + reserved dollars stay under the epoch and day caps |
+| Ledger  | an unrefused product path rests on no failed claim (``research.ledger``) |
 """
 
 from __future__ import annotations
@@ -37,17 +38,26 @@ def fold(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
-async def check_pack(pack: EvidencePack | None, store: Store | None) -> CheckResult:
-    if pack is None:
-        return CheckResult(name="Pack", passed=False, detail="no evidence pack")
-    if store is None:
-        return CheckResult(name="Pack", passed=False, detail="store unavailable for quote verification")
+async def unmatched_quotes(pack: EvidencePack, store: Store) -> list[str]:
+    """Hit ids whose quote is not in the stored text (or whose row is missing)."""
     bad: list[str] = []
     for hit in pack.all_hits():
         record = await store.get(hit.corpus, hit.id)
         stored = str(record.attributes.get("text") or "") if record else ""
         if not record or fold(hit.quote) not in fold(stored):
             bad.append(hit.id)
+    return bad
+
+
+async def check_pack(pack: EvidencePack | None, store: Store | None,
+                     unmatched: list[str] | None = None) -> CheckResult:
+    if pack is None:
+        return CheckResult(name="Pack", passed=False, detail="no evidence pack")
+    if unmatched is None:
+        if store is None:
+            return CheckResult(name="Pack", passed=False, detail="store unavailable for quote verification")
+        unmatched = await unmatched_quotes(pack, store)
+    bad = unmatched
     if bad:
         return CheckResult(name="Pack", passed=False, detail=f"quotes not found in stored text: {bad[:5]}")
     return CheckResult(name="Pack", passed=True, detail=f"{len(pack.all_hits())} quotes verified")
@@ -114,12 +124,16 @@ async def compute_checks(
     budget: Budget | None,
     store: Store | None,
     day_usd: float | None = None,
+    unmatched: list[str] | None = None,
+    ledger: CheckResult | None = None,
 ) -> list[CheckResult]:
-    return [
-        await check_pack(pack, store),
+    """``unmatched`` reuses an earlier quote lookup; ``ledger`` is ``research.ledger.check_ledger``'s result."""
+    checks = [
+        await check_pack(pack, store, unmatched),
         check_refusal(card),
         check_lean(card, lean, path),
         check_model(card, model),
         check_product(card, model, path),
         check_spend(budget, day_usd),
     ]
+    return [*checks, ledger] if ledger is not None else checks

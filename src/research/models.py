@@ -175,6 +175,14 @@ class InputParam(BaseModel):
     unit: str
     value: float
     source_hit_ids: list[str]
+    low: float | None = Field(default=None, description="Lowest plausible value, if the sources give a range.")
+    high: float | None = Field(default=None, description="Highest plausible value, if the sources give a range.")
+
+    @model_validator(mode="after")
+    def _range(self) -> InputParam:
+        if self.low is not None and self.high is not None and not self.low <= self.value <= self.high:
+            raise ValueError(f"{self.name}: value must lie in [low, high]")
+        return self
 
 
 class MathClaim(BaseModel):
@@ -210,6 +218,8 @@ class MechanismCard(BaseModel):
     predictions: dict[str, float]  # hidden from the modeling agent
     prediction_units: dict[str, str]
     confidence: Literal["high", "low", "none"]
+    not_tested: list[str] = Field(default_factory=list, max_length=20,
+                                  description="What this card asserts or assumes that no step of the epoch tests.")
 
     @model_validator(mode="after")
     def _refusal_shape(self) -> MechanismCard:
@@ -221,11 +231,42 @@ class MechanismCard(BaseModel):
         return self
 
 
+FidelityState = Literal["off", "passed", "failed", "not_run"]
+
+
+class LeanClaimCheck(BaseModel):
+    """What the runner checked for one locked statement. ``statement_sha256`` is taken when the gate
+    builds the file, so a statement that changes afterwards no longer matches its proof."""
+
+    name: str
+    statement_sha256: str
+    challenge: str  # Challenge.lean, written by the runner from the locked statement
+    kernel: bool  # `lake env lean` accepted the file and #print axioms is inside the allowlist
+    comparator: FidelityState = "off"
+    second_kernel: FidelityState = "off"
+    detail: str = Field(default="", max_length=600)
+
+
 class LeanResult(BaseModel):
     required: bool
     files: list[str]
     ok: bool
     log_excerpt: str = Field(max_length=2000)
+    claims: list[LeanClaimCheck] = Field(default_factory=list)
+
+
+class NullModelResult(BaseModel):
+    """Negative control: the notebook reruns on random inputs. A prediction that random inputs also
+    reproduce is not evidence for the mechanism. ``p_value = (1 + reproduced) / (1 + valid)``."""
+
+    runs: int
+    valid: int
+    reproduced: int
+    p_value: float | None
+    alpha: float
+    passed: bool
+    seed: int
+    detail: str = Field(default="", max_length=600)
 
 
 class ModelRun(BaseModel):
@@ -236,6 +277,8 @@ class ModelRun(BaseModel):
     observed: dict[str, float | None]
     matched: bool
     log_excerpt: str = Field(max_length=2000)
+    perturbation_moved: bool | None = None
+    null_model: NullModelResult | None = None
 
 
 class ProductPath(BaseModel):

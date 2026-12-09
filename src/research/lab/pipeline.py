@@ -198,10 +198,16 @@ async def _lean_escalation(
                      critical=bool(targets), escalated=bool(escalation.used))
     if step != "escalate" or not (model := await escalation.take("critical Lean claim")):
         return card
-    sub, _ = await runner.gates.lean(deps, card.model_copy(update={"math_claims": targets}), model=model)
+    sub, sub_lean = await runner.gates.lean(deps, card.model_copy(update={"math_claims": targets}), model=model)
     proved = {c.lean_statement for c in sub.math_claims if c.status == "proved"}
     if proved:
         lab.notes.append(f"{len(proved)} critical claim(s) proved on {model}")
+    if record.lean is not None and sub_lean.claims:
+        redone = {c.statement_sha256 for c in sub_lean.claims}
+        record.lean = record.lean.model_copy(update={
+            "claims": [*(c for c in record.lean.claims if c.statement_sha256 not in redone), *sub_lean.claims],
+            "files": [*record.lean.files, *sub_lean.files],
+        })
     return card.model_copy(update={"math_claims": [
         c.model_copy(update={"status": "proved"}) if c.status == "failed" and c.lean_statement in proved else c
         for c in card.math_claims

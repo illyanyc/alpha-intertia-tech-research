@@ -22,6 +22,9 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field
 
 JobKind = Literal["notebook", "lean"]
+LeanCheck = Literal["comparator", "kernel2"]
+CHALLENGE_FILE = "Challenge.lean"  # lean jobs: the runner's copy of the locked statement
+FIDELITY_CONFIG = "fidelity.json"  # lean jobs: theorem names and permitted axioms for the comparator
 
 
 class NotebookRun(BaseModel):
@@ -35,6 +38,8 @@ class JobSpec(BaseModel):
     runs: list[NotebookRun] = Field(default_factory=list)  # notebook: one execution per inputs set
     entry: str  # notebook: the .ipynb file; lean: the .lean file
     timeout_s: int = Field(default=600, ge=1, le=3600)
+    # lean: fidelity checks run after `lake env lean`, each by the command installed on the sandbox
+    checks: list[LeanCheck] = Field(default_factory=list)
 
 
 class RunOutput(BaseModel):
@@ -42,6 +47,12 @@ class RunOutput(BaseModel):
     stdout: str
     stderr: str
     timed_out: bool = False
+    label: str = ""  # lean: "", "comparator", or "kernel2"
+    skipped: bool = False  # the check's tool is not installed on the sandbox
+
+    @property
+    def succeeded(self) -> bool:
+        return not self.skipped and self.exit_code == 0 and not self.timed_out
 
 
 class JobResult(BaseModel):
@@ -158,7 +169,7 @@ class SandboxClient:
 
     async def run(self, job: JobSpec) -> JobResult:
         await self.transport.submit(job)
-        deadline = time.monotonic() + job.timeout_s * max(1, len(job.runs)) + 120
+        deadline = time.monotonic() + job.timeout_s * max(1, len(job.runs), 1 + len(job.checks)) + 120
         while time.monotonic() < deadline:
             result = await self.transport.fetch(job.id)
             if result is not None:
