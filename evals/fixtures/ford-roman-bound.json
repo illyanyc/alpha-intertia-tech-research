@@ -1,0 +1,9 @@
+{
+  "phenomenon": "The Ford-Roman quantum inequality bound on the time-averaged negative energy density seen by an inertial observer, for the sampling function and parameters stated in the fixture paper.",
+  "prediction_key": "bound",
+  "unit": "as stated in the fixture paper",
+  "value": null,
+  "citation": null,
+  "source_hit_id": null,
+  "status": "unfilled: Illya fills the published number, its unit, citation, and the stored hit id. Until then the case is a skip, not a pass."
+}

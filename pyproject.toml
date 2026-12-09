@@ -17,6 +17,9 @@ dependencies = [
 
 [project.scripts]
 research-api = "research.api:main"
+research-reviewer = "research.review_worker:main"
+research-sandbox-worker = "research.sandbox_worker:main"
+research-evals = "research.evals:main"
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,70 @@
+name: prompt-gate
+
+# Defined on main. Reads a PR's prompt files as data and runs main's eval code on them.
+# It never checks out or executes code from the PR. Auto-merge stays off in phase one.
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out main (trusted code only)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the PR head as data
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "pull/${PR_NUMBER}/head:pr-head"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --locked
+
+      - name: Path allowlist
+        id: allow
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base_v=$(git show "$BASE_SHA:prompts/VERSION" 2>/dev/null || echo "")
+          head_v=$(git show "pr-head:prompts/VERSION" 2>/dev/null || echo "")
+          git diff --name-only "$BASE_SHA" pr-head > changed.txt
+          result=$(uv run python -m research.promptgate ${base_v:+--base-version $base_v} ${head_v:+--head-version $head_v} < changed.txt)
+          echo "$result"
+          eligible=$(echo "$result" | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["eligible"]).lower())')
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+          if [ "$eligible" != "true" ]; then
+            echo "::notice::Not a prompt-only PR. It is not eligible for the prompt gate and needs normal human review."
+          fi
+
+      - name: Extract PR prompts as data
+        if: steps.allow.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pr
+          git archive pr-head prompts | tar -x -C /tmp/pr
+          cmp prompts/HEADER.md /tmp/pr/prompts/HEADER.md
+
+      - name: Run evals (visible + held-out) on the PR prompts
+        if: steps.allow.outputs.eligible == 'true'
+        env:
+          TURBOPUFFER_API_KEY: ${{ secrets.TURBOPUFFER_API_KEY }}
+          TURBOPUFFER_REGION: ${{ vars.TURBOPUFFER_REGION }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RESEARCH_STATE_DIR: /tmp/eval-state
+        run: |
+          uv run python -m research.evals --cases evals/cases.json --heldout evals/heldout.json \
+            --prompts /tmp/pr/prompts --out eval-report.json --gate

@@ -1,0 +1,10 @@
+{
+  "phenomenon": "The Casimir pressure between two ideal, perfectly conducting parallel plates in vacuum at zero temperature, at the plate separation stated in the fixture paper.",
+  "prediction_key": "pressure_pa",
+  "unit": "Pa",
+  "value": null,
+  "separation_m": null,
+  "citation": null,
+  "source_hit_id": null,
+  "status": "unfilled: Illya fills value, separation, citation, and the stored hit id from a paper already in the corpus. Until then the case is a skip, not a pass."
+}

@@ -234,6 +234,10 @@ class Store:
 
     # ------------------------------------------------------------------ reads
 
+    async def has_rows(self, corpus: Corpus) -> bool:
+        resp = await self.ns(corpus).query(rank_by=("id", "asc"), top_k=1, include_attributes=["id"])
+        return bool(rows_of(resp))
+
     async def get(self, corpus: Corpus, item_id: str) -> ItemRecord | None:
         resp = await self.ns(corpus).query(
             filters=("id", "Eq", item_id), rank_by=("id", "asc"), top_k=1, include_attributes=True

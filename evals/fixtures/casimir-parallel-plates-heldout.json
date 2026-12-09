@@ -1,0 +1,10 @@
+{
+  "phenomenon": "The Casimir pressure between two ideal parallel plates at a second separation stated in the fixture paper.",
+  "prediction_key": "pressure_pa",
+  "unit": "Pa",
+  "value": null,
+  "separation_m": null,
+  "citation": null,
+  "source_hit_id": null,
+  "status": "unfilled: skip until a published value and its stored hit id are entered."
+}

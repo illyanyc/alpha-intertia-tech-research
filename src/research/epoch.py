@@ -27,6 +27,7 @@ from research.agents.engineering import GateSummary, run_engineering
 from research.agents.lean import run_formalizer
 from research.agents.research import run_research
 from research.agents.solver import run_solver
+from research.checks import CheckResult, compute_checks
 from research.memory import VectorMemory, make_lesson
 from research.models import (
     Budget,
@@ -78,6 +79,7 @@ class EpochRecord(BaseModel):
     path: ProductPath | None = None
     budget: Budget | None = None
     usage: list[UsageLine] = Field(default_factory=list)
+    checks: list[CheckResult] = Field(default_factory=list)
     trace_key: str | None = None
     scratch_sha256: str | None = None
 
@@ -103,6 +105,7 @@ class EpochManifest(BaseModel):
     trace_key: str | None
     scratch_sha256: str | None
     finished_at: datetime | None
+    checks: list[str] = Field(default_factory=list)
 
 
 class Gates(Protocol):
@@ -224,6 +227,7 @@ def build_manifest(record: EpochRecord) -> EpochManifest:
         trace_key=record.trace_key,
         scratch_sha256=record.scratch_sha256,
         finished_at=record.finished_at,
+        checks=[c.line() for c in record.checks],
     )
 
 
@@ -266,13 +270,17 @@ class EpochRunner:
             finally:
                 self.models.set_trace(None)
             record.budget = await self.models.ledger.budget(epoch_id)
+            record.checks = await compute_checks(
+                pack=record.pack, card=record.card, lean=record.lean, model=record.model, path=record.path,
+                budget=record.budget, store=self.store, day_usd=(await self.models.ledger.totals())["day_usd"],
+            )
             record.finished_at = utcnow()
             exported = await scratch.export()
             record.scratch_sha256 = sha256_json(exported)
         record.trace_key = self.sink.trace_key(epoch_id)
         await self.sink.save(record, build_manifest(record), exported)
         Scratch(self.scratch_root, epoch_id).wipe()
-        await self.after_manifest(record)
+        await self.after_manifest(record, [c.line() for c in record.checks if not c.passed])
         return record
 
     async def after_manifest(self, record: EpochRecord, failed: list[str] | None = None) -> None:

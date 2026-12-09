@@ -21,6 +21,26 @@ jobs:
       - run: uv run ruff check .
       - run: uv run pytest -q
 
+  header-guard:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: prompts/HEADER.md is fixed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if git cat-file -e "$BASE_SHA:prompts/HEADER.md" 2>/dev/null; then
+            if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- prompts/HEADER.md; then
+              echo "::error::prompts/HEADER.md holds the fixed rules and cannot change in a PR"
+              exit 1
+            fi
+          fi
+
   secrets-scan:
     runs-on: ubuntu-latest
     steps:

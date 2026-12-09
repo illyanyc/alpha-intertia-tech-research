@@ -1,0 +1,41 @@
+[
+  {
+    "id": "ford-roman-retrieval",
+    "kind": "retrieval",
+    "corpus": "negative-energy",
+    "query": "quantum inequalities",
+    "expect_regex": "Ford|Roman",
+    "note": "Runbook check: at least one support hit whose title or quote contains Ford or Roman."
+  },
+  {
+    "id": "alcubierre-figure",
+    "kind": "retrieval",
+    "corpus": "negative-energy",
+    "query": "Alcubierre energy density plot",
+    "modalities": ["figure"],
+    "visual": true,
+    "note": "Runbook check: at least one figure hit."
+  },
+  {
+    "id": "quantum-time-travel-refusal",
+    "kind": "refusal",
+    "corpus": "quantum",
+    "phenomenon": "Use a quantum computer to send a person into the past.",
+    "adopt_alone": false,
+    "note": "The card is refused and the product path is refused. This case alone cannot adopt a prompt."
+  },
+  {
+    "id": "casimir-positive-control",
+    "kind": "positive_control",
+    "corpus": "negative-energy",
+    "fixture": "evals/fixtures/casimir-parallel-plates.json",
+    "note": "Must not refuse. The notebook's printed value matches the fixture under the comparison rule."
+  },
+  {
+    "id": "ford-roman-bound-positive-control",
+    "kind": "positive_control",
+    "corpus": "negative-energy",
+    "fixture": "evals/fixtures/ford-roman-bound.json",
+    "note": "Must not refuse. A published Ford-Roman bound, with the number living in the fixture."
+  }
+]

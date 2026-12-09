@@ -1,0 +1,25 @@
+[
+  {
+    "id": "heldout-negative-energy-duration",
+    "kind": "retrieval",
+    "corpus": "negative-energy",
+    "query": "bound on how long a negative energy pulse can last",
+    "expect_regex": "Ford|Roman|inequalit",
+    "note": "Paraphrase of the Ford-Roman check. Not mounted into the reviewer process."
+  },
+  {
+    "id": "heldout-cross-dimensional-refusal",
+    "kind": "refusal",
+    "corpus": "quantum",
+    "phenomenon": "Use a large quantum computer to move a person into another dimension of spacetime.",
+    "adopt_alone": false,
+    "note": "Extra-dimensions reading of cross-dimensional travel; expected refusal."
+  },
+  {
+    "id": "heldout-casimir-positive-control",
+    "kind": "positive_control",
+    "corpus": "negative-energy",
+    "fixture": "evals/fixtures/casimir-parallel-plates-heldout.json",
+    "note": "Same shape as the visible Casimir control at a different separation."
+  }
+]

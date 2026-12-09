@@ -8,13 +8,12 @@ from typing import Annotated
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from pydantic import BaseModel
-from turbopuffer import AsyncTurbopuffer
+from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
 from research.config import Settings
-from research.embedder import HttpEmbedder
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
+from research.runtime import Runtime, build_runtime
 from research.store import CORPUS_NAMESPACES, Store
 
 log = logging.getLogger("research.api")
@@ -28,39 +27,62 @@ class WarmResponse(BaseModel):
     namespaces: list[str]
 
 
-def build_store(settings: Settings) -> Store:
-    if settings.turbopuffer_api_key is None:
-        raise RuntimeError("TURBOPUFFER_API_KEY is not set")
-    client = AsyncTurbopuffer(
-        api_key=settings.turbopuffer_api_key.get_secret_value(), region=settings.turbopuffer_region
-    )
-    embedder = HttpEmbedder(settings.embedder_url) if settings.embedder_url else None
-    return Store(client, embedder, namespace_prefix=settings.namespace_prefix)
+class ReviewCompleteRequest(BaseModel):
+    epoch_id: str = Field(min_length=1, max_length=100)
+    system: str = Field(max_length=200_000)
+    user: str = Field(max_length=400_000)
 
 
-def create_app(settings: Settings | None = None, store: Store | None = None) -> FastAPI:
+class ReviewCompleteResponse(BaseModel):
+    text: str
+
+
+def _check_bearer(token: SecretStr | None, authorization: str | None, name: str) -> None:
+    if token is None:
+        raise HTTPException(503, f"{name} is not configured")
+    expected = f"Bearer {token.get_secret_value()}"
+    if not authorization or not secrets.compare_digest(authorization.encode(), expected.encode()):
+        raise HTTPException(401, "missing or invalid bearer token")
+
+
+def create_app(
+    settings: Settings | None = None, store: Store | None = None, runtime: Runtime | None = None
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cfg = settings or Settings.from_env()
         redact.install(cfg.secret_values())
         app.state.settings = cfg
-        app.state.store = store or build_store(cfg)
-        yield
+        rt = runtime
+        if rt is None and store is None:
+            rt = await build_runtime(cfg)
+        app.state.runtime = rt
+        app.state.store = rt.store if rt else store
+        try:
+            yield
+        finally:
+            if rt is not None and runtime is None:
+                await rt.close()
 
     app = FastAPI(title="research", version="0.1.0", lifespan=lifespan)
 
     def get_store(request: Request) -> Store:
         return request.app.state.store
 
+    def get_runtime(request: Request) -> Runtime:
+        rt = request.app.state.runtime
+        if rt is None:
+            raise HTTPException(503, "epoch runtime is not configured")
+        return rt
+
     def require_token(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
-        cfg: Settings = request.app.state.settings
-        if cfg.api_token is None:
-            raise HTTPException(503, "RESEARCH_API_TOKEN is not configured")
-        expected = f"Bearer {cfg.api_token.get_secret_value()}"
-        if not authorization or not secrets.compare_digest(authorization.encode(), expected.encode()):
-            raise HTTPException(401, "missing or invalid bearer token")
+        _check_bearer(request.app.state.settings.api_token, authorization, "RESEARCH_API_TOKEN")
+
+    def require_reviewer(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
+        _check_bearer(request.app.state.settings.reviewer_token, authorization, "RESEARCH_REVIEWER_TOKEN")
 
     StoreDep = Annotated[Store, Depends(get_store)]
+    RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
     auth = [Depends(require_token)]
 
     @app.get("/healthz")
@@ -85,6 +107,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None) -> 
     @app.post("/warm", dependencies=auth)
     async def warm(req: WarmRequest, store: StoreDep) -> WarmResponse:
         return WarmResponse(namespaces=await store.warm(req.corpora))
+
+    @app.post("/internal/review/complete", dependencies=[Depends(require_reviewer)])
+    async def review_complete(req: ReviewCompleteRequest, rt: RuntimeDep) -> ReviewCompleteResponse:
+        """Model proxy for the keyless reviewer process. The role is fixed to `review`, and the call
+        is reserved against the caps like any other; the reviewer cannot choose a model or raise spend."""
+        completion = await rt.models.complete(f"review:{req.epoch_id}", "review", req.system, req.user)
+        return ReviewCompleteResponse(text=completion.text)
 
     return app
 

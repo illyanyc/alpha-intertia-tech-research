@@ -26,6 +26,12 @@ src/research/gates.py      Lean gate (locked statement, no sorry/axiom, #print a
                            blinded modeling gate (literal scan, rtol 1e-2 / atol 1e-9, perturbed rerun)
 sandbox/lean/              Lean project pinned to Mathlib v4.36.0 (prebuilt in the sandbox image)
 sandbox/requirements.txt   the sandbox's Python 3.12 kernel venv (NumPy, SciPy, QuTiP, Qiskit Aer, OMPython)
+src/research/checks.py     runner-computed checks: Pack (quotes vs stored text), Refusal, Lean, Model, Product, Spend
+src/research/agents/review.py   reviewer: proposal only; cannot mark a failed check passed or edit HEADER.md
+src/research/review_worker.py   reviewer process: refuses to run with provider keys or git tokens in its env
+src/research/evals.py      frozen cases x3 (majority), skips are never passes, adoption gate vs previous version
+src/research/promptgate.py path allowlist for bot prompt PRs (prompts/*.md, prompts/VERSION, reviews/*.json)
+evals/                     cases.json (visible), heldout.json (CI only), fixtures/ (published numbers, filled by Illya)
 prompts/                   HEADER.md (fixed rules) + one template per agent + VERSION
 config/                    prices.toml, caps.toml (both must be confirmed by Illya), models.toml
 ```
