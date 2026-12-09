@@ -87,7 +87,7 @@ def test_modal_app_compiles_without_importing_modal(tmp_path):
 
 def test_no_secret_shapes_in_deploy_or_docs():
     for path in [*DEPLOY.rglob("*"), *(ROOT / "docs").rglob("*.md"), ROOT / ".env.example"]:
-        if path.is_file():
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
             assert not SECRET_SHAPES.search(path.read_text()), path
 
 
@@ -102,3 +102,14 @@ def test_env_example_lists_anthropic_and_optional_modal_only():
     names = {ln.split("=")[0] for ln in (ROOT / ".env.example").read_text().splitlines() if "=" in ln}
     assert {"ANTHROPIC_API_KEY", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"} <= names
     assert not {"OPENAI_API_KEY", "GEMINI_API_KEY"} & names
+
+
+def test_modal_embedder_app_contract(tmp_path):
+    path = DEPLOY / "modal" / "embedder_app.py"
+    py_compile.compile(str(path), cfile=str(tmp_path / "e.pyc"), doraise=True)
+    src = path.read_text()
+    assert "from __future__ import annotations" not in src  # FastAPI must resolve the local request model
+    assert "min_containers=0" in src and "gpu=" not in src
+    assert 'Secret.from_name("research-embedder")' in src and "compare_digest" in src
+    assert '"search_query: "' in src and '"search_document: "' in src
+    assert "nomic-embed-text-v1.5" in src and "nomic-embed-vision-v1.5" in src

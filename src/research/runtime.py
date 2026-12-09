@@ -45,13 +45,20 @@ class Runtime:
         await self.ledger.close()
 
 
+def build_embedder(settings: Settings) -> HttpEmbedder | None:
+    if not settings.embedder_url:
+        return None
+    token = settings.embedder_token.get_secret_value() if settings.embedder_token else None
+    return HttpEmbedder(settings.embedder_url, token=token)
+
+
 def build_store(settings: Settings) -> Store:
     if settings.turbopuffer_api_key is None:
         raise RuntimeError("TURBOPUFFER_API_KEY is not set")
     client = AsyncTurbopuffer(
         api_key=settings.turbopuffer_api_key.get_secret_value(), region=settings.turbopuffer_region
     )
-    embedder = HttpEmbedder(settings.embedder_url) if settings.embedder_url else None
+    embedder = build_embedder(settings)
     return Store(client, embedder, namespace_prefix=settings.namespace_prefix)
 
 

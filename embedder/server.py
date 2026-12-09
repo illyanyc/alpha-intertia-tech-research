@@ -51,6 +51,9 @@ def embed(texts: list[str], kind: str) -> np.ndarray:
     hidden = session.run(None, feeds)[0]
     mask = batch["attention_mask"][..., None].astype(np.float32)
     pooled = (hidden * mask).sum(axis=1) / np.clip(mask.sum(axis=1), 1e-9, None)
+    # Layer norm before L2, as in the nomic multimodal model card; keeps text aligned with
+    # nomic-embed-vision-v1.5 and identical to deploy/modal/embedder_app.py.
+    pooled = (pooled - pooled.mean(axis=1, keepdims=True)) / np.sqrt(pooled.var(axis=1, keepdims=True) + 1e-5)
     return pooled / np.linalg.norm(pooled, axis=1, keepdims=True)
 
 

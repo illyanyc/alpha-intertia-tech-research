@@ -205,6 +205,27 @@ EMBEDDER_URL=http://127.0.0.1:8711
   in place of keeping a $336/month CPU-Optimized droplet for a crawl.
 - The agent service, its keys, the reviewer, and the dashboard never run on Modal.
 
+## 5b. The embedder (`EMBEDDER_URL`)
+
+`EMBEDDER_URL` is the HTTP service that turns text (and figure or frame images) into the 768-d
+vectors the corpora are indexed with: nomic-embed-text-v1.5 for text (`search_query:` prefix for
+queries, `search_document:` for chunks) and nomic-embed-vision-v1.5 for images, in one shared space.
+The service calls it for every search (query vector for the ANN half of hybrid search) and for ingest.
+Without it, search falls back to BM25 only and ingest cannot run.
+
+It runs on Modal (`deploy/modal/embedder_app.py`) in the `alphainertia` workspace: CPU only
+(2 cores, 4 GiB), scales to zero after 2 idle minutes, at most 2 containers, weights baked into the image.
+Every `/embed` call needs `Authorization: Bearer $EMBEDDER_TOKEN`; the token is in the Modal Secret
+`research-embedder` and in `service.env`.
+
+    modal secret create research-embedder --from-dotenv <file with EMBEDDER_TOKEN=...>   # rotate: --force
+    modal deploy deploy/modal/embedder_app.py
+
+Cost at Modal's list price ($0.0000131 per core-second, $0.00000222 per GiB-second) is about $0.13 per
+awake hour. At 3 epochs a day, each waking it for about 5 minutes including the idle window, that is
+about 7.5 hours a month, roughly $1/month, plus a one-off few cents per seed ingest. The Starter plan's
+$30/month credit covers it. A cold start adds about 10 to 20 seconds to the first query of an epoch.
+
 ## 6. GitHub
 
 `gh` on the laptop is not logged in, so none of this was set automatically.
@@ -240,7 +261,8 @@ data, applies the path allowlist, runs the visible and held-out evals); deploy-o
 | `RESEARCH_STATE_DIR` | no | install.sh | service.env | Records, traces, scratch, spend ledger |
 | `RESEARCH_REPO_DIR` | no | install.sh | service.env | Checkout, for the git revision |
 | `RESEARCH_GITHUB_REPO` | no | optional | service.env | Dashboard's "Open PRs" link |
-| `EMBEDDER_URL` | no | Illya once the embedder runs | service.env | `http://127.0.0.1:8711`; empty means BM25-only search |
+| `EMBEDDER_URL` | no | set (Modal endpoint) | service.env | Where queries and documents are embedded; empty means BM25-only search and no ingest |
+| `EMBEDDER_TOKEN` | yes | generated; also in Modal Secret `research-embedder` | service.env | Bearer token for the Modal embedder |
 | `SANDBOX_TRANSPORT` | no | install.sh / Illya | service.env | `local`, `ssh`, or empty (no product path ships) |
 | `SANDBOX_ROOT` | no | install.sh | service.env | Local inbox/outbox directory |
 | `SANDBOX_SSH_HOST` | no | Illya | service.env (droplet) | `sandbox@<private IP>` |
