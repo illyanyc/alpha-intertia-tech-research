@@ -54,7 +54,7 @@ PROTECTED: tuple[tuple[re.Pattern[str], Checkpoint], ...] = tuple((re.compile(p)
     (r"^\.gitignore$", "protected_core"),
     (r"^src/research/selfdev/", "protected_core"),
     (r"^src/research/(spend|models_client|config|redact|gates|sandbox|sandbox_worker|checks|evals|epoch|"
-     r"prompting|promptgate|api|runtime|review_worker|queue)\.py$", "protected_core"),
+     r"prompting|promptgate|api|runtime|review_worker|queue|ledger|verification)\.py$", "protected_core"),
     (r"^src/research/agents/(review|lean|modeling)\.py$", "protected_core"),
     (r"^src/research/discovery/service\.py$", "protected_core"),
 ))
@@ -69,7 +69,7 @@ _PY_FORBIDDEN = tuple((re.compile(p), why) for p, why in (
     (r"\bledger\.(reserve|settle|hold|release|lower_caps|start_epoch|_\w+)|\.caps\s*=(?!=)|\bprices\.models\[",
      "touches spend"),
     (r"\bshutil\b|\.unlink\(|\brmtree\b|\.write_bytes\(|\.chmod\(", "file-system mutation"),
-    (r"\bresearch\.(selfdev|config|redact|sandbox|sandbox_worker|gates|evals|api|runtime)\b|"
+    (r"\bresearch\.(selfdev|config|redact|sandbox|sandbox_worker|gates|evals|api|runtime|ledger|verification)\b|"
      r"\bresearch\.spend\b(?!\s+import\s+(estimate_tokens|SpendError|BudgetExceeded)(\s*,\s*"
      r"(estimate_tokens|SpendError|BudgetExceeded))*\s*$)", "imports protected internals"),
     (r"(?<![\w.])(getattr|setattr|delattr|globals|locals|vars)\s*\(|__dict__|__class__|__subclasses__|"

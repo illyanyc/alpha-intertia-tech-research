@@ -1,0 +1,16 @@
+# Verification settings read by research.verification. Protected core: a self-dev PR cannot change it.
+
+[null_model]
+# The notebook reruns on `runs` random input sets (inside each input's stated low/high, else 0.1x-10x).
+# The claim passes only if p = (1 + runs that also reproduce the prediction) / (1 + valid runs) <= alpha.
+# With 6 runs and alpha 0.2, one reproducing run fails the claim.
+runs = 6
+alpha = 0.2
+min_valid = 4      # fewer valid (non-crashing) random runs and the null model is inconclusive: fail
+min_shift = 0.05   # every random input differs from the stated value by at least 5%
+
+[lean]
+# off: not run. auto: run when the sandbox has the tool; a failure fails the claim, an absent tool
+# leaves the claim unverified in the claim ledger. required: an absent tool fails the claim.
+comparator = "auto"      # SANDBOX_COMPARATOR_CMD on the sandbox
+second_kernel = "auto"   # SANDBOX_KERNEL2_CMD on the sandbox (e.g. nanoda over a lean4export dump)
