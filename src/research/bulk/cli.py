@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import assert_never
 
 import httpx
 
@@ -27,8 +28,9 @@ from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import USER_AGENT, LegitFetcher
 from research.bulk.jobs import JobStore
 from research.bulk.openalex import OpenAlexClient
-from research.bulk.pipeline import BulkIngest, IngestConfig
+from research.bulk.pipeline import BulkIngest, FetchSources, IngestConfig
 from research.bulk.rawstore import raw_store_from_settings
+from research.bulk.sources import ApiLimiter, CrossrefDois, OstiSource, Source, UnpaywallSource
 from research.config import Settings
 from research.embedder import HttpEmbedder
 from research.runtime import build_store
@@ -49,14 +51,32 @@ async def build(settings: Settings, config: IngestConfig) -> tuple[BulkIngest, h
     embedder = HttpEmbedder(url, token=token, batch_size=config.batching.embed_batch)
     http = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=httpx.Timeout(60.0, connect=15.0))
     key = settings.openalex_api_key.get_secret_value() if settings.openalex_api_key else None
-    openalex = OpenAlexClient(mailto=settings.discovery_contact_email or "illya@alphainertia.com", api_key=key)
+    contact = settings.discovery_contact_email or "illya@alphainertia.com"
+    openalex = OpenAlexClient(mailto=contact, api_key=key)
     assert store.registry is not None
+    fetcher = LegitFetcher(client=http, sources=fetch_sources(config.fetch, http, contact),
+                           follow_landings=config.fetch.follow_landings)
     ingest = BulkIngest(
         jobs=job_store(settings), store=store, registry=store.registry,  # type: ignore[arg-type]
         raw=raw_store_from_settings(settings), embedder=embedder, openalex=openalex,
-        fetcher=LegitFetcher(client=http), config=config, gpu=bool(settings.embedder_bulk_url),
+        fetcher=fetcher, config=config, gpu=bool(settings.embedder_bulk_url),
     )
     return ingest, http
+
+
+def fetch_sources(cfg: FetchSources, http: httpx.AsyncClient, contact: str) -> list[Source]:
+    limiter = ApiLimiter(dict(cfg.intervals_s))
+    crossref = CrossrefDois(http, limiter, contact) if cfg.crossref_dois else None
+    out: list[Source] = []
+    for name in cfg.sources:
+        match name:
+            case "unpaywall":
+                out.append(UnpaywallSource(http, limiter, contact, crossref))
+            case "osti":
+                out.append(OstiSource(http, limiter))
+            case _:
+                assert_never(name)
+    return out
 
 
 async def worker(settings: Settings, config: IngestConfig, once: bool = False) -> None:

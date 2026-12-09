@@ -85,7 +85,8 @@ class BulkLibraryClient:
                                 text=str(r.get("text") or ""), vector_dim=768,
                                 vector=[float(x) for x in vec] if vec else None))
         return DocumentDetail(**_summary(rec), abstract=rec.abstract, openalex_id=rec.openalex_id,
-                              cited_by=rec.cited_by, source_url=rec.source_url, chunks=chunks)
+                              cited_by=rec.cited_by, source_url=rec.source_url,
+                              fulltext_source=rec.fulltext_source, chunks=chunks)
 
     async def raw(self, doc_id: str, corpus: str | None) -> RawFile | None:
         rec = self.registry.get(corpus or None, doc_id)

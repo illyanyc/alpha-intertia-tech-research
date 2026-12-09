@@ -56,6 +56,7 @@ class DocumentDetail(DocumentSummary):
     openalex_id: str | None = None
     cited_by: int | None = None
     source_url: str | None = None
+    fulltext_source: str | None = None
     chunks: list[Chunk] = Field(default_factory=list)
 
 

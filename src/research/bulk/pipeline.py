@@ -22,12 +22,13 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from pydantic import BaseModel, Field
 
-from research.bulk.fetch import Fetched, LegitFetcher
+from research.bulk.fetch import FETCH_REVISION, Fetched, LegitFetcher
 from research.bulk.jobs import JobStore
 from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, keep
 from research.bulk.rawstore import RawStore
 from research.bulk.registry import DocRegistry
 from research.bulk.snapshot import read_metas, write_ids
+from research.bulk.sources import DEFAULT_INTERVALS
 from research.embedder import DocumentEmbedder
 from research.models import AddItemsRequest, ItemRow
 from research.seed_ingest import chunk_words, pdf_pages
@@ -35,6 +36,7 @@ from research.store import Store
 
 log = logging.getLogger("research.bulk")
 CONFIG = Path(__file__).resolve().parents[3] / "config" / "ingest.toml"
+WANTED_NOTE = f"no legitimate full text (fetch rev {FETCH_REVISION})"
 
 
 class IngestRates(BaseModel):
@@ -73,11 +75,19 @@ class Batching(BaseModel):
     abstract_window: int = 512    # papers per window on the abstract-only tier (no fetch)
 
 
+class FetchSources(BaseModel):
+    follow_landings: bool = True
+    sources: list[Literal["unpaywall", "osti"]] = Field(default_factory=lambda: ["unpaywall", "osti"])
+    crossref_dois: bool = True  # look up a DOI by exact title for papers without one, before Unpaywall
+    intervals_s: dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_INTERVALS))
+
+
 class IngestConfig(BaseModel):
     caps: IngestCaps = Field(default_factory=IngestCaps)
     rates: IngestRates = Field(default_factory=IngestRates)
     pilot: PilotSpec
     batching: Batching = Field(default_factory=Batching)
+    fetch: FetchSources = Field(default_factory=FetchSources)
 
     @classmethod
     def load(cls, path: Path = CONFIG) -> IngestConfig:
@@ -214,6 +224,12 @@ class BulkIngest:
         win = self.config.batching.window_papers
         while True:
             self._check(job_id)
+            batch = self.jobs.stale_wanted(job_id, WANTED_NOTE, limit=win)
+            if not batch:
+                break
+            await self._window(job_id, corpus, batch)
+        while True:
+            self._check(job_id)
             batch = self.jobs.papers(job_id, states=("kept",), limit=win)
             if not batch:
                 break
@@ -324,6 +340,12 @@ class BulkIngest:
         for p, f, raw, chunks in docs:
             m = p["meta"]
             doc_id = f"openalex:{p['openalex_id']}"
+            if f is not None:
+                if f.doi and not m.get("doi"):
+                    m["doi"] = f.doi
+                m["fulltext"] = {"source": f.source, "url": f.url, "license": f.license,
+                                 "fetch_revision": FETCH_REVISION}
+                self.jobs.update_meta(job_id, p["openalex_id"], m)
             license_ = (f.license if f else None) or m.get("license") or "unknown"
             common = dict(title=m["title"][:1000], year=m.get("year"), doi=m.get("doi"), url=m.get("landing_url"),
                           authors=m.get("authors") or [], cited_by=m.get("cited_by"), kind="bulk",
@@ -338,12 +360,13 @@ class BulkIngest:
             self.registry.upsert(
                 corpus, doc_id, hop=p["hop"], status=status, oa_status=m.get("oa_status"), openalex_id=p["openalex_id"],
                 venue=m.get("venue"), cited_by=m.get("cited_by"), cited_by_kept=p.get("parent_count") or 0,
-                source_url=f.url if f else None, abstract=m.get("abstract") or None,
+                source_url=f.url if f else None, fulltext_source=f.source if f else None,
+                abstract=m.get("abstract") or None,
                 **({"raw_key": raw.key, "raw_sha256": raw.sha256, "raw_size": raw.size,
                     "raw_content_type": raw.content_type} if raw else {}),
             )
             self.jobs.mark(job_id, p["openalex_id"], "stored" if chunks else "wanted", rows=len(rows),
-                           fetched=1 if chunks else 0)
+                           fetched=1 if chunks else 0, error=None if chunks else WANTED_NOTE)
             for r in rows:
                 d = r.model_dump(exclude_none=True)
                 written_bytes += len(r.text.encode()) + 768 * 4 + 200
