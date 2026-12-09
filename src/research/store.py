@@ -50,9 +50,9 @@ RRF_K = 60
 VISUAL_IMAGE_WEIGHT = 4.0
 FRAME_WINDOW_S = 30.0
 BATCH_TARGET_BYTES = 3_200_000  # Turbopuffer's batch discount reaches 50% near 3.2 MB
-HIT_ATTRIBUTES = [
-    "modality", "title", "text", "year", "doi", "url", "key", "page", "video_id", "start_s", "shelf",
-]
+# Turbopuffer rejects include_attributes that name a column no row has yet (e.g. video fields before any
+# video is ingested), so reads exclude the vector instead of listing columns.
+RETURN_ALL_BUT_VECTOR = ["vector"]
 
 
 class NamespaceLike(Protocol):
@@ -274,7 +274,7 @@ class Store:
         vector = await self._embedder.embed_query(req.query) if self._embedder else None
 
         def sub(rank_by: Any) -> dict[str, Any]:
-            q: dict[str, Any] = {"rank_by": rank_by, "top_k": fetch, "include_attributes": HIT_ATTRIBUTES}
+            q: dict[str, Any] = {"rank_by": rank_by, "top_k": fetch, "exclude_attributes": RETURN_ALL_BUT_VECTOR}
             if flt is not None:
                 q["filters"] = flt
             return q
@@ -337,7 +337,7 @@ class Store:
                 ns, "query", rank_by=("vector", "ANN", vector),
                 top_k=200,
                 filters=("And", [("modality", "In", sorted(TEXT_MODALITIES)), ("Or", scope)]),
-                include_attributes=["modality", "key", "page", "video_id", "start_s"],
+                exclude_attributes=RETURN_ALL_BUT_VECTOR,
             )
             text_rows = rows_of(resp)
 

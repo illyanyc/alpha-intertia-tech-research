@@ -75,6 +75,14 @@ class FakeNamespace:
 
     def _query(self, q: dict[str, Any]) -> dict[str, Any]:
         self.queries.append(q)
+        if "include_attributes" in q and "exclude_attributes" in q:
+            raise AssertionError("turbopuffer rejects include_attributes together with exclude_attributes")
+        wanted = q.get("include_attributes")
+        if isinstance(wanted, list):
+            known = {"id", "vector"} | {k for r in self.rows.values() for k in r}
+            unknown = [a for a in wanted if a not in known] if self.rows else []
+            if unknown:
+                raise AssertionError(f"turbopuffer rejects include_attributes not in the schema: {unknown}")
         rows = [r for r in self.rows.values() if _match(r, q.get("filters"))]
         rank_by = q["rank_by"]
         out: list[dict[str, Any]] = []

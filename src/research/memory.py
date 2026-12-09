@@ -10,8 +10,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from turbopuffer import BadRequestError
+
 from research.models import Corpus, Lesson, utcnow
-from research.store import Store, read, rows_of
+from research.store import RETURN_ALL_BUT_VECTOR, Store, read, rows_of
 
 DEFAULT_TTL = timedelta(days=90)
 
@@ -37,20 +39,27 @@ class VectorMemory:
 
     async def recent_lessons(self, corpus: Corpus, limit: int = 5, now: datetime | None = None) -> list[Lesson]:
         now = now or utcnow()
-        resp = await read(
-            self._store.memory_ns(), "query",
-            filters=("And", [("corpus", "Eq", corpus), ("expires_at", "Gte", now.isoformat())]),
-            rank_by=("created_at", "desc"),
-            top_k=limit,
-            include_attributes=["epoch_id", "corpus", "text", "prompt_version", "created_at", "expires_at"],
-        )
-        return [
-            Lesson(
+        try:
+            resp = await read(
+                self._store.memory_ns(), "query",
+                filters=("And", [("corpus", "Eq", corpus), ("expires_at", "Gte", now.isoformat())]),
+                rank_by=("created_at", "desc"),
+                top_k=limit,
+                exclude_attributes=RETURN_ALL_BUT_VECTOR,
+            )
+        except BadRequestError:
+            # agent-memory can hold other notes (chat memory) before the first lesson exists; Turbopuffer
+            # rejects a filter or sort on a column no row has yet. No lessons yet is the right answer.
+            return []
+        lessons = []
+        for r in rows_of(resp):
+            if not str(r.get("id", "")).startswith("lesson:"):
+                continue
+            lessons.append(Lesson(
                 epoch_id=r["epoch_id"], corpus=r["corpus"], text=r["text"], prompt_version=int(r["prompt_version"]),
                 created_at=datetime.fromisoformat(r["created_at"]), expires_at=datetime.fromisoformat(r["expires_at"]),
-            )
-            for r in rows_of(resp)
-        ]
+            ))
+        return lessons
 
 
 def make_lesson(epoch_id: str, corpus: Corpus, outcome: str, failed: list[str], prompt_version: int) -> Lesson:
