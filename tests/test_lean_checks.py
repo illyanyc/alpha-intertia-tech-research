@@ -61,3 +61,4 @@ def test_sandbox_units_point_both_checks_at_the_wrapper():
         assert argv == ["@SANDBOX_VENV@/bin/python", "/lean/checks/fidelity.py", mode, "/work"]
         assert f"{var}={env[var]}" in unit
     assert (ROOT / "sandbox/lean/checks/fidelity.py").is_file()
+    assert plist["ProcessType"] == "Standard"  # Background I/O throttling makes Mathlib checks time out
