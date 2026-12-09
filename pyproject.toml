@@ -1,0 +1,50 @@
+[project]
+name = "research"
+version = "0.1.0"
+description = "Research-agent system: Turbopuffer store, typed agent epochs, sandboxed Lean and notebook gates."
+requires-python = ">=3.14"
+dependencies = [
+    "turbopuffer==3.1.0",
+    "fastapi>=0.166,<1",
+    "uvicorn[standard]>=0.38",
+    "pydantic>=2.14,<3",
+    "httpx>=0.28",
+]
+
+[project.scripts]
+research-api = "research.api:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "pytest-asyncio>=1.2",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/research"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["research", "fakes"]

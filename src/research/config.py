@@ -1,0 +1,61 @@
+"""Service settings, read once from the environment.
+
+Secret values are moved out of ``os.environ`` when they are read, so no child process
+started later by the service can inherit them. They live only on the objects that use them.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from pydantic import BaseModel, SecretStr
+
+SECRET_ENV_VARS: tuple[str, ...] = (
+    "TURBOPUFFER_API_KEY",
+    "RESEARCH_API_TOKEN",
+)
+
+
+def _take(name: str, *, pop: bool) -> str | None:
+    value = os.environ.pop(name, None) if pop else os.environ.get(name)
+    return value or None
+
+
+class Settings(BaseModel):
+    turbopuffer_api_key: SecretStr | None = None
+    turbopuffer_region: str = "gcp-us-central1"
+    namespace_prefix: str = ""
+    api_token: SecretStr | None = None
+    bind_host: str = "127.0.0.1"
+    port: int = 8710
+    embedder_url: str | None = None
+    state_dir: Path = Path("state")
+    repo_dir: Path = Path(".")
+
+    @classmethod
+    def from_env(cls, *, pop_secrets: bool = True) -> Settings:
+        """Build settings from env vars. With ``pop_secrets`` the secret vars are removed."""
+        def secret(name: str) -> SecretStr | None:
+            value = _take(name, pop=pop_secrets)
+            return SecretStr(value) if value else None
+
+        return cls(
+            turbopuffer_api_key=secret("TURBOPUFFER_API_KEY"),
+            turbopuffer_region=os.environ.get("TURBOPUFFER_REGION", "gcp-us-central1"),
+            namespace_prefix=os.environ.get("TPUF_NAMESPACE_PREFIX", ""),
+            api_token=secret("RESEARCH_API_TOKEN"),
+            bind_host=os.environ.get("RESEARCH_BIND_HOST", "127.0.0.1"),
+            port=int(os.environ.get("RESEARCH_PORT", "8710")),
+            embedder_url=os.environ.get("EMBEDDER_URL") or None,
+            state_dir=Path(os.environ.get("RESEARCH_STATE_DIR", "state")),
+            repo_dir=Path(os.environ.get("RESEARCH_REPO_DIR", ".")),
+        )
+
+    def secret_values(self) -> list[str]:
+        """Every secret this process holds, for log redaction."""
+        out: list[str] = []
+        for value in self.__dict__.values():
+            if isinstance(value, SecretStr):
+                out.append(value.get_secret_value())
+        return [v for v in out if v]

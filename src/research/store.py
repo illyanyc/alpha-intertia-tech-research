@@ -1,0 +1,361 @@
+"""Turbopuffer store: corpus id -> namespace, idempotent upsert, hybrid search.
+
+Hybrid search runs BM25 (on ``text`` and ``title``) and ANN as two subqueries of one
+``multi_query`` call and fuses them here with reciprocal rank fusion. Figure and frame rows
+are rescored with the runbook rule (text cosine on the same item and page or timestamp
+plus 4 x image cosine) on the small candidate set, after retrieval.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from research.embedder import Embedder
+from research.models import (
+    TEXT_MODALITIES,
+    VISUAL_MODALITIES,
+    AddItemsRequest,
+    AddItemsResponse,
+    Corpus,
+    Hit,
+    ItemRecord,
+    SearchFilters,
+    SearchRequest,
+    SearchResponse,
+    utcnow,
+)
+
+CORPUS_NAMESPACES: dict[str, str] = {
+    "negative-energy": "negative-energy",
+    "quantum": "quantum-compute",
+}
+MEMORY_NAMESPACE = "agent-memory"
+
+DISTANCE_METRIC = "cosine_distance"
+VECTOR_TYPE = "[768]f16"
+SCHEMA: dict[str, Any] = {
+    "vector": {"type": VECTOR_TYPE, "ann": True},
+    "text": {"type": "string", "full_text_search": True},
+    "title": {"type": "string", "full_text_search": True},
+}
+RRF_K = 60
+VISUAL_IMAGE_WEIGHT = 4.0
+FRAME_WINDOW_S = 30.0
+BATCH_TARGET_BYTES = 3_200_000  # Turbopuffer's batch discount reaches 50% near 3.2 MB
+HIT_ATTRIBUTES = [
+    "modality", "title", "text", "year", "doi", "url", "key", "page", "video_id", "start_s", "shelf",
+]
+
+
+class NamespaceLike(Protocol):
+    async def write(self, **kwargs: Any) -> Any: ...
+    async def query(self, **kwargs: Any) -> Any: ...
+    async def multi_query(self, **kwargs: Any) -> Any: ...
+    async def hint_cache_warm(self, **kwargs: Any) -> Any: ...
+
+
+class NamespaceFactory(Protocol):
+    """``AsyncTurbopuffer`` satisfies this: ``client.namespace(name)``."""
+
+    def namespace(self, namespace: str) -> NamespaceLike: ...
+
+
+class UnknownCorpus(KeyError):
+    pass
+
+
+def _row_dict(row: Any) -> dict[str, Any]:
+    if isinstance(row, dict):
+        return row
+    dumped = row.model_dump() if hasattr(row, "model_dump") else dict(row)
+    extra = getattr(row, "model_extra", None) or {}
+    return {**dumped, **extra}
+
+
+def _rows(result: Any) -> list[dict[str, Any]]:
+    rows = result.get("rows") if isinstance(result, dict) else getattr(result, "rows", None)
+    return [_row_dict(r) for r in rows or []]
+
+
+def _results(resp: Any) -> list[Any]:
+    return resp.get("results") if isinstance(resp, dict) else resp.results
+
+
+def build_filters(f: SearchFilters) -> Any | None:
+    """Translate API filters into a Turbopuffer filter expression."""
+    conds: list[Any] = []
+    if f.modality:
+        conds.append(("modality", "In", list(f.modality)))
+    if f.shelf:
+        conds.append(("shelf", "In", list(f.shelf)))
+    if f.layer:
+        conds.append(("layer", "In", list(f.layer)))
+    if f.year_min is not None:
+        conds.append(("year", "Gte", f.year_min))
+    if f.year_max is not None:
+        conds.append(("year", "Lte", f.year_max))
+    if f.key:
+        conds.append(("key", "Eq", f.key))
+    if f.video_id:
+        conds.append(("video_id", "Eq", f.video_id))
+    if f.page_min is not None:
+        conds.append(("page", "Gte", f.page_min))
+    if f.page_max is not None:
+        conds.append(("page", "Lte", f.page_max))
+    if f.start_s_min is not None:
+        conds.append(("start_s", "Gte", f.start_s_min))
+    if f.start_s_max is not None:
+        conds.append(("start_s", "Lte", f.start_s_max))
+    if not conds:
+        return None
+    return conds[0] if len(conds) == 1 else ("And", conds)
+
+
+def rrf(ranked_lists: Iterable[Sequence[str]], k: int = RRF_K) -> dict[str, float]:
+    scores: dict[str, float] = {}
+    for ranked in ranked_lists:
+        for rank, doc_id in enumerate(ranked, start=1):
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)
+    return scores
+
+
+def batch_rows(rows: list[dict[str, Any]], target_bytes: int = BATCH_TARGET_BYTES) -> list[list[dict[str, Any]]]:
+    """Group rows into write batches near the discount size, never splitting a row."""
+    batches: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    size = 0
+    for row in rows:
+        row_bytes = len(json.dumps(row, default=str))
+        if current and size + row_bytes > target_bytes:
+            batches.append(current)
+            current, size = [], 0
+        current.append(row)
+        size += row_bytes
+    if current:
+        batches.append(current)
+    return batches
+
+
+def citation_for(attrs: dict[str, Any]) -> str:
+    if attrs.get("doi"):
+        return f"doi:{attrs['doi']}"
+    if attrs.get("url"):
+        return str(attrs["url"])
+    if attrs.get("video_id"):
+        return f"https://www.youtube.com/watch?v={attrs['video_id']}"
+    return str(attrs.get("key") or "")
+
+
+def locator_for(attrs: dict[str, Any]) -> str:
+    if attrs.get("page") is not None:
+        return f"p. {attrs['page']}"
+    if attrs.get("start_s") is not None:
+        return f"t={int(float(attrs['start_s']))}s"
+    return ""
+
+
+@dataclass(slots=True)
+class _Candidate:
+    attrs: dict[str, Any]
+    rrf: float = 0.0
+    cosine: float | None = None  # 1 - cosine distance from the ANN leg
+
+
+class Store:
+    def __init__(
+        self,
+        client: NamespaceFactory,
+        embedder: Embedder | None = None,
+        *,
+        namespace_prefix: str = "",
+    ) -> None:
+        self._client = client
+        self._embedder = embedder
+        self._prefix = namespace_prefix
+
+    # ------------------------------------------------------------------ namespaces
+
+    def namespace_name(self, corpus: str) -> str:
+        try:
+            return self._prefix + CORPUS_NAMESPACES[corpus]
+        except KeyError as exc:
+            raise UnknownCorpus(corpus) from exc
+
+    @property
+    def memory_namespace_name(self) -> str:
+        return self._prefix + MEMORY_NAMESPACE
+
+    def ns(self, corpus: str) -> NamespaceLike:
+        return self._client.namespace(self.namespace_name(corpus))
+
+    def memory_ns(self) -> NamespaceLike:
+        return self._client.namespace(self.memory_namespace_name)
+
+    async def warm(self, corpora: Iterable[str] | None = None, *, include_memory: bool = True) -> list[str]:
+        """Hint every namespace warm at session start. Returns the names that were hinted."""
+        names = [self.namespace_name(c) for c in (corpora or CORPUS_NAMESPACES)]
+        targets = [self._client.namespace(n) for n in names]
+        if include_memory:
+            names.append(self.memory_namespace_name)
+            targets.append(self.memory_ns())
+        await asyncio.gather(*(t.hint_cache_warm() for t in targets))
+        return names
+
+    # ------------------------------------------------------------------ writes
+
+    async def upsert(self, req: AddItemsRequest) -> AddItemsResponse:
+        """Idempotent replace of one source. Ids are the key; stale ids from that source are deleted."""
+        ns = self.ns(req.corpus)
+        ingested_at = utcnow().isoformat()
+        rows: list[dict[str, Any]] = []
+        for item in req.rows:
+            row = item.model_dump(exclude_none=True)
+            row["key"] = req.source_key
+            if req.shelf and "shelf" not in row:
+                row["shelf"] = req.shelf
+            row["ingested_at"] = ingested_at
+            if not row.get("authors"):
+                row.pop("authors", None)
+            rows.append(row)
+        batches = batch_rows(rows)
+        for batch in batches:
+            await ns.write(upsert_rows=batch, distance_metric=DISTANCE_METRIC, schema=SCHEMA)
+        ids = [r["id"] for r in rows]
+        # After the upserts land, so a crash mid-add leaves old plus new rows and a retry completes.
+        await ns.write(delete_by_filter=("And", [("key", "Eq", req.source_key), ("id", "NotIn", ids)]))
+        return AddItemsResponse(
+            corpus=req.corpus, namespace=self.namespace_name(req.corpus), ids=ids, batches=len(batches)
+        )
+
+    # ------------------------------------------------------------------ reads
+
+    async def get(self, corpus: Corpus, item_id: str) -> ItemRecord | None:
+        resp = await self.ns(corpus).query(
+            filters=("id", "Eq", item_id), rank_by=("id", "asc"), top_k=1, include_attributes=True
+        )
+        rows = _rows(resp)
+        if not rows:
+            return None
+        attrs = {k: v for k, v in rows[0].items() if k not in {"vector", "$dist"}}
+        return ItemRecord(id=str(attrs.pop("id")), corpus=corpus, attributes=attrs)
+
+    async def search(self, req: SearchRequest) -> SearchResponse:
+        started = time.perf_counter()
+        ns = self.ns(req.corpus)
+        flt = build_filters(req.filters)
+        fetch = max(req.k * 3, 30)
+        vector = await self._embedder.embed_query(req.query) if self._embedder else None
+
+        def sub(rank_by: Any) -> dict[str, Any]:
+            q: dict[str, Any] = {"rank_by": rank_by, "top_k": fetch, "include_attributes": HIT_ATTRIBUTES}
+            if flt is not None:
+                q["filters"] = flt
+            return q
+
+        queries = [sub(("Sum", (("text", "BM25", req.query), ("title", "BM25", req.query))))]
+        if vector is not None:
+            queries.append(sub(("vector", "ANN", vector)))
+        resp = await ns.multi_query(queries=queries)
+        results = _results(resp)
+        bm25_rows = _rows(results[0])
+        ann_rows = _rows(results[1]) if vector is not None else []
+
+        cands: dict[str, _Candidate] = {}
+        for row in bm25_rows + ann_rows:
+            cands.setdefault(str(row["id"]), _Candidate(attrs=row))
+        for row in ann_rows:
+            if row.get("$dist") is not None:
+                cands[str(row["id"])].cosine = 1.0 - float(row["$dist"])
+        fused = rrf([[str(r["id"]) for r in bm25_rows], [str(r["id"]) for r in ann_rows]])
+        for doc_id, score in fused.items():
+            cands[doc_id].rrf = score
+
+        visual_scores: dict[str, float] = {}
+        if req.visual and vector is not None:
+            visual_scores = await self._visual_scores(ns, vector, cands)
+
+        def order(item: tuple[str, _Candidate]) -> tuple[int, float]:
+            doc_id, cand = item
+            if doc_id in visual_scores:
+                return (0, -visual_scores[doc_id])
+            return (1, -cand.rrf)
+
+        ranked = sorted(cands.items(), key=order)[: req.k]
+        hits = [self._hit(req.corpus, doc_id, c, visual_scores.get(doc_id, c.rrf)) for doc_id, c in ranked]
+        return SearchResponse(
+            corpus=req.corpus,
+            namespace=self.namespace_name(req.corpus),
+            hits=hits,
+            vector_leg=vector is not None,
+            took_ms=(time.perf_counter() - started) * 1000,
+        )
+
+    async def _visual_scores(
+        self, ns: NamespaceLike, vector: list[float], cands: dict[str, _Candidate]
+    ) -> dict[str, float]:
+        """text cosine on the same item and page (or timestamp window) + 4 x image cosine."""
+        visual = {i: c for i, c in cands.items() if c.attrs.get("modality") in VISUAL_MODALITIES}
+        if not visual:
+            return {}
+        keys = sorted({str(c.attrs["key"]) for c in visual.values() if c.attrs.get("key")})
+        videos = sorted({str(c.attrs["video_id"]) for c in visual.values() if c.attrs.get("video_id")})
+        scope: list[Any] = []
+        if keys:
+            scope.append(("key", "In", keys))
+        if videos:
+            scope.append(("video_id", "In", videos))
+        text_rows: list[dict[str, Any]] = []
+        if scope:
+            resp = await ns.query(
+                rank_by=("vector", "ANN", vector),
+                top_k=200,
+                filters=("And", [("modality", "In", sorted(TEXT_MODALITIES)), ("Or", scope)]),
+                include_attributes=["modality", "key", "page", "video_id", "start_s"],
+            )
+            text_rows = _rows(resp)
+
+        def text_cos(attrs: dict[str, Any]) -> float:
+            best = 0.0
+            for row in text_rows:
+                if row.get("$dist") is None:
+                    continue
+                same_page = (
+                    attrs.get("key") is not None
+                    and row.get("key") == attrs.get("key")
+                    and row.get("page") == attrs.get("page")
+                )
+                same_time = (
+                    attrs.get("video_id") is not None
+                    and row.get("video_id") == attrs.get("video_id")
+                    and row.get("start_s") is not None
+                    and attrs.get("start_s") is not None
+                    and abs(float(row["start_s"]) - float(attrs["start_s"])) < FRAME_WINDOW_S
+                )
+                if same_page or same_time:
+                    best = max(best, 1.0 - float(row["$dist"]))
+            return best
+
+        return {
+            doc_id: text_cos(c.attrs) + VISUAL_IMAGE_WEIGHT * (c.cosine or 0.0)
+            for doc_id, c in visual.items()
+        }
+
+    @staticmethod
+    def _hit(corpus: Corpus, doc_id: str, cand: _Candidate, score: float) -> Hit:
+        a = cand.attrs
+        return Hit(
+            id=doc_id,
+            corpus=corpus,
+            modality=a.get("modality", "chunk"),
+            score=float(score),
+            title=str(a.get("title") or ""),
+            year=a.get("year"),
+            citation=citation_for(a),
+            locator=locator_for(a),
+            quote=str(a.get("text") or "")[:800],
+        )

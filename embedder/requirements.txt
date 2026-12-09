@@ -1,0 +1,7 @@
+# Python 3.12 venv only (runbook pins). Not installed into the 3.14 service.
+transformers==4.48.3
+onnxruntime>=1.20,<2
+huggingface_hub>=0.27,<1
+numpy>=1.26,<3
+fastapi>=0.115,<1
+uvicorn>=0.32
