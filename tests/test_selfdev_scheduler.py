@@ -148,6 +148,29 @@ async def test_epoch_is_submitted_when_due_and_caps_allow(tmp_path):
     assert len(svc.submitted) == 2
 
 
+async def test_service_restart_is_retried_and_its_error_clears_even_while_paused(tmp_path):
+    s, svc, *_ = make(tmp_path)
+    s.service_retry_s = 0
+    real, down = svc.status, {"n": 0}
+
+    async def flaky():
+        if down["n"] > 0:
+            down["n"] -= 1
+            raise ConnectionError("All connection attempts failed")
+        return await real()
+
+    svc.status = flaky
+    down["n"] = 2  # a deploy restart: the API comes back within the retries
+    assert await s.tick(T0) == "running" and s.store.status()["last_error"] is None
+    down["n"] = 99
+    assert await s.tick(T0 + timedelta(minutes=1)) == "waiting"
+    assert s.store.status()["last_error"].startswith("service unreachable")
+    s.store.set_control(paused=True)
+    down["n"] = 0
+    assert await s.tick(T0 + timedelta(minutes=2)) == "paused"
+    assert s.store.status()["last_error"] is None
+
+
 @pytest.mark.parametrize("control", [{"killed": True}, {"paused": True}])
 async def test_kill_and_pause_stop_new_work(tmp_path, control):
     s, svc, bot, dev, store = make(tmp_path)
