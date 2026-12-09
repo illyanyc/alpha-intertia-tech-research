@@ -186,7 +186,10 @@ Nothing on DigitalOcean was created. `doctl` on the laptop is authenticated as
 6. Bootstrap SSH: `provision.sh bootstrap-open <your public IPv4> --yes` allows port 22 from that one
    address. On the agent droplet run `tailscale up --hostname=research-agent`, approve the login URL,
    then `tailscale serve --bg 8710` (HTTPS at `https://research-agent.<tailnet>.ts.net`, reachable by
-   every tailnet device) and `ufw delete allow 22/tcp`. Close the bootstrap rule with
+   every tailnet device; Serve must first be enabled for the tailnet in the admin console) and
+   `ufw delete allow 22/tcp`. Until Serve is on, `research-tailnet.socket` listens on the droplet's
+   Tailscale IP only (`http://<tailscale IP>:8710`, set in the unit) and forwards to the API on
+   loopback, which stays where the scheduler, reviewer and bulk worker reach it. Close the bootstrap rule with
    `provision.sh bootstrap-close <ip> --yes`. From then on SSH goes over Tailscale only; reach the
    sandbox with `ssh -J root@research-agent root@<sandbox private IP>`.
 7. When the sandbox's first boot finishes (`cloud-init status --wait` on the droplet), lock its egress:

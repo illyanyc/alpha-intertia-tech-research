@@ -1,5 +1,6 @@
 """Static checks on deployment files. Nothing here touches a network or a cloud account."""
 
+import os
 import plistlib
 import py_compile
 import re
@@ -124,6 +125,18 @@ def test_run_with_env_refuses_loose_permissions(tmp_path):
     out = subprocess.run(["bash", str(DEPLOY / "run-with-env.sh"), str(env), "--", "bash", "-c", "echo $FOO"],
                          capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "bar"
+
+
+def test_run_with_env_accepts_systemd_credentials_only_in_their_directory(tmp_path):
+    creds = tmp_path / "credentials"
+    creds.mkdir()
+    env = creds / "service.env"
+    env.write_text("FOO=bar\n")
+    env.chmod(0o440)
+    cmd = ["bash", str(DEPLOY / "run-with-env.sh"), str(env), "--", "bash", "-c", "echo $FOO"]
+    assert subprocess.run(cmd, capture_output=True).returncode == 78
+    out = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "CREDENTIALS_DIRECTORY": str(creds)})
+    assert out.returncode == 0 and out.stdout.strip() == "bar"
 
 
 def test_modal_app_compiles_without_importing_modal(tmp_path):

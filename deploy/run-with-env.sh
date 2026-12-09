@@ -15,6 +15,9 @@ fi
 perm=$(stat -c '%a' "$env_file" 2>/dev/null || stat -f '%Lp' "$env_file")
 case "$perm" in
   600|400) ;;
+  # systemd LoadCredential hands the unit a 440 copy inside its private credentials directory.
+  440) case "$env_file" in "${CREDENTIALS_DIRECTORY:-/nonexistent}"/*) ;; *)
+         echo "refusing $env_file: permissions $perm (want 600)" >&2; exit 78 ;; esac ;;
   *) echo "refusing $env_file: permissions $perm (want 600)" >&2; exit 78 ;;
 esac
 
