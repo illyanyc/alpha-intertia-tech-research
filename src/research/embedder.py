@@ -11,6 +11,7 @@ from typing import Protocol
 
 import httpx
 
+from research.config import Settings
 from research.models import VECTOR_DIM
 
 DOCUMENT_BATCH = 64  # the embedder's request limit
@@ -67,3 +68,11 @@ class HttpEmbedder:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def embedder_from_settings(settings: Settings) -> HttpEmbedder | None:
+    """The one place the embedder is built, so every caller sends ``EMBEDDER_TOKEN``."""
+    if not settings.embedder_url:
+        return None
+    token = settings.embedder_token.get_secret_value() if settings.embedder_token else None
+    return HttpEmbedder(settings.embedder_url, token=token)
