@@ -1,0 +1,36 @@
+name: deploy
+
+# A push to main updates the agent droplet. The droplet runs deploy/update.sh, which fast-forwards,
+# syncs, runs the offline tests, and restarts (or rolls back). The droplet also pulls every 5 minutes
+# on its own, so this job is a fast path, not the only path. Skipped until DEPLOY_HOST is set.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  droplet:
+    if: ${{ vars.DEPLOY_HOST != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Update the agent droplet
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes "research@${DEPLOY_HOST}" \
+            'RESEARCH_APP_DIR=/srv/research/app /srv/research/app/deploy/update.sh --force-restart; tail -n 5 /srv/research/app/state/logs/update.log'

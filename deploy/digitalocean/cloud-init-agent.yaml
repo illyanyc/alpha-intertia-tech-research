@@ -1,0 +1,45 @@
+#cloud-config
+# Agent droplet (Ubuntu 24.04). No secrets here: keys go in /etc/research/service.env after boot.
+# Reached only over Tailscale or an SSH tunnel; the API binds to 127.0.0.1 (or the tailnet IP).
+package_update: true
+packages: [git, curl, ca-certificates, ufw, sqlite3, jq]
+
+users:
+  - default
+  - name: research
+    system: true
+    shell: /bin/bash
+    home: /srv/research
+  - name: research-reviewer
+    system: true
+    shell: /usr/sbin/nologin
+    no_create_home: true
+    primary_group: research
+
+write_files:
+  - path: /etc/sudoers.d/research-restart
+    permissions: "0440"
+    content: |
+      research ALL=(root) NOPASSWD: /usr/bin/systemctl restart research-api, /usr/bin/systemctl restart research-reviewer
+  - path: /etc/research/README
+    content: |
+      service.env  : root:root 0600. TURBOPUFFER_API_KEY, provider keys, RESEARCH_API_TOKEN, RESEARCH_REVIEWER_TOKEN,
+                     SANDBOX_TRANSPORT=ssh, SANDBOX_SSH_HOST, SANDBOX_SSH_KEY. Loaded via systemd LoadCredential.
+      reviewer.env : root:root 0600. RESEARCH_REVIEWER_TOKEN and RESEARCH_SERVICE_URL only.
+
+runcmd:
+  - mkdir -p /etc/research /srv/research && chmod 700 /etc/research
+  - chown research:research /srv/research
+  - sudo -u research -H bash -lc 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+  - sudo -u research -H bash -lc 'git clone https://github.com/illyanyc/alpha-intertia-tech-research.git /srv/research/app'
+  - sudo -u research -H bash -lc 'cd /srv/research/app && ~/.local/bin/uv python install 3.14 3.12 && ~/.local/bin/uv sync --locked'
+  - sudo -u research -H bash -lc 'mkdir -p /srv/research/app/state /srv/research/app/reviews /srv/research/hf-cache'
+  - sudo -u research -H bash -lc '~/.local/bin/uv venv -p 3.12 /srv/research/embed-venv && ~/.local/bin/uv pip install -p /srv/research/embed-venv/bin/python -r /srv/research/app/embedder/requirements.txt'
+  - chgrp -R research /srv/research/app && chmod -R g+rX /srv/research/app && chmod g+w /srv/research/app/reviews
+  - cp /srv/research/app/deploy/digitalocean/systemd/research-*.service /srv/research/app/deploy/digitalocean/systemd/research-*.timer /etc/systemd/system/
+  - rm -f /etc/systemd/system/research-sandbox-worker.service
+  - systemctl daemon-reload
+  - systemctl enable research-update.timer research-embedder.service
+  - ufw default deny incoming && ufw default allow outgoing && ufw allow 22/tcp && ufw --force enable
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  # Then, by hand: tailscale up; write /etc/research/{service,reviewer}.env; systemctl enable --now research-api research-reviewer

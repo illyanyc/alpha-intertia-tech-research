@@ -1,0 +1,17 @@
+[Unit]
+Description=Query embedder (Python 3.12, localhost only)
+
+[Service]
+User=research
+WorkingDirectory=/srv/research/app
+ExecStart=/srv/research/embed-venv/bin/uvicorn embedder.server:app --host 127.0.0.1 --port 8711
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/srv/research/hf-cache
+Environment=HF_HOME=/srv/research/hf-cache
+
+[Install]
+WantedBy=multi-user.target

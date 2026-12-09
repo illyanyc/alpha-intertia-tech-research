@@ -1,0 +1,12 @@
+[Unit]
+Description=Research API (home)
+After=network-online.target
+
+[Service]
+WorkingDirectory=@APP_DIR@
+ExecStart=/bin/bash @APP_DIR@/deploy/run-with-env.sh @CONF_DIR@/service.env -- @APP_DIR@/.venv/bin/research-api
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

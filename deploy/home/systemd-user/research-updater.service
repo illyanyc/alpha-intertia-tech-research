@@ -1,0 +1,7 @@
+[Unit]
+Description=Research auto-update from GitHub
+
+[Service]
+Type=oneshot
+Environment=RESEARCH_APP_DIR=@APP_DIR@
+ExecStart=/bin/bash @APP_DIR@/deploy/update.sh

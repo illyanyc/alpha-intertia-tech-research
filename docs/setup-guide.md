@@ -1,0 +1,269 @@
+# Setup guide
+
+How to bring the research system up: first on the home machine, then (optionally) on DigitalOcean,
+with Modal as an optional burst backend. Each section separates **what Illya must do** (accounts,
+keys, money, approvals) from **what the scripts do**.
+
+Secrets come only from environment files that live outside the repository. `.env.example` lists
+names only. Nothing in git, in a PR, in a log, or in a notebook holds a key: the service reads keys
+once, keeps them inside the model-client and Turbopuffer objects, and removes them from its process
+environment so no child process can inherit them.
+
+## At a glance
+
+| Step | Illya | Scripts |
+|---|---|---|
+| Turbopuffer | Rotate the key that was pasted in chat; pick a region | Namespaces are created on first write; `POST /warm` warms them |
+| Model providers | Create Anthropic, OpenAI, and Gemini keys; confirm prices and caps | Reserve spend before every call; refuse epochs until confirmed |
+| Home machine | Wake it, `tailscale up`, enable Remote Login, authorize the laptop's SSH key | `deploy/home/install.sh` installs, configures launchd, and starts everything |
+| DigitalOcean (optional) | Approve the monthly cost; run `provision.sh ... --yes`; write the droplet env files | cloud-init installs the service, sandbox, Lean, and auto-update |
+| Modal (optional) | Create an account and token; approve usage billing | `modal deploy deploy/modal/modal_app.py` |
+| GitHub | Add Actions secrets and variables; turn on branch protection | CI, the gitleaks scan, the HEADER guard, the prompt gate, and deploy-on-push |
+
+## 1. Turbopuffer
+
+**Illya must do**
+
+1. **Rotate the key that was pasted in chat.** Treat it as compromised. In the Turbopuffer dashboard,
+   create a new API key, then delete the old one. Don't paste the new one into chat, an issue, or a PR.
+2. Pick a region near where the agents run (`TURBOPUFFER_REGION`, for example `gcp-us-central1` or
+   an `aws-us-east-*` region near DigitalOcean `nyc3`; use the names from Turbopuffer's region list).
+   The region is still an open decision in the scope doc. The code defaults to `gcp-us-central1`.
+3. Put the key in the env file on each host that runs the service:
+   - home machine: `~/.config/research/service.env` → `TURBOPUFFER_API_KEY=...`
+   - agent droplet: `/etc/research/service.env` (root-owned, mode 600)
+   - GitHub Actions secret `TURBOPUFFER_API_KEY` (only the prompt gate uses it)
+4. Stay on the Launch plan, unpinned. Pinning has a 128 GB floor; don't pin until a measured cold
+   start hurts.
+
+**What the scripts and service do**
+
+- Namespaces: corpus `negative-energy` → namespace `negative-energy`, corpus `quantum` → namespace
+  `quantum-compute`, plus `agent-memory` for one lesson per epoch. Turbopuffer creates a namespace
+  on its first write; nothing has to be created by hand. Set `TPUF_NAMESPACE_PREFIX=staging-` to run
+  a separate copy.
+- Schema on first write: `[768]f16` vectors with cosine distance, BM25 on `text` and `title`.
+- `POST /warm` (and the dashboard) calls `hint_cache_warm` on all three namespaces at session start.
+- Ingest is a separate Python 3.12 worker that posts already-embedded rows to `POST /items`. Loading
+  the corpora is not part of this setup.
+
+## 2. Model providers and spend
+
+**Illya must do**
+
+1. Create API keys: Anthropic (`ANTHROPIC_API_KEY`), OpenAI (`OPENAI_API_KEY`), Google AI Studio
+   (`GEMINI_API_KEY`). Put them in the same `service.env`. Never put them in the reviewer's env file.
+2. Check `config/prices.toml`. Each model id comes from the installed SDKs' model lists, and each
+   price comes from the scope doc's rate card, which names price lines rather than model ids. Confirm
+   each pairing against the provider's price page, then set `confirmed = true`.
+3. Set the dollar caps in `config/caps.toml` (`epoch_usd`, `day_usd`, `month_usd`, `epochs_per_day`)
+   and set `confirmed = true`. The shipped values are placeholders.
+4. Commit both changes through a normal PR. **Until both files say `confirmed = true`, no epoch starts.**
+
+**What the service does**
+
+- Before every provider call, under one lock, it reserves `input tokens x input price + max_tokens x
+  output price` against the epoch, day, and month caps, then settles to the actual cost.
+- The dashboard can lower caps for the running process and never raise them. The reviewer can't
+  touch them.
+- `config/models.toml` routes each agent to a model. Every routed model must have a price.
+
+## 3. Home machine (run here first)
+
+The home server is the Mac on the tailnet at `100.101.232.30` (`illyas-server`). On 2026-12-09
+Tailscale showed it offline (last seen 12 days earlier), and SSH from the laptop timed out.
+
+**Illya must do**
+
+1. Wake the machine and make sure Tailscale is running and logged in (`tailscale up`, or open the app).
+2. Turn on Remote Login: System Settings → General → Sharing → Remote Login.
+3. Authorize the laptop's key: append the laptop's `~/.ssh/id_ed25519.pub` to the server's
+   `~/.ssh/authorized_keys`.
+4. Check from the laptop: `ssh 100.101.232.30 'sw_vers; sysctl -n hw.ncpu hw.memsize; df -h /'`.
+5. After the install, fill the keys in `~/.config/research/service.env` (sections 1 and 2).
+
+**What the scripts do** (`deploy/home/install.sh`, no sudo, safe to re-run)
+
+```bash
+ssh 100.101.232.30
+git clone https://github.com/illyanyc/alpha-intertia-tech-research.git ~/research/app
+~/research/app/deploy/home/install.sh            # add --with-lean (several GB) and --with-embedder when wanted
+```
+
+1. Checks for `git` and `uv` (installs `uv` with Homebrew if it's missing), then installs Python 3.14 and 3.12 with uv.
+2. Clones or reuses `~/research/app`, runs `uv sync --locked`, and runs the offline test suite.
+3. Creates `~/.config/research/service.env` and `reviewer.env` (mode 600). It generates
+   `RESEARCH_API_TOKEN` (the dashboard token) and `RESEARCH_REVIEWER_TOKEN` and leaves the
+   provider and Turbopuffer keys blank. Existing files are never overwritten.
+4. Builds the sandbox's Python 3.12 venv (NumPy, SciPy, QuTiP, Qiskit Aer, OMPython).
+   `--with-lean` installs elan and downloads the prebuilt Mathlib for `sandbox/lean` (pinned to v4.36.0).
+5. Installs launchd agents in `~/Library/LaunchAgents`:
+   - `com.alphainertia.research.api`: the service on `127.0.0.1:8710`, started through `deploy/run-with-env.sh`
+   - `com.alphainertia.research.sandbox`: the job worker. It holds no secrets and runs each job under
+     `sandbox-exec` (deny by default, no network, writes only to the job's work dir)
+   - `com.alphainertia.research.reviewer`: holds only the reviewer token
+   - `com.alphainertia.research.updater`: `deploy/update.sh` every 5 minutes (auto-update from GitHub)
+   - `com.alphainertia.research.embedder` with `--with-embedder`: the query embedder on `127.0.0.1:8711`
+   On Linux the same services are installed as systemd user units with the `bwrap` sandbox.
+6. Dashboard: `ssh -L 8710:127.0.0.1:8710 100.101.232.30`, then open `http://127.0.0.1:8710/` and
+   paste the token (`grep RESEARCH_API_TOKEN ~/.config/research/service.env` on the server).
+
+**Auto-update from GitHub.** `deploy/update.sh` fetches `origin/main` and refuses anything that isn't
+a fast-forward or that would overwrite local edits to tracked files. It then runs `uv sync --locked`
+and the offline tests. Services restart only if the tests pass; otherwise the checkout goes back to
+the previous commit. Logs go to `~/research/app/state/logs/update.log`.
+
+**What the home sandbox does and doesn't isolate.** On macOS each job runs under `sandbox-exec`.
+A test that runs on macOS confirms a jailed notebook can't bind a socket, write outside its work dir,
+or list `~/.ssh`. The worker process itself runs as Illya's user but is started without the env
+file, so it holds no keys. The DigitalOcean layout (a separate droplet, bubblewrap, a deny-all egress
+firewall) is the stronger boundary the scope doc asks for.
+
+## 4. DigitalOcean (ready to run, not created)
+
+Nothing on DigitalOcean was created. `doctl` on the laptop is authenticated as
+`illya@alphainertia.com`.
+
+**Illya must do**
+
+1. Approve the monthly cost. Prices as listed by `doctl` on 2026-12-09:
+   - agent droplet: the scope doc's `$96` Basic 16 GiB / 8 vCPU size **was not offered to this
+     account**. The nearest is `s-8vcpu-16gb-amd` at **$112/month** (or `s-4vcpu-16gb-amd` at $84
+     with half the vCPUs). Set `DO_AGENT_SIZE` to choose.
+   - sandbox droplet: `s-4vcpu-8gb`, **$48/month**.
+   - Spaces: **$5/month** subscription (250 GiB storage, 1 TiB outbound).
+   - The 32 GiB / 16 vCPU CPU-Optimized ingest size wasn't listed either; Modal `embed_batch` is the alternative.
+2. API token: `doctl auth init` is already done on the laptop. For a new machine, create a token in
+   the DigitalOcean control panel (API → Tokens) with write scope and run `doctl auth init`.
+   The token is a `doctl` credential only. The service never reads it.
+3. Pick or upload an SSH key and export its fingerprint: `doctl compute ssh-key list`, then
+   `export DO_SSH_KEY_FINGERPRINT=...`. Only one key is on the account today (`viktor-ibkr-gateway`);
+   upload Illya's own with `doctl compute ssh-key import`.
+4. Run the plan and read it: `deploy/digitalocean/provision.sh plan` (prints commands and prices only).
+5. Create: `provision.sh droplets --yes`. When the sandbox's first boot finishes (`cloud-init status
+   --wait` on the droplet), lock its egress: `provision.sh firewall-sandbox --yes`.
+6. On the agent droplet: `sudo tailscale up`; generate an SSH key for the `research` user and add its
+   public half to `/srv/sandbox/.ssh/authorized_keys` on the sandbox droplet; write
+   `/etc/research/service.env` and `/etc/research/reviewer.env` (root, mode 600; contents below); then
+   `sudo systemctl enable --now research-api research-reviewer`.
+7. Spaces: `provision.sh spaces --yes` creates a key scoped to one bucket and prints the bucket command.
+   The service doesn't upload to Spaces yet. Records and traces stay under `state/` on the droplet
+   until a Spaces sink is added, so Spaces can wait.
+
+**What the scripts do**
+
+- `cloud-init-agent.yaml`: users `research` and `research-reviewer`; uv, Python 3.14 and 3.12; the
+  checkout at `/srv/research/app`; the embedder venv; hardened systemd units (`ProtectSystem=strict`,
+  keys passed with `LoadCredential`, the reviewer barred from `evals/heldout.json` and from the network
+  beyond localhost); the 5-minute auto-update timer; ufw; Tailscale installed.
+- `cloud-init-sandbox.yaml`: user `sandbox`; bubblewrap plus the AppArmor profile Ubuntu 24.04 needs
+  for user namespaces; the 3.12 kernel venv; elan and the prebuilt Mathlib; the worker unit with
+  `PrivateNetwork=yes`. After first boot the cloud firewall has **no outbound rules** and accepts SSH
+  only from the `research-agent` tag.
+- `.github/workflows/deploy.yml`: on a push to `main`, SSHes to the agent droplet and runs
+  `deploy/update.sh --force-restart`. It's skipped until the `DEPLOY_HOST` variable is set.
+
+`/etc/research/service.env` on the agent droplet:
+
+```
+TURBOPUFFER_API_KEY=
+TURBOPUFFER_REGION=
+ANTHROPIC_API_KEY=
+OPENAI_API_KEY=
+GEMINI_API_KEY=
+RESEARCH_API_TOKEN=          # openssl rand -hex 24
+RESEARCH_REVIEWER_TOKEN=     # openssl rand -hex 24, same value as reviewer.env
+RESEARCH_BIND_HOST=127.0.0.1
+RESEARCH_STATE_DIR=/srv/research/app/state
+RESEARCH_REPO_DIR=/srv/research/app
+SANDBOX_TRANSPORT=ssh
+SANDBOX_SSH_HOST=sandbox@<sandbox droplet private IP>
+SANDBOX_SSH_KEY=/srv/research/.ssh/id_ed25519
+SANDBOX_REMOTE_ROOT=/srv/sandbox/jobs
+EMBEDDER_URL=http://127.0.0.1:8711
+```
+
+`/etc/research/reviewer.env`: only `RESEARCH_REVIEWER_TOKEN=` and `RESEARCH_SERVICE_URL=http://127.0.0.1:8710`.
+
+## 5. Modal (optional, ready to run, not deployed)
+
+**Illya must do**
+
+1. Create a Modal account (modal.com) and approve usage billing. Modal bills per second of compute.
+2. On the laptop: `pip install modal && modal token new`. This stores the token in `~/.modal.toml`.
+   It never goes into the repo or the service env.
+3. Try it, then deploy: `modal run deploy/modal/modal_app.py::smoke`, then `modal deploy deploy/modal/modal_app.py`.
+
+**What runs there**
+
+- `sandbox_job`: notebook jobs in a Modal Sandbox with `block_network=True` and no secrets, using the
+  same job contract as the sandbox droplet. Use it for bursts or when the $48 droplet is off. Lean
+  stays on the droplet, because Mathlib is baked into that image.
+- `embed_batch`: bulk embedding on the runbook stack (Python 3.12, `transformers==4.48.3`, fp32 ONNX),
+  in place of keeping a $336/month CPU-Optimized droplet for a crawl.
+- The agent service, its keys, the reviewer, and the dashboard never run on Modal.
+
+## 6. GitHub
+
+`gh` on the laptop is not logged in, so none of this was set automatically.
+
+**Illya must do** (repository Settings)
+
+- Actions secrets: `TURBOPUFFER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` (prompt gate),
+  and `DEPLOY_SSH_KEY` (a key that can SSH as `research` to the agent droplet).
+- Actions variables: `TURBOPUFFER_REGION`, `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <host>`).
+- An environment named `production` (deploy.yml uses it). Add a required reviewer if you want to approve each deploy.
+- Branch protection on `main`: require a PR, require the `ci / test`, `ci / header-guard`,
+  `ci / secrets-scan` checks, no bypass. Auto-merge stays off in phase one.
+
+**What CI does**: ruff and the offline tests on Python 3.14; a gitleaks scan of full history; a guard
+that fails any PR changing `prompts/HEADER.md`; `prompt-gate` (runs from `main`, reads a PR's prompts as
+data, applies the path allowlist, runs the visible and held-out evals); deploy-on-push.
+
+## 7. Every environment variable
+
+| Variable | Secret | Who sets it | Where | Purpose |
+|---|---|---|---|---|
+| `TURBOPUFFER_API_KEY` | yes | Illya | service.env, Actions | Turbopuffer client |
+| `TURBOPUFFER_REGION` | no | Illya | service.env, Actions var | Turbopuffer region (default `gcp-us-central1`) |
+| `TPUF_NAMESPACE_PREFIX` | no | optional | service.env | Prefix for every namespace (staging) |
+| `ANTHROPIC_API_KEY` | yes | Illya | service.env, Actions | Claude |
+| `OPENAI_API_KEY` | yes | Illya | service.env, Actions | OpenAI |
+| `GEMINI_API_KEY` | yes | Illya | service.env, Actions | Gemini |
+| `RESEARCH_API_TOKEN` | yes | install.sh generates (home); Illya (droplet) | service.env | Dashboard and HTTP API bearer token |
+| `RESEARCH_REVIEWER_TOKEN` | yes | install.sh generates | service.env and reviewer.env | Reviewer-only model proxy token |
+| `RESEARCH_SERVICE_URL` | no | install.sh | reviewer.env | Where the reviewer reaches the proxy |
+| `RESEARCH_BIND_HOST` | no | install.sh | service.env | `127.0.0.1` (or the tailnet IP) |
+| `RESEARCH_PORT` | no | install.sh | service.env | Default `8710` |
+| `RESEARCH_STATE_DIR` | no | install.sh | service.env | Records, traces, scratch, spend ledger |
+| `RESEARCH_REPO_DIR` | no | install.sh | service.env | Checkout, for the git revision |
+| `RESEARCH_GITHUB_REPO` | no | optional | service.env | Dashboard's "Open PRs" link |
+| `EMBEDDER_URL` | no | Illya once the embedder runs | service.env | `http://127.0.0.1:8711`; empty means BM25-only search |
+| `SANDBOX_TRANSPORT` | no | install.sh / Illya | service.env | `local`, `ssh`, or empty (no product path ships) |
+| `SANDBOX_ROOT` | no | install.sh | service.env | Local inbox/outbox directory |
+| `SANDBOX_SSH_HOST` | no | Illya | service.env (droplet) | `sandbox@<private IP>` |
+| `SANDBOX_SSH_KEY` | path | Illya | service.env (droplet) | Private key path for the sandbox SSH user |
+| `SANDBOX_REMOTE_ROOT` | no | Illya | service.env (droplet) | `/srv/sandbox/jobs` |
+| `SANDBOX_PYTHON` | no | install.sh / cloud-init | worker unit | The sandbox's 3.12 kernel venv |
+| `SANDBOX_LEAN_PROJECT` | no | install.sh / cloud-init | worker unit | Prebuilt Mathlib project |
+| `SANDBOX_ELAN_HOME` | no | install.sh / cloud-init | worker unit | Lean toolchains |
+| `SANDBOX_EXTRA_RO` | no | optional | worker unit | Extra read-only paths for the jail (colon-separated) |
+| `SANDBOX_MEM_MB` | no | install.sh / cloud-init | worker unit | Per-job memory limit (Linux) |
+| `RESEARCH_APP_DIR` | no | units | updater | Checkout that `update.sh` updates |
+| `RESEARCH_DEPLOY_BRANCH` | no | optional | updater | Default `main` |
+| `RESEARCH_LOG_DIR` | no | optional | updater | Default `state/logs` |
+| `RESEARCH_BASE`, `RESEARCH_CONF_DIR`, `RESEARCH_REPO_URL` | no | optional | install.sh | Install locations |
+| `DO_REGION`, `DO_IMAGE`, `DO_AGENT_SIZE`, `DO_SANDBOX_SIZE` | no | Illya | provision.sh | Droplet choices |
+| `DO_SSH_KEY_FINGERPRINT` | no | Illya | provision.sh | Login key for new droplets |
+| `SPACES_BUCKET` | no | Illya | provision.sh | Bucket name (default `alpha-inertia-research`) |
+
+## 8. Day-one checklist
+
+1. Rotate the Turbopuffer key (section 1).
+2. Wake the home server, `tailscale up`, enable Remote Login, authorize the laptop key (section 3).
+3. Run `deploy/home/install.sh --with-lean` on it; fill `service.env`.
+4. Confirm `config/prices.toml` and `config/caps.toml` in a PR.
+5. Fill the positive-control fixtures in `evals/fixtures/` with published numbers and citations
+   (until then those cases are skips, and a skip never adopts a prompt).
+6. Open the dashboard through the tunnel, warm the namespaces, and run a search.
+7. Ingest a pilot corpus (separate worker), then start the first epoch from the dashboard preset.

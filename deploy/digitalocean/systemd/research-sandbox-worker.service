@@ -1,0 +1,25 @@
+[Unit]
+Description=Research sandbox worker (sandbox droplet: bubblewrap, no secrets, no network)
+
+[Service]
+User=sandbox
+Group=sandbox
+WorkingDirectory=/srv/sandbox
+Environment=SANDBOX_PYTHON=/srv/sandbox/venv/bin/python
+Environment=SANDBOX_LEAN_PROJECT=/srv/sandbox/lean
+Environment=SANDBOX_ELAN_HOME=/srv/sandbox/elan
+Environment=SANDBOX_MEM_MB=6144
+ExecStart=/srv/sandbox/worker-venv/bin/research-sandbox-worker --root /srv/sandbox/jobs --backend bwrap
+Restart=on-failure
+RestartSec=10
+# The worker itself has no network; bwrap adds a fresh empty namespace per job on top.
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/sandbox/jobs
+MemoryMax=7G
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

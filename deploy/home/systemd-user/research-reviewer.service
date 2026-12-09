@@ -1,0 +1,12 @@
+[Unit]
+Description=Research epoch reviewer (no provider keys, no git token)
+After=research-api.service
+
+[Service]
+WorkingDirectory=@APP_DIR@
+ExecStart=/bin/bash @APP_DIR@/deploy/run-with-env.sh @CONF_DIR@/reviewer.env -- @APP_DIR@/.venv/bin/research-reviewer --records @APP_DIR@/state/records --out @APP_DIR@/reviews --watch
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

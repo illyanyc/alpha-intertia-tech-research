@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.alphainertia.research.sandbox</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@APP_DIR@/.venv/bin/research-sandbox-worker</string>
+    <string>--root</string>
+    <string>@SANDBOX_ROOT@</string>
+    <string>--backend</string>
+    <string>sandbox-exec</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@APP_DIR@</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>SANDBOX_PYTHON</key>
+    <string>@SANDBOX_VENV@/bin/python</string>
+    <key>SANDBOX_LEAN_PROJECT</key>
+    <string>@APP_DIR@/sandbox/lean</string>
+    <key>SANDBOX_ELAN_HOME</key>
+    <string>@ELAN_HOME@</string>
+    <key>SANDBOX_MEM_MB</key>
+    <string>6144</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>@APP_DIR@/state/logs/sandbox.log</string>
+  <key>StandardErrorPath</key>
+  <string>@APP_DIR@/state/logs/sandbox.log</string>
+</dict>
+</plist>

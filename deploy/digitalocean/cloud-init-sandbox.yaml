@@ -1,0 +1,40 @@
+#cloud-config
+# Sandbox droplet (Ubuntu 24.04). Holds no secrets. Network is used only during this first boot to
+# install toolchains; afterwards the DigitalOcean cloud firewall denies all outbound traffic and
+# allows inbound SSH from the agent droplet only (see provision.sh).
+package_update: true
+packages: [bubblewrap, git, curl, ca-certificates, build-essential, python3-venv]
+
+users:
+  - default
+  - name: sandbox
+    system: true
+    shell: /bin/bash
+    home: /srv/sandbox
+
+write_files:
+  # Ubuntu 24.04 restricts unprivileged user namespaces; allow them for bwrap only.
+  - path: /etc/apparmor.d/bwrap
+    content: |
+      abi <abi/4.0>,
+      include <tunables/global>
+      profile bwrap /usr/bin/bwrap flags=(unconfined) {
+        userns,
+        include if exists <local/bwrap>
+      }
+
+runcmd:
+  - apparmor_parser -r /etc/apparmor.d/bwrap || true
+  - mkdir -p /srv/sandbox/jobs/inbox /srv/sandbox/jobs/outbox && chown -R sandbox:sandbox /srv/sandbox
+  - sudo -u sandbox -H bash -lc 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+  - sudo -u sandbox -H bash -lc 'git clone https://github.com/illyanyc/alpha-intertia-tech-research.git /srv/sandbox/src'
+  # Worker venv (3.14, only the worker module and pydantic) and the kernel venv (3.12, model libraries).
+  - sudo -u sandbox -H bash -lc '~/.local/bin/uv python install 3.14 3.12'
+  - sudo -u sandbox -H bash -lc '~/.local/bin/uv venv -p 3.14 /srv/sandbox/worker-venv && ~/.local/bin/uv pip install -p /srv/sandbox/worker-venv/bin/python /srv/sandbox/src'
+  - sudo -u sandbox -H bash -lc '~/.local/bin/uv venv -p 3.12 /srv/sandbox/venv && ~/.local/bin/uv pip install -p /srv/sandbox/venv/bin/python -r /srv/sandbox/src/sandbox/requirements.txt'
+  # Lean and a prebuilt Mathlib baked into the image (lake cannot fetch at job time: no network).
+  - sudo -u sandbox -H bash -lc 'curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | ELAN_HOME=/srv/sandbox/elan sh -s -- -y --no-modify-path --default-toolchain none'
+  - sudo -u sandbox -H bash -lc 'cp -r /srv/sandbox/src/sandbox/lean /srv/sandbox/lean && cd /srv/sandbox/lean && ELAN_HOME=/srv/sandbox/elan /srv/sandbox/elan/bin/lake exe cache get'
+  - cp /srv/sandbox/src/deploy/digitalocean/systemd/research-sandbox-worker.service /etc/systemd/system/
+  - systemctl daemon-reload && systemctl enable --now research-sandbox-worker
+  # Then, by hand: add the agent droplet's public key to /srv/sandbox/.ssh/authorized_keys and apply the firewall.

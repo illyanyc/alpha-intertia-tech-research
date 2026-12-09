@@ -1,0 +1,14 @@
+[Unit]
+Description=Research sandbox worker (bubblewrap; no secrets)
+
+[Service]
+WorkingDirectory=@APP_DIR@
+Environment=SANDBOX_PYTHON=@SANDBOX_VENV@/bin/python
+Environment=SANDBOX_LEAN_PROJECT=@APP_DIR@/sandbox/lean
+Environment=SANDBOX_ELAN_HOME=@ELAN_HOME@
+ExecStart=@APP_DIR@/.venv/bin/research-sandbox-worker --root @SANDBOX_ROOT@ --backend bwrap
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

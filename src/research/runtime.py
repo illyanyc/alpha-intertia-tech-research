@@ -54,7 +54,7 @@ def build_gates(settings: Settings) -> tuple[Gates, str]:
         return SandboxGates(SandboxClient(LocalDirTransport(root)), notebooks), "local"
     if mode == "ssh":
         transport = SshTransport(
-            os.environ["SANDBOX_SSH_HOST"], os.environ.get("SANDBOX_REMOTE_ROOT", "/srv/sandbox"),
+            os.environ["SANDBOX_SSH_HOST"], os.environ.get("SANDBOX_REMOTE_ROOT", "/srv/sandbox/jobs"),
             identity=os.environ.get("SANDBOX_SSH_KEY"), staging=settings.state_dir / "sandbox-staging",
         )
         return SandboxGates(SandboxClient(transport, poll_s=2.0), notebooks), "ssh"

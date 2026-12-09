@@ -1,0 +1,26 @@
+[Unit]
+Description=Research epoch reviewer (no provider keys, no git token)
+After=research-api.service
+
+[Service]
+User=research-reviewer
+Group=research
+WorkingDirectory=/srv/research/app
+# Only the reviewer token. Never service.env.
+LoadCredential=reviewer.env:/etc/research/reviewer.env
+ExecStart=/bin/bash /srv/research/app/deploy/run-with-env.sh ${CREDENTIALS_DIRECTORY}/reviewer.env -- /srv/research/app/.venv/bin/research-reviewer --records /srv/research/app/state/records --out /srv/research/app/reviews --watch
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/srv/research/app
+ReadWritePaths=/srv/research/app/reviews
+# The held-out eval set is never visible to the reviewer.
+InaccessiblePaths=/srv/research/app/evals/heldout.json /etc/research/service.env
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

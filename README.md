@@ -33,6 +33,10 @@ src/research/evals.py      frozen cases x3 (majority), skips are never passes, a
 src/research/promptgate.py path allowlist for bot prompt PRs (prompts/*.md, prompts/VERSION, reviews/*.json)
 src/research/queue.py      asyncio.Queue, one epoch at a time; pause, resume, cancel; live events for the dashboard
 dashboard/index.html       local dashboard, served by the API at / (reach it through an SSH tunnel or the tailnet)
+deploy/home/                install.sh + launchd agents (macOS) or systemd user units: run on the home machine
+deploy/digitalocean/       cloud-init for the agent and sandbox droplets, hardened systemd units, provision.sh (dry run)
+deploy/modal/              optional Modal backend: network-blocked notebook sandbox, bulk embedding
+deploy/update.sh           auto-update from GitHub: fast-forward, sync, offline tests, restart or roll back
 evals/                     cases.json (visible), heldout.json (CI only), fixtures/ (published numbers, filled by Illya)
 prompts/                   HEADER.md (fixed rules) + one template per agent + VERSION
 config/                    prices.toml, caps.toml (both must be confirmed by Illya), models.toml

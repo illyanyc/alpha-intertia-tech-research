@@ -1,0 +1,26 @@
+[Unit]
+Description=Research API (agent droplet)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=research
+Group=research
+WorkingDirectory=/srv/research/app
+# Root-owned, mode 600 file readable by the service through systemd only.
+LoadCredential=service.env:/etc/research/service.env
+ExecStart=/bin/bash /srv/research/app/deploy/run-with-env.sh ${CREDENTIALS_DIRECTORY}/service.env -- /srv/research/app/.venv/bin/research-api
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/research/app/state /srv/research/app/reviews
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
