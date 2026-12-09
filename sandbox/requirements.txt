@@ -7,3 +7,7 @@ qutip>=5.0,<6
 qiskit>=1.2,<3
 qiskit-aer>=0.15,<1
 OMPython>=3.5,<5
+# Convex certificates for grid-stability cards (energy-opportunities.md): open solvers only, no MOSEK.
+cvxpy>=1.6,<2
+clarabel>=0.9,<1
+scs>=3.2,<4

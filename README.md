@@ -75,3 +75,10 @@ calls with the reasoning each provider returned (labeled summarized or raw), eve
 evidence pack, mechanism card (each English math claim beside its locked Lean statement), model
 run, Lean log, product path, and full agent trace. Controls: queue an epoch on either corpus, pause,
 resume, cancel, lower caps (never raise), search. Same-origin only; no CORS is enabled.
+
+## Epoch configs
+
+`epochs/*.toml` name a corpus and a phenomenon plus the plan around them (sources to ingest,
+modeling plan, Lean target, product spec, kill criteria). The dashboard lists them as presets.
+The first one is `epochs/grid-stability-001.toml`: stability certificates for flexible AI
+data-center loads, on the `energy-grid` corpus (namespace `energy-grid`).

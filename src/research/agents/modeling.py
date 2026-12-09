@@ -10,7 +10,7 @@ from research.agents.base import AgentDeps
 from research.models import InputParam, MechanismCard
 from research.prompting import PromptContext
 
-Library = Literal["qiskit-aer", "qutip", "openmodelica", "numpy-scipy"]
+Library = Literal["qiskit-aer", "qutip", "openmodelica", "numpy-scipy", "cvxpy"]
 
 
 class OutputSpec(BaseModel):
@@ -38,7 +38,7 @@ def blind_task(card: MechanismCard) -> ModelingTask:
 
 
 TASK = (
-    "Write the notebook as JSON {{\"library\": one of qiskit-aer|qutip|openmodelica|numpy-scipy, "
+    "Write the notebook as JSON {{\"library\": one of qiskit-aer|qutip|openmodelica|numpy-scipy|cvxpy, "
     "\"cells\": [python source per code cell]}}.\n"
     "Read every input value from inputs.json in the working directory (a JSON object of name to value); "
     "do not hard-code input values. The last line the notebook prints is one JSON object with exactly "

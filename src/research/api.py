@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, SecretStr
 from research import redact
 from research.config import Settings
 from research.epoch import EpochRecord, EpochSpec, git_revision
+from research.epoch_configs import ConfigPreset, presets
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
 from research.queue import EpochManager, QueueState
 from research.runtime import Runtime, build_runtime
@@ -187,6 +188,10 @@ def create_app(
             "github": {"repo": f"https://github.com/{GITHUB_REPO}",
                        "pulls": f"https://github.com/{GITHUB_REPO}/pulls"},
         }
+
+    @app.get("/epoch-configs", dependencies=auth)
+    async def epoch_configs() -> list[ConfigPreset]:
+        return presets()
 
     @app.get("/live", dependencies=auth)
     async def live(mgr: ManagerDep, events: int = 100) -> QueueState:

@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-Corpus = Literal["negative-energy", "quantum"]
+Corpus = Literal["negative-energy", "quantum", "energy-grid"]
 Modality = Literal["chunk", "abstract", "figure", "transcript", "frame"]
 TEXT_MODALITIES: frozenset[str] = frozenset({"chunk", "abstract", "transcript"})
 VISUAL_MODALITIES: frozenset[str] = frozenset({"figure", "frame"})

@@ -62,7 +62,7 @@ def test_unknown_corpus_rejected(client):
 
 def test_warm(client):
     r = client.post("/warm", json={}, headers=auth())
-    assert set(r.json()["namespaces"]) == {"negative-energy", "quantum-compute", "agent-memory"}
+    assert set(r.json()["namespaces"]) == {"negative-energy", "quantum-compute", "energy-grid", "agent-memory"}
 
 
 def test_missing_token_config_is_503():

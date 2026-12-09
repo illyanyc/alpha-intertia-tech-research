@@ -1,0 +1,115 @@
+# First epoch: stability certificates for flexible AI data-center loads.
+# Source: energy-opportunities.md, pick 1 ("Recommendation and first epoch"). Score 4.70.
+# Nothing here invents a number: every parameter value enters through a cited evidence-pack hit.
+
+name = "grid-stability-001"
+corpus = "energy-grid"
+title = "Stability certificates for flexible AI data-center loads"
+
+# The phenomenon text the epoch runs on, verbatim from the research question.
+phenomenon = """For a power network linearized around an operating point, with an AI training load at one bus acting as a band-limited periodic forcing input, what is a checkable upper bound on the resulting oscillation amplitude at every bus? And what is the smallest smoothing (band-stop on the load profile, or a battery buffer of size X MW / Y MWh) that keeps that bound below a stated limit?"""
+
+# Mechanism-card framing the solver is expected to reach or refuse. Context for Illya and the
+# reviewer; the solver sees only the evidence pack.
+framing = """The load is an input u(t) with power concentrated in a band [f1, f2]. The network is a stable LTI system G(s) from that bus to the bus voltages and angles. The steady-state amplitude is bounded by sup over the band of |G(jw)| times the input amplitude. A bounded-real (KYP) certificate, a positive-definite matrix P satisfying one LMI, proves the gain bound. A certificate proves things about the declared model, not the physical grid; every output says so."""
+
+[budget]
+# Caps stay in config/caps.toml and are Illya's decision. This is the per-epoch ceiling the
+# dashboard should lower to for this config; it can only lower, never raise.
+suggested_epoch_usd = 5.0
+max_epochs_for_this_config = 4
+
+[corpus_setup]
+namespace = "energy-grid"
+shelves = ["grid-dynamics", "large-loads", "optimization", "regulation", "math", "cs"]
+note = "New third research namespace. Created on first write; ingest the sources below before the first epoch."
+
+# Seed sources for the pilot ingest, as cited in energy-opportunities.md. The ingest worker fetches
+# only what is freely available and records a gap otherwise.
+[[sources]]
+key = "nerc-large-loads-whitepaper"
+shelf = "large-loads"
+url = "https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/whitepaper-characteristics-and-risks-of-emerging-large-loads.pdf"
+why = "Measured ramp: 50 MW block at 1.9 p.u./s for about 250 ms."
+
+[[sources]]
+key = "nerc-level3-computational-load-alert"
+shelf = "regulation"
+url = "https://www.nerc.com/globalassets/programs/bpsa/alerts/level-3-computational-load-alert.pdf"
+why = "Level 3 Essential Actions (4 May 2026): dynamic studies and oscillation screening required."
+
+[[sources]]
+key = "tpwrs-2026-3685506"
+shelf = "grid-dynamics"
+doi = "10.1109/tpwrs.2026.3685506"
+why = "WECC 179-bus and NPCC 140-bus: narrow bands, large sites, dispersed siting intensify oscillations."
+
+[[sources]]
+key = "arxiv-2610.14264"
+shelf = "grid-dynamics"
+url = "https://arxiv.org/html/2610.14264"
+why = "Converter dynamics spanning sub-second to hourly timescales."
+
+[[sources]]
+key = "duke-rethinking-load-growth"
+shelf = "large-loads"
+url = "https://www.powermag.com/wp-content/uploads/2025/02/rethinking-load-growth.pdf"
+why = "76 / 98 / 126 GW headroom at 0.25% / 0.5% / 1% curtailment (first-order, no transmission limits)."
+
+[[sources]]
+key = "arxiv-2505.06211"
+shelf = "optimization"
+url = "https://arxiv.org/html/2505.06211"
+why = "GO Competition Challenge 3 decomposition: 1.33% average gap; context for the second epoch."
+
+[[sources]]
+key = "zenodo-23552322"
+shelf = "math"
+doi = "10.5281/zenodo.23552322"
+why = "Lean 4 optimality certificates for DC transmission switching on 118 to 78,478 buses: precedent for the Lean gate."
+
+[[sources]]
+key = "cvxlean"
+shelf = "cs"
+url = "https://arxiv.org/abs/2301.09347"
+why = "Verified convex reductions in Lean 4; stops before the floating-point solver."
+
+[[sources]]
+key = "openipsl"
+shelf = "grid-dynamics"
+url = "https://github.com/OpenIPSL/OpenIPSL"
+why = "Open Modelica library with the Kundur two-area and IEEE 39-bus test systems."
+
+[modeling]
+# Week 2. The modeling agent sees names, units, and input values with source hit ids, never the
+# card's predicted numbers.
+library_preference = ["openmodelica", "numpy-scipy", "cvxpy"]
+test_systems = ["IEEE 39-bus (OpenIPSL)", "Kundur two-area (OpenIPSL)"]
+forcing_band_hz = [0.1, 2.0]
+sweeps = ["forcing frequency over the band", "site size (MW)"]
+outputs = ["mode frequencies and damping ratios", "peak |G(jw)| from the load bus to each bus over the band",
+           "smallest buffer MW / MWh that keeps the bound under the stated limit"]
+pass_criterion = "Qualitatively reproduces the 2026 TPWRS trends: narrower bands and larger sites are worse."
+
+[lean]
+# Week 3. The formalizer locks the statement before the prover sees it; only pure_math claims go to Lean.
+target = """For exact-rational matrices A, B, C, D, a scalar gamma, and P with a Cholesky witness: (i) P is positive definite and (ii) the discrete-time bounded-real LMI holds, together imply the L2 gain from input to output is at most gamma."""
+fallback = """Prove the dissipation-inequality => gain step, and check the specific P for a reduced 4-8 state model with a Lean decide / norm_num evaluator on exact rationals."""
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[engineering]
+# Week 4. Product path stays inside the card.
+artifact = "Flexible interconnection certificate spec"
+inputs = ["load spectrum envelope", "ramp limit", "curtailment policy"]
+outputs = ["gain certificate", "pass / fail", "battery-buffer sizing curve (MW and MWh vs oscillation limit) on the 39-bus system"]
+pilot_needs = ["real load traces", "the utility's planning model", "alignment pass against NERC Level 3 requirements"]
+must_state = "A certificate proves a bound on the declared linear model, not on the physical grid."
+
+[decision]
+continue_if = [
+  "the notebook reproduces the published trends",
+  "the Lean check passes on at least the reduced model",
+  "the buffer needed is clearly below the load's MW rating",
+]
+stop_if = "the oscillation effect vanishes in standard models (publishable as a negative result)"
+next_epoch = "grid-stability-002: Lean dual certificates for DC-SCUC with flexible-load curtailment on PGLib 118 and 300-bus cases."

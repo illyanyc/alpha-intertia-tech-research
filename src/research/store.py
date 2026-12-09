@@ -33,6 +33,7 @@ from research.models import (
 CORPUS_NAMESPACES: dict[str, str] = {
     "negative-energy": "negative-energy",
     "quantum": "quantum-compute",
+    "energy-grid": "energy-grid",
 }
 MEMORY_NAMESPACE = "agent-memory"
 
