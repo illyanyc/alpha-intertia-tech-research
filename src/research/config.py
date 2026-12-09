@@ -82,6 +82,7 @@ class Settings(BaseModel):
     spaces_key_id: SecretStr | None = None
     spaces_secret_key: SecretStr | None = None
     embedder_bulk_url: str | None = None  # GPU endpoint for bulk document embedding; falls back to EMBEDDER_URL
+    citations_online: bool = False  # resolve DOIs and arXiv ids over the network (tests stay offline)
 
     @classmethod
     def from_env(cls, *, pop_secrets: bool = True) -> Settings:
@@ -123,6 +124,7 @@ class Settings(BaseModel):
             spaces_key_id=secret("SPACES_KEY_ID"),
             spaces_secret_key=secret("SPACES_SECRET_KEY"),
             embedder_bulk_url=os.environ.get("EMBEDDER_BULK_URL") or None,
+            citations_online=(os.environ.get("RESEARCH_CITATIONS_ONLINE") or "1").lower() in ("1", "true", "yes"),
         )
 
     def provider_keys(self) -> dict[str, str | None]:

@@ -120,6 +120,24 @@ tier = "faculty_chair"
 max_tokens = 4096
 expected_output_tokens = 3000
 
+# Citation agent (config/citations.toml): the undergrad tier judges whether each cited passage
+# supports its claim, in batches; a disagreement with the author escalates to the validator whose
+# family did not author the artifact (Kimi for Anthropic-written work, Sonnet for Kimi-written work).
+[agents.citation_check]
+tier = "undergrad"
+max_tokens = 2048
+expected_output_tokens = 700
+
+[agents.citation_referee_card]
+tier = "validator_card"
+max_tokens = 12000  # reasoning model (Kimi): thinking plus the verdict list
+expected_output_tokens = 2000
+
+[agents.citation_referee_work]
+tier = "validator_work"
+max_tokens = 2048
+expected_output_tokens = 800
+
 [agents.faculty_reader]
 tier = "faculty_reader"
 max_tokens = 12000  # reasoning model (GLM): thinking plus the reading

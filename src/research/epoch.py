@@ -9,6 +9,10 @@
     ledger      -> ClaimLedger: every claim with its evidence, checks, and verifier (research.ledger);
                    a matched epoch whose product path rests on a failed claim is blocked
 
+After the stages, the citation agent checks every artifact the epoch produced; its report is the
+``Citations`` gate, and a matched epoch whose citations fail is blocked, like a failed Lean or model
+check. The agent also runs after each stage handoff (through the handoff log).
+
 With ``[lab] enabled = true`` the runner uses the lab pipeline instead (``research.lab.pipeline``):
 a PI agenda and decision, cross-family referees on the card and on the notebook and product path,
 and the escalation rules. The faculty verdict comes later from the reviewer process.
@@ -26,7 +30,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +42,7 @@ from research.agents.solver import run_solver
 from research.chat.handoffs import HandoffLog
 from research.chat.service import ConversationService
 from research.checks import CheckResult, compute_checks, unmatched_quotes
+from research.citations.models import CitationReport
 from research.discovery.service import DiscoveryService
 from research.lab.lean_batch import LeanBatchQueue
 from research.lab.pipeline import run_lab_stages
@@ -59,6 +64,9 @@ from research.prompting import PromptBudgetExceeded, PromptLibrary
 from research.scratch import Scratch, sha256_json
 from research.spend import SpendError
 from research.store import Store
+
+if TYPE_CHECKING:
+    from research.citations.agent import CitationAgent
 
 Outcome = Literal["refused", "matched", "blocked", "budget", "error"]
 Observer = Callable[[str, str, dict], Awaitable[None]]  # (epoch_id, kind, payload)
@@ -100,6 +108,7 @@ class EpochRecord(BaseModel):
     scratch_sha256: str | None = None
     lab: LabRecord | None = None
     ledger: ClaimLedger | None = None
+    citations: CitationReport | None = None
 
 
 class EpochManifest(BaseModel):
@@ -173,6 +182,11 @@ class LocalRecordSink:
         (self.records / f"{record.epoch_id}.record.json").write_text(record.model_dump_json(indent=1))
         (self.records / f"{record.epoch_id}.manifest.json").write_text(manifest.model_dump_json(indent=1))
         return trace_key
+
+    async def update_record(self, record: EpochRecord) -> None:
+        """Rewrite a saved record (the citation sweep adds its report). The manifest is unchanged."""
+        self.records.mkdir(parents=True, exist_ok=True)
+        (self.records / f"{record.epoch_id}.record.json").write_text(record.model_dump_json(indent=1))
 
     async def load(self, epoch_id: str) -> EpochRecord | None:
         path = self.records / f"{epoch_id}.record.json"
@@ -269,6 +283,7 @@ class EpochRunner:
     discovery: DiscoveryService | None = None
     conversations: ConversationService | None = None
     lean_queue: LeanBatchQueue | None = None
+    citations: CitationAgent | None = None
 
     @property
     def lab_enabled(self) -> bool:
@@ -294,7 +309,8 @@ class EpochRunner:
         prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
         deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
                          lessons=lessons, prior_failures=prior, discovery=self.discovery)
-        handoffs = HandoffLog(self.conversations, epoch_id, spec.phenomenon)
+        handoffs = HandoffLog(self.conversations, epoch_id, spec.phenomenon,
+                              listener=self.citations.on_handoff if self.citations else None)
 
         async with Scratch(self.scratch_root, epoch_id) as scratch:
             async def trace(c: Completion) -> None:
@@ -315,8 +331,15 @@ class EpochRunner:
                 record.outcome, record.error = "error", "cancelled from the dashboard"
             except Exception as exc:  # noqa: BLE001 - the record must capture any stage failure
                 record.outcome, record.error = "error", f"{type(exc).__name__}: {exc}"[:2000]
+            try:
+                if self.citations is not None:
+                    record.citations = await self.citations.check_epoch(record)
+            except asyncio.CancelledError:
+                record.outcome, record.error = "error", "cancelled from the dashboard"
             finally:
                 self.models.set_trace(None)
+            if record.outcome == "matched" and record.citations is not None and not record.citations.passed:
+                record.outcome = "blocked"
             record.budget = await self.models.ledger.budget(epoch_id)
             unmatched = await unmatched_quotes(record.pack, self.store) if record.pack is not None else None
             try:
@@ -330,6 +353,7 @@ class EpochRunner:
                 pack=record.pack, card=record.card, lean=record.lean, model=record.model, path=record.path,
                 budget=record.budget, store=self.store, day_usd=(await self.models.ledger.totals())["day_usd"],
                 unmatched=unmatched, ledger=ledger_check,
+                citations=record.citations, citations_required=self.citations is not None,
             )
             record.finished_at = utcnow()
             exported = await scratch.export()
@@ -342,9 +366,9 @@ class EpochRunner:
         return record
 
     def citation_verdicts(self, record: EpochRecord) -> CitationVerdicts | None:
-        """Hook for the citation agent: return its epoch report and the ledger applies its entailment
-        verdicts by claim id. Until it is wired in, entailment stays ``not_run`` on every cited claim."""
-        return None
+        """The citation agent's epoch report (run before the ledger); the ledger applies its entailment
+        verdicts by claim id. Without the agent, entailment stays ``not_run`` on every cited claim."""
+        return record.citations
 
     def claim_ledger(self, record: EpochRecord, unmatched: list[str] | None) -> ClaimLedger:
         authors = {u.role: u.model for u in record.usage}

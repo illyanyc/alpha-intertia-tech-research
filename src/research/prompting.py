@@ -29,7 +29,9 @@ MAX_FAILURES = 3
 WORKER_AGENTS = ("research", "solver", "formalizer", "lean", "modeling", "engineering", "review")
 # Lab prompts (PI, referees, faculty reader) are part of the audit, so the reviewer cannot edit them.
 LAB_PROMPTS = ("pi", "validator", "faculty")
-AGENTS = WORKER_AGENTS + LAB_PROMPTS
+# The citation checker is a gate input, like the lab prompts: no reviewer or bot edits it.
+AUDIT_PROMPTS = ("citation",)
+AGENTS = WORKER_AGENTS + LAB_PROMPTS + AUDIT_PROMPTS
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
 
 

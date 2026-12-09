@@ -15,6 +15,10 @@ budget is clamped to the epoch cap and passed to the ledger as this key's cap, s
 ``max_tokens`` is clamped to fit it; a room stops before a call whose expected cost would not
 fit. Rooms use their own trace-free ``ModelClient`` so a room running beside an epoch never lands
 in that epoch's trace.
+
+Citations: with a citation agent attached, every ``room_batch_messages`` new messages (and the rest
+when the room closes) are checked against the room's evidence. The report is advisory; a room's
+messages never count as an epoch artifact.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Callable
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -33,6 +37,9 @@ from research.models import Hit
 from research.models_client import Completion, JSONRepairFailed, ModelClient, parse_json
 from research.prompting import PromptLibrary
 from research.spend import SpendError, estimate_tokens
+
+if TYPE_CHECKING:
+    from research.citations.agent import CitationAgent
 
 log = logging.getLogger("research.chat.room")
 
@@ -152,10 +159,12 @@ class _Spent(BaseModel):
 
 
 class RoomRunner:
-    def __init__(self, models: ModelClient, prompts: PromptLibrary, conversations: ConversationService) -> None:
+    def __init__(self, models: ModelClient, prompts: PromptLibrary, conversations: ConversationService,
+                 citations: CitationAgent | None = None) -> None:
         self.models = models
         self.prompts = prompts
         self.conversations = conversations
+        self.citations = citations
 
     def check_routes(self, spec: RoomSpec) -> None:
         roles = {p.role for p in spec.participants} | ({spec.moderator_role} if spec.policy == "moderator" else set())
@@ -284,9 +293,23 @@ class RoomRunner:
         spent = 0.0
         quiet: set[str] = set()
         reason = f"max_turns: {spec.max_turns}"
+        unchecked: list[Message] = []
+
+        async def check_citations() -> None:
+            if self.citations is None or not unchecked:
+                return
+            batch = list(unchecked)
+            unchecked.clear()
+            await self.citations.check_messages(conversation.id, batch, allowed=spec.allowed_evidence(),
+                                                hits={h.id: h for h in spec.evidence}, epoch_id=spec.epoch_id)
+            await self.citations.db.set_cursor(f"room:{conversation.id}", str(max(m.seq for m in batch)))
 
         async def post(msg: Message) -> None:
             messages.append(await self.conversations.post(msg))
+            if msg.kind == "message" and self.citations is not None:
+                unchecked.append(messages[-1])
+                if len(unchecked) >= self.citations.settings.room_batch_messages:
+                    await check_citations()
 
         try:
             for turn in range(spec.max_turns):
@@ -330,6 +353,10 @@ class RoomRunner:
         except Exception as exc:  # noqa: BLE001 - the room record must capture any failure
             log.warning("room %s failed", conversation.id, exc_info=True)
             reason = f"error: {type(exc).__name__}: {exc}"[:1000]
+        try:
+            await check_citations()
+        except Exception:  # noqa: BLE001 - closing the room matters more than its last citation batch
+            log.warning("final citation batch for room %s failed", conversation.id, exc_info=True)
         return await self.conversations.finish(conversation.id, "closed", reason)
 
     @staticmethod

@@ -66,7 +66,14 @@ async def test_queue_runs_epoch_and_detail_and_trace_are_readable(tmp_path):
         listed = wait_for(c, lambda cl: [e for e in cl.get("/epochs", headers=H).json() if e["epoch_id"] == eid])
         assert listed[0]["outcome"] == "refused" and listed[0]["failed_checks"] == 0
         record = c.get(f"/epochs/{eid}", headers=H).json()
-        assert record["card"]["refused"] is True and len(record["checks"]) == 7
+        assert record["card"]["refused"] is True and len(record["checks"]) == 8
+        assert record["checks"][-1]["name"] == "Citations" and record["checks"][-1]["passed"] is True
+        cit = c.get(f"/epochs/{eid}/citations", headers=H).json()
+        assert cit["passed"] is True and cit["artifact_kind"] == "epoch" and cit["sources"][0]["in_manifest"]
+        bib = c.get(f"/epochs/{eid}/bibliography", headers=H)
+        assert bib.status_code == 200 and "@misc{qc1," in bib.text
+        assert c.get(f"/epochs/{eid}/bibliography?format=csl", headers=H).json()[0]["id"] == "qc1"
+        assert c.get("/citations/flagged", headers=H).json() == []
         trace = c.get(f"/epochs/{eid}/trace", headers=H).json()
         assert {t["role"] for t in trace} == {"research", "solver"}
         assert all(t["reasoning_kind"] == "summarized" for t in trace)

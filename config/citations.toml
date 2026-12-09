@@ -1,0 +1,33 @@
+# The citation agent (src/research/citations). It runs after every stage handoff, on every chat-room
+# message batch, on the finished epoch's artifacts, and as a periodic sweep over past outputs.
+# Deterministic checks run first; then the undergrad tier judges whether each cited passage supports
+# its claim, escalating to a validator tier (from a family that did not author the artifact) when
+# the undergrad disagrees with the author. A failed report blocks the epoch from counting.
+#
+# Spend: every judge call goes through the shared ledger. Inside an epoch the calls are charged to
+# that epoch. Rooms and sweeps use their own ledger keys capped below, and every key also counts
+# against the day and month caps in caps.toml. Nothing here can raise a cap.
+
+enabled = true
+judge = true
+batch_size = 12               # claim/passage items per judge call
+max_items_per_artifact = 40   # beyond this, claims are reported unjudged
+passage_chars = 1200          # stored text shown to the judge per cited passage
+unjudged_blocks = true        # a claim whose support could not be judged does not count
+quote_min_chars = 20          # quoted spans shorter than this are not checked against the chunk
+
+room_batch_messages = 4       # check a room after this many new messages, and when it closes
+room_usd = 0.05               # ledger cap per room for citation checks
+sweep_usd_per_day = 0.25      # ledger cap per day for the sweep
+sweep_interval_s = 900
+sweep_max_artifacts = 20
+
+[resolve]
+online = true                 # DOIs via Crossref, arXiv ids via the arXiv API; cached in state/citations.sqlite
+max_lookups_per_run = 30
+not_found_ttl_days = 7
+timeout_s = 10.0
+
+[resolve.min_interval_s]
+"api.crossref.org" = 1.0
+"export.arxiv.org" = 3.0      # arXiv's published limit

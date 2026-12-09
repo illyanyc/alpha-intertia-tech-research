@@ -31,7 +31,9 @@ src/research/ledger.py     claim ledger: every claim with evidence ids, checks r
 sandbox/lean/              Lean project pinned to Mathlib v4.36.0 (prebuilt in the sandbox image)
 sandbox/requirements.txt   the sandbox's Python 3.12 kernel venv (NumPy, SciPy, QuTiP, Qiskit Aer, OMPython)
 src/research/checks.py     runner-computed checks: Pack (quotes vs stored text), Refusal, Lean, Model, Product, Spend,
-                           Ledger (an unrefused product path rests on no failed claim)
+                           Ledger (an unrefused product path rests on no failed claim),
+                           Citations
+src/research/citations/    citation agent: deterministic citation checks, support judge, reports, bibliographies
 src/research/agents/review.py   reviewer: proposal only; cannot mark a failed check passed or edit HEADER.md
 src/research/review_worker.py   reviewer process: refuses to run with provider keys or git tokens in its env
 src/research/evals.py      frozen cases x3 (majority), skips are never passes, adoption gate vs previous version
@@ -180,6 +182,43 @@ database (`CHAT_DB_URL`: unset for SQLite at `state/chat.sqlite`, or `postgresql
 `POST /chat/import` move conversations as one versioned JSON document; import is idempotent.
 With `CHAT_MEMORY_INDEX=1`, closed conversations are summarized (no model call) into `agent-memory`
 as `conversation_summary` rows, searchable at `GET /chat/memory/search` and never read as lessons.
+
+## Citations
+
+The citation agent (`src/research/citations/`, `config/citations.toml`) runs after every stage
+handoff, on every chat-room batch (`room_batch_messages`, and the rest when a room closes), on the
+finished epoch's artifacts, and as a sweep over past epochs and rooms (every `sweep_interval_s` in
+the API process, or `research-citations sweep`). Deterministic checks come first:
+
+- every claim-bearing statement cites evidence (card statement, steps, constraints, and inputs;
+  `already_exists` in a product path; claim-bearing room messages). A card statement cites the ids
+  written in it (`[key#n]`), or else inherits the card's `supported_by`;
+- every cited id has a row in Turbopuffer and its source is in the raw-file manifest
+  (`state/citations.sqlite`, written by `Store.upsert`; sources written before it existed are
+  backfilled once from the namespaces, `research-citations backfill-manifest`);
+- the row's DOI (Crossref) or arXiv id (arXiv API) resolves, from cached metadata, behind per-host
+  intervals and a per-run lookup limit. An unchecked id is a warning and the sweep retries it;
+- quoted text matches the stored chunk (pack quotes and quotes written inside a claim);
+- nothing cites a source the author was never given (outside the pack or the room's evidence, or a
+  DOI in the text that no given hit carries).
+
+Then the undergrad tier (`citation_check` in `config/models.toml`) labels each claim against its
+cited passages as supports, partial, contradicts, or irrelevant, in batches. A label that disagrees
+with the author goes to the validator whose family did not write the artifact (Kimi for
+Anthropic-written work, Sonnet for Kimi-written work); its label is final. Labels are cached by claim
+and passages. Contradicts, irrelevant, and a claim the judge could not reach (budget) block; partial
+warns. Inside an epoch the calls are charged to the epoch; rooms (`room_usd`) and the sweep
+(`sweep_usd_per_day`) have their own ledger keys, and every key counts against the day and month caps.
+
+Each check writes a JSON report to `state/citations.sqlite`; the epoch's report is also stored in its
+record and at `state/records/{epoch}.citations.json`, with `{epoch}.bib` (BibTeX) and
+`{epoch}.csl.json`. A report with a blocking issue fails the `Citations` gate: a matched epoch becomes
+blocked and the faculty verdict cannot count it, like a failed Lean or model check. The faculty reader
+also receives the report. API: `GET /citations/flagged`, `GET /citations/reports[/{id}]`,
+`GET /epochs/{id}/citations`, `GET /epochs/{id}/bibliography?format=bibtex|csl`,
+`POST /citations/sweep`. The dashboard's "Flagged citations" panel lists flagged claims.
+`prompts/citation.md`, `config/citations.toml`, and `src/research/citations/` are protected core: the
+reviewer, the prompt gate, and self-rewrite PRs cannot change them.
 
 ## Self-rewrite and the autonomous loop
 

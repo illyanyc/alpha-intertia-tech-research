@@ -21,6 +21,9 @@ from research.bulk.jobs import JobStore
 from research.bulk.library_client import BulkLibraryClient
 from research.bulk.rawstore import raw_store_from_settings
 from research.chat.api import chat_router
+from research.citations import bibliography
+from research.citations.agent import CitationAgent
+from research.citations.models import CitationReport, FlaggedClaim
 from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
@@ -145,6 +148,8 @@ def create_app(
         app.state.manager = EpochManager(rt.runner) if rt else None
         if app.state.manager is not None:
             app.state.manager.start()
+        if rt is not None and runtime is None:
+            rt.start_background()
         try:
             yield
         finally:
@@ -182,7 +187,14 @@ def create_app(
             raise HTTPException(503, "epoch runtime is not configured")
         return mgr
 
+    def get_citations(request: Request) -> CitationAgent:
+        rt = request.app.state.runtime
+        if rt is None or rt.citations is None:
+            raise HTTPException(503, "the citation agent is not configured")
+        return rt.citations
+
     StoreDep = Annotated[Store, Depends(get_store)]
+    CitationsDep = Annotated[CitationAgent, Depends(get_citations)]
     RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
     ManagerDep = Annotated[EpochManager, Depends(get_manager)]
     AutonomyDep = Annotated[AutonomyStore, Depends(get_autonomy)]
@@ -284,6 +296,43 @@ def create_app(
              "input_tokens": t["body"].get("input_tokens"), "output_tokens": t["body"].get("output_tokens")}
             for t in json.loads(path.read_text()).get("traces", [])
         ]
+
+    @app.get("/epochs/{epoch_id}/citations", dependencies=auth)
+    async def epoch_citations(epoch_id: str, agent: CitationsDep) -> CitationReport:
+        report = agent.stored_report(epoch_id) if epoch_id.replace("-", "").isalnum() else None
+        if report is None:
+            raise HTTPException(404, "no citation report for this epoch")
+        return report
+
+    @app.get("/epochs/{epoch_id}/bibliography", dependencies=auth, response_model=None)
+    async def epoch_bibliography(epoch_id: str, agent: CitationsDep,
+                                 format: Literal["bibtex", "csl"] = "bibtex") -> PlainTextResponse | list[Any]:
+        report = agent.stored_report(epoch_id) if epoch_id.replace("-", "").isalnum() else None
+        if report is None:
+            raise HTTPException(404, "no citation report for this epoch")
+        if format == "csl":
+            return bibliography.csl_json(report.sources)
+        return PlainTextResponse(bibliography.bibtex(report.sources), media_type="application/x-bibtex")
+
+    @app.get("/citations/flagged", dependencies=auth)
+    async def citations_flagged(agent: CitationsDep, limit: int = 100,
+                                blocking_only: bool = False) -> list[FlaggedClaim]:
+        return await agent.db.flagged(min(max(limit, 1), 500), blocking_only=blocking_only)
+
+    @app.get("/citations/reports", dependencies=auth)
+    async def citations_reports(agent: CitationsDep, limit: int = 50) -> list[CitationReport]:
+        return await agent.db.latest_reports(min(max(limit, 1), 200))
+
+    @app.get("/citations/reports/{report_id}", dependencies=auth)
+    async def citation_report(report_id: str, agent: CitationsDep) -> CitationReport:
+        report = await agent.db.report(report_id)
+        if report is None:
+            raise HTTPException(404, "report not found")
+        return report
+
+    @app.post("/citations/sweep", dependencies=auth)
+    async def citations_sweep(rt: RuntimeDep, agent: CitationsDep) -> dict[str, int]:
+        return await rt.sweep_citations()
 
     @app.post("/epochs", dependencies=auth)
     async def start_epoch(spec: EpochSpec, rt: RuntimeDep, mgr: ManagerDep) -> EpochSpec:
