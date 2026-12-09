@@ -5,147 +5,97 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Research epochs</title>
+<link rel="stylesheet" href="/ui/ui.css">
+<script src="/ui/shell.js"></script>
 <style>
-  :root {
-    --bg: #0d1117; --panel: #161b22; --panel-2: #1c2330; --line: #2a3340; --text: #e6edf3; --muted: #8b98a8;
-    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222b38;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #f6f8fa; --panel: #ffffff; --panel-2: #f3f5f8; --line: #d8dee4; --text: #1f2328; --muted: #59636e;
-            --chip: #eef1f4; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
-           padding: 12px 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
-           border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 16px; margin: 0 8px 0 0; letter-spacing: .2px; }
-  .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
-  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
-          font-size: 12px; white-space: nowrap; }
-  .chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
-  .chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
-  .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
-  .spacer { flex: 1; }
-  main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; padding: 16px 20px 40px; }
-  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
-  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
-  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
-  input, select, textarea { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
-                            border-radius: 8px; padding: 7px 9px; font: inherit; }
-  textarea { min-height: 84px; resize: vertical; }
-  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 7px 12px; font: inherit;
-           font-weight: 600; cursor: pointer; }
-  button.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
-  button.danger { background: var(--bad); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .row > * { flex: 1; }
-  .bar { height: 6px; background: var(--chip); border-radius: 999px; overflow: hidden; margin-top: 4px; }
-  .bar > span { display: block; height: 100%; background: var(--accent); }
-  .bar.hot > span { background: var(--warn); }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; font-size: 12px; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover, tbody tr.sel { background: var(--panel-2); }
-  .mono { font-family: var(--mono); font-size: 12px; }
-  .muted { color: var(--muted); }
-  .small { font-size: 12px; }
-  .events { max-height: 340px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
-  .event { border-left: 3px solid var(--line); padding: 4px 10px; background: var(--panel-2); border-radius: 0 8px 8px 0; }
-  .event.completion { border-color: var(--accent); }
-  .event.stage { border-color: var(--ok); }
-  .event.rejected, .event.finished.error { border-color: var(--bad); }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
-  .hit { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--panel-2); }
-  .hit blockquote { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--text); }
-  pre { white-space: pre-wrap; word-break: break-word; background: var(--panel-2); border: 1px solid var(--line);
-        border-radius: 8px; padding: 8px 10px; margin: 6px 0; font-family: var(--mono); font-size: 12px; max-height: 360px; overflow: auto; }
-  details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; background: var(--panel-2); }
-  summary { cursor: pointer; }
-  .claim { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: start; padding: 8px 0;
-           border-bottom: 1px solid var(--line); }
-  .empty { color: var(--muted); font-style: italic; }
-  #login { max-width: 460px; margin: 12vh auto; }
-  .hidden { display: none !important; }
-  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel); border: 1px solid var(--line);
-           border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px #0006; max-width: 420px; }
-  a { color: var(--accent); }
+  .workers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .workers .hit { margin: 0; }
+  #detail-wrap { scroll-margin-top: 72px; }
+  .phen { max-width: 520px; }
 </style>
 </head>
 <body>
-<section id="login" class="hidden" aria-labelledby="login-title">
-  <h2 id="login-title">Connect</h2>
-  <p class="small muted">Open this page through the SSH tunnel or tailnet. Paste the dashboard token
-    (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this tab's session storage only.
-    Or run <span class="mono">research-dashboard</span> on the server to open the dashboard signed in.</p>
-  <label for="token">Token</label>
-  <input id="token" type="password" autocomplete="off">
-  <div class="row" style="margin-top:10px"><button id="connect">Connect</button></div>
-</section>
+<div id="login" class="login-wrap hidden">
+  <section class="login-card" aria-labelledby="login-title">
+    <div class="brand-mark" aria-hidden="true">α</div>
+    <h2 id="login-title">Connect</h2>
+    <p class="small muted">Open this page through the SSH tunnel or tailnet. Paste the dashboard token
+      (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this tab's session storage only.
+      Or run <span class="mono">research-dashboard</span> on the server to open the dashboard signed in.</p>
+    <label for="token">Token</label>
+    <input id="token" type="password" autocomplete="off">
+    <div class="row" style="margin-top:14px"><button id="connect">Connect</button></div>
+  </section>
+</div>
 
 <div id="app" class="hidden">
-<header>
-  <h1>Research epochs</h1>
+<aside id="sidebar" class="sidebar"></aside>
+<div class="content">
+<header class="topbar">
   <div class="meta" id="meta"></div>
   <div class="spacer"></div>
-  <div class="meta">
-    <a href="/library">Library</a>
-    <a href="/graph">Graph</a>
-    <a href="/chat">Agent conversations</a>
-    <a id="pulls" target="_blank" rel="noopener noreferrer">Open PRs</a>
-    <button class="secondary" id="logout" title="Forget the token for this tab">Disconnect</button>
-  </div>
+  <a id="pulls" class="small" target="_blank" rel="noopener noreferrer">Open PRs</a>
+  <button class="secondary small" id="logout" title="Forget the token for this tab">Disconnect</button>
 </header>
 
-<main>
-  <div class="col">
-    <section aria-labelledby="h-spend">
-      <h2 id="h-spend">Spend</h2>
-      <div id="spend"></div>
-    </section>
+<main class="page">
 
-    <section aria-labelledby="h-exec">
-      <h2 id="h-exec">Execution</h2>
-      <label for="exec-target">Run next epoch on</label>
-      <select id="exec-target"></select>
-      <label class="small" style="display:flex;gap:6px;align-items:center">
-        <input id="exec-fallback" type="checkbox" style="width:auto"> Fall back to cloud when the worker is offline</label>
-      <h3 class="small muted" style="margin:12px 0 4px">Workers</h3>
-      <div id="workers"></div>
-      <div id="exec-jobs" class="small muted" style="margin-top:6px"></div>
-      <div class="row" style="margin-top:10px">
-        <input id="reg-name" placeholder="worker name, e.g. mac-mini" aria-label="Worker name">
-        <button class="secondary" id="reg-code" title="One-time code for scripts/setup-mac-worker.sh, valid 15 minutes">Registration code</button>
-      </div>
-      <pre id="reg-out" class="hidden"></pre>
-    </section>
+<!-- ============================================================ overview -->
+<div data-section="overview">
+  <div class="page-head">
+    <div><h2>Overview</h2><p>Spend, queue, workers, and anything waiting on a human, at a glance.</p></div>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="grid cols-main-side">
+    <div class="stack">
+      <section class="card" aria-labelledby="h-ov-live">
+        <div class="card-head"><h3 id="h-ov-live">Live run</h3><span class="sub" id="ov-live-head"></span>
+          <div class="actions"><a href="#epochs" class="small">Open epochs</a></div></div>
+        <div id="ov-live"></div>
+      </section>
+      <section class="card flush" aria-labelledby="h-ov-epochs">
+        <div class="card-head"><h3 id="h-ov-epochs">Recent epochs</h3>
+          <div class="actions"><a href="#epochs" class="small">All epochs</a></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Epoch</th><th>Phenomenon</th><th>Outcome</th><th>Checks</th><th class="num">Cost</th></tr></thead>
+          <tbody id="ov-epochs"></tbody></table></div>
+      </section>
+    </div>
+    <div class="stack">
+      <section class="card" aria-labelledby="h-ov-attn">
+        <div class="card-head"><h3 id="h-ov-attn">Needs attention</h3></div>
+        <div id="ov-attention"></div>
+      </section>
+      <section class="card" aria-labelledby="h-ov-sys">
+        <div class="card-head"><h3 id="h-ov-sys">System</h3></div>
+        <div id="ov-system"></div>
+      </section>
+      <section class="card" aria-labelledby="h-ov-links">
+        <div class="card-head"><h3 id="h-ov-links">Elsewhere</h3></div>
+        <div class="stack small" style="gap:6px">
+          <a href="/library">Library: documents, raw files, chunks</a>
+          <a href="/chat">Agent conversations: rooms, handoffs, graph</a>
+          <a href="/graph">Citation and concept graph</a>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
 
-    <section aria-labelledby="h-auto">
-      <h2 id="h-auto">Autonomy</h2>
-      <div id="auto"></div>
-      <div class="row" style="margin-top:10px">
-        <button class="secondary" id="auto-pause" title="Finish what is running; start nothing new">Pause</button>
-        <button class="secondary" id="auto-resume">Resume</button>
-        <button class="danger" id="auto-kill" title="Stop the scheduler, pause the queue, cancel the running epoch">Kill switch</button>
-      </div>
-      <h3 class="small muted" style="margin:12px 0 4px">Human checkpoints</h3>
-      <div id="auto-checkpoints"></div>
-      <h3 class="small muted" style="margin:12px 0 4px">Daily digest</h3>
-      <div class="row"><select id="digest-day" aria-label="Digest day"></select><button class="secondary" id="digest-go">Show</button></div>
-      <pre id="digest" class="hidden"></pre>
-    </section>
-
-    <section aria-labelledby="h-start">
-      <h2 id="h-start">Start an epoch</h2>
-      <label for="preset">Preset</label>
+<!-- ============================================================ epochs -->
+<div data-section="epochs" data-alias="epoch">
+  <div class="page-head">
+    <div><h2>Epochs</h2><p>Queue an epoch, follow the live run and its thinking steps, then read the record.</p></div>
+    <div class="actions">
+      <button class="secondary" id="pause">Pause queue</button>
+      <button class="secondary" id="resume">Resume</button>
+      <button class="danger-soft" id="cancel">Cancel running</button>
+    </div>
+  </div>
+  <div class="grid cols-side">
+    <section class="card" aria-labelledby="h-start">
+      <div class="card-head"><h3 id="h-start">Start an epoch</h3></div>
+      <label for="preset" style="margin-top:0">Preset</label>
       <select id="preset"><option value="">Custom</option></select>
       <label for="corpus">Corpus</label>
       <select id="corpus"></select>
@@ -153,19 +103,182 @@
       <textarea id="phenomenon" placeholder="One phenomenon, in plain language"></textarea>
       <label for="epoch-target">Run on</label>
       <select id="epoch-target"><option value="">Default</option></select>
-      <div class="row" style="margin-top:10px">
-        <button id="start">Queue epoch</button>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <button class="secondary" id="pause">Pause queue</button>
-        <button class="secondary" id="resume">Resume</button>
-        <button class="danger" id="cancel">Cancel running</button>
-      </div>
+      <div class="row" style="margin-top:14px"><button id="start">Queue epoch</button></div>
     </section>
+    <section class="card" aria-labelledby="h-live">
+      <div class="card-head"><h3 id="h-live">Live</h3><span class="sub" id="live-head"></span></div>
+      <div id="events" class="events" aria-live="polite"></div>
+    </section>
+  </div>
+  <section class="card flush" aria-labelledby="h-epochs" style="margin-top:16px">
+    <div class="card-head"><h3 id="h-epochs">History</h3><span class="sub">Click a row for checks, card, evidence, trace</span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Epoch</th><th>Corpus</th><th>Phenomenon</th><th>Outcome</th><th>Checks</th><th>Version</th>
+        <th>Started</th><th class="num">Cost</th></tr></thead>
+      <tbody id="epochs"></tbody>
+    </table></div>
+  </section>
+  <section class="card hidden" aria-labelledby="h-detail" id="detail-wrap" style="margin-top:16px">
+    <div class="card-head"><h3 id="h-detail">Epoch detail</h3></div>
+    <div id="detail"></div>
+  </section>
+</div>
 
-    <section aria-labelledby="h-caps">
-      <h2 id="h-caps">Lower caps</h2>
-      <p class="small muted">Caps can only go down from here. Raising one means editing
+<!-- ============================================================ lab -->
+<div data-section="lab">
+  <div class="page-head">
+    <div><h2>Lab</h2><p>Each agent names a tier; each tier names a model and an optional fallback. Change the model
+      behind a tier in <span class="mono">config/models.toml</span>.</p></div>
+  </div>
+  <div class="grid cols-2">
+    <section class="card flush" aria-labelledby="h-tiers">
+      <div class="card-head"><h3 id="h-tiers">Tiers</h3></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Tier</th><th>Model</th><th>Fallback</th></tr></thead>
+        <tbody id="lab-tiers"></tbody></table></div>
+    </section>
+    <section class="card flush" aria-labelledby="h-agents">
+      <div class="card-head"><h3 id="h-agents">Agents</h3></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Agent</th><th>Tier</th><th>Model</th><th class="num">Max tokens</th></tr></thead>
+        <tbody id="lab-agents"></tbody></table></div>
+    </section>
+    <section class="card" aria-labelledby="h-lab-meta">
+      <div class="card-head"><h3 id="h-lab-meta">Providers and prompts</h3></div>
+      <div id="lab-meta"></div>
+    </section>
+    <section class="card" aria-labelledby="h-presets">
+      <div class="card-head"><h3 id="h-presets">Epoch presets</h3>
+        <span class="sub">Pick one under Epochs, Start an epoch</span></div>
+      <div id="lab-presets"></div>
+    </section>
+  </div>
+</div>
+
+<!-- ============================================================ search -->
+<div data-section="search">
+  <div class="page-head">
+    <div><h2>Search</h2><p>Query a corpus the way agents do: hybrid text search with figure and video frames.</p></div>
+  </div>
+  <section class="card" aria-labelledby="h-search">
+    <div class="card-head"><h3 id="h-search">Corpus search</h3></div>
+    <div class="filters">
+      <select id="s-corpus" aria-label="Search corpus"></select>
+      <select id="s-modality" aria-label="Modality">
+        <option value="">All modalities</option><option value="chunk,abstract">Text</option>
+        <option value="figure">Figures</option><option value="transcript,frame">Video</option>
+      </select>
+      <input id="s-query" type="search" placeholder="quantum inequalities" aria-label="Query">
+      <label class="check small" style="margin:0"><input id="s-visual" type="checkbox"> Rescore figures/frames</label>
+      <button id="s-go">Search</button>
+    </div>
+    <div id="s-results"></div>
+  </section>
+</div>
+
+<!-- ============================================================ discovery -->
+<div data-section="discovery">
+  <div class="page-head">
+    <div><h2>Discovery</h2><p>Literature the agents found and added with <span class="mono">discover_literature</span>.</p></div>
+  </div>
+  <section class="card flush" aria-labelledby="h-discovery">
+    <div class="card-head"><h3 id="h-discovery">Discovered literature</h3><span class="sub" id="disc-head"></span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Added</th><th>Namespace</th><th>Title</th><th>Source</th><th>License</th><th>Rows</th><th>Requested by</th></tr></thead>
+      <tbody id="discovery"></tbody>
+    </table></div>
+  </section>
+</div>
+
+<!-- ============================================================ citations -->
+<div data-section="citations">
+  <div class="page-head">
+    <div><h2>Citations</h2><p>Claims the citation agent flagged. A blocking issue keeps an epoch from counting.</p></div>
+  </div>
+  <section class="card flush" aria-labelledby="h-citations">
+    <div class="card-head"><h3 id="h-citations">Flagged citations</h3><span class="sub" id="cit-head"></span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>When</th><th>Artifact</th><th>Claim</th><th>Cites</th><th>Support</th><th>Issues</th></tr></thead>
+      <tbody id="citations"></tbody>
+    </table></div>
+  </section>
+</div>
+
+<!-- ============================================================ execution -->
+<div data-section="execution">
+  <div class="page-head">
+    <div><h2>Execution and workers</h2><p>Where epochs run: the cloud droplet or a registered worker such as the Mac mini.</p></div>
+  </div>
+  <div class="grid cols-2">
+    <section class="card" aria-labelledby="h-exec">
+      <div class="card-head"><h3 id="h-exec">Routing</h3></div>
+      <label for="exec-target" style="margin-top:0">Run next epoch on</label>
+      <select id="exec-target"></select>
+      <label class="check small" style="margin-top:10px">
+        <input id="exec-fallback" type="checkbox"> Fall back to cloud when the worker is offline</label>
+      <h4>Active jobs</h4>
+      <div id="exec-jobs" class="small muted"></div>
+    </section>
+    <section class="card" aria-labelledby="h-reg">
+      <div class="card-head"><h3 id="h-reg">Add a worker</h3></div>
+      <p class="small muted" style="margin-top:0">Make a one-time code, then run <span class="mono">scripts/setup-mac-worker.sh</span>
+        on the machine and paste it when asked.</p>
+      <div class="row">
+        <input id="reg-name" placeholder="worker name, e.g. mac-mini" aria-label="Worker name">
+        <button class="secondary" id="reg-code" style="flex:0 0 auto" title="One-time code for scripts/setup-mac-worker.sh, valid 15 minutes">Registration code</button>
+      </div>
+      <pre id="reg-out" class="hidden"></pre>
+    </section>
+  </div>
+  <section class="card" aria-labelledby="h-workers" style="margin-top:16px">
+    <div class="card-head"><h3 id="h-workers">Workers</h3></div>
+    <div id="workers" class="workers"></div>
+  </section>
+</div>
+
+<!-- ============================================================ autonomy -->
+<div data-section="autonomy">
+  <div class="page-head">
+    <div><h2>Autonomy</h2><p>The scheduler, self-development PRs, and the decisions only a human can make.</p></div>
+    <div class="actions">
+      <button class="secondary" id="auto-pause" title="Finish what is running; start nothing new">Pause</button>
+      <button class="secondary" id="auto-resume">Resume</button>
+      <button class="danger" id="auto-kill" title="Stop the scheduler, pause the queue, cancel the running epoch">Kill switch</button>
+    </div>
+  </div>
+  <div class="grid cols-main-side">
+    <div class="stack">
+      <section class="card" aria-labelledby="h-auto">
+        <div class="card-head"><h3 id="h-auto">Scheduler</h3></div>
+        <div id="auto"></div>
+      </section>
+      <section class="card" aria-labelledby="h-cp">
+        <div class="card-head"><h3 id="h-cp">Human checkpoints</h3></div>
+        <div id="auto-checkpoints"></div>
+      </section>
+    </div>
+    <section class="card" aria-labelledby="h-digest">
+      <div class="card-head"><h3 id="h-digest">Daily digest</h3></div>
+      <div class="row"><select id="digest-day" aria-label="Digest day"></select>
+        <button class="secondary" id="digest-go" style="flex:0 0 auto">Show</button></div>
+      <pre id="digest" class="hidden"></pre>
+    </section>
+  </div>
+</div>
+
+<!-- ============================================================ spend -->
+<div data-section="spend">
+  <div class="page-head">
+    <div><h2>Spend and caps</h2><p>Every model call reserves against these caps before it is sent.</p></div>
+  </div>
+  <div class="grid cols-2">
+    <section class="card" aria-labelledby="h-spend">
+      <div class="card-head"><h3 id="h-spend">Spend</h3></div>
+      <div id="spend"></div>
+    </section>
+    <section class="card" aria-labelledby="h-caps">
+      <div class="card-head"><h3 id="h-caps">Lower caps</h3></div>
+      <p class="small muted" style="margin-top:0">Caps can only go down from here. Raising one means editing
         <span class="mono">config/caps.toml</span>.</p>
       <div class="grid2">
         <div><label for="cap-epoch">Epoch $</label><input id="cap-epoch" type="number" min="0" step="0.5"></div>
@@ -173,68 +286,44 @@
         <div><label for="cap-month">Month $</label><input id="cap-month" type="number" min="0" step="5"></div>
         <div><label for="cap-epd">Epochs / day</label><input id="cap-epd" type="number" min="0" step="1"></div>
       </div>
-      <div class="row" style="margin-top:10px"><button class="secondary" id="caps-save">Apply</button></div>
-    </section>
-
-    <section aria-labelledby="h-search">
-      <h2 id="h-search">Search</h2>
-      <div class="row">
-        <select id="s-corpus" aria-label="Search corpus"></select>
-        <select id="s-modality" aria-label="Modality">
-          <option value="">All modalities</option><option value="chunk,abstract">Text</option>
-          <option value="figure">Figures</option><option value="transcript,frame">Video</option>
-        </select>
-      </div>
-      <label for="s-query">Query</label>
-      <input id="s-query" placeholder="quantum inequalities">
-      <div class="row" style="margin-top:8px">
-        <label class="small" style="display:flex;gap:6px;align-items:center;margin:0">
-          <input id="s-visual" type="checkbox" style="width:auto"> Rescore figures/frames</label>
-        <button id="s-go">Search</button>
-      </div>
-      <div id="s-results" style="margin-top:10px"></div>
+      <div class="row end" style="margin-top:14px"><button class="secondary" id="caps-save" style="flex:0 0 auto">Apply</button></div>
     </section>
   </div>
+</div>
 
-  <div class="col">
-    <section aria-labelledby="h-live">
-      <h2 id="h-live">Live</h2>
-      <div id="live-head" class="small muted"></div>
-      <div id="events" class="events" aria-live="polite"></div>
+<!-- ============================================================ settings -->
+<div data-section="settings">
+  <div class="page-head">
+    <div><h2>Settings</h2><p>Appearance and this tab's session. Everything else lives in <span class="mono">config/</span>.</p></div>
+  </div>
+  <div class="grid cols-2">
+    <section class="card" aria-labelledby="h-appearance">
+      <div class="card-head"><h3 id="h-appearance">Appearance</h3></div>
+      <div class="seg" id="theme-seg" role="group" aria-label="Theme"></div>
+      <p class="small muted">Auto follows the system setting. The choice is kept for this tab only.</p>
     </section>
-
-    <section aria-labelledby="h-epochs">
-      <h2 id="h-epochs">Epochs</h2>
-      <table>
-        <thead><tr><th>Epoch</th><th>Corpus</th><th>Phenomenon</th><th>Outcome</th><th>Checks</th><th>Cost</th></tr></thead>
-        <tbody id="epochs"></tbody>
-      </table>
+    <section class="card" aria-labelledby="h-session">
+      <div class="card-head"><h3 id="h-session">Session</h3></div>
+      <p class="small muted" style="margin-top:0">The sign-in token is kept in this tab's session storage and is gone when the
+        tab closes. <span class="mono">research-dashboard</span> opens a signed-in tab with a one-time code.</p>
+      <div class="row start"><button class="secondary" id="logout-2">Disconnect this tab</button></div>
     </section>
-
-    <section aria-labelledby="h-discovery">
-      <h2 id="h-discovery">Discovered literature</h2>
-      <div id="disc-head" class="small muted"></div>
-      <table>
-        <thead><tr><th>Added</th><th>Namespace</th><th>Title</th><th>Source</th><th>License</th><th>Rows</th><th>Requested by</th></tr></thead>
-        <tbody id="discovery"></tbody>
-      </table>
+    <section class="card" aria-labelledby="h-set-sys">
+      <div class="card-head"><h3 id="h-set-sys">System</h3></div>
+      <div id="settings-system"></div>
     </section>
-
-    <section aria-labelledby="h-citations">
-      <h2 id="h-citations">Flagged citations</h2>
-      <div id="cit-head" class="small muted"></div>
-      <table>
-        <thead><tr><th>When</th><th>Artifact</th><th>Claim</th><th>Cites</th><th>Support</th><th>Issues</th></tr></thead>
-        <tbody id="citations"></tbody>
-      </table>
-    </section>
-
-    <section aria-labelledby="h-detail" id="detail-wrap" class="hidden">
-      <h2 id="h-detail">Epoch detail</h2>
-      <div id="detail"></div>
+    <section class="card" aria-labelledby="h-set-links">
+      <div class="card-head"><h3 id="h-set-links">Repository</h3></div>
+      <div class="stack small" style="gap:6px">
+        <a id="repo-link" target="_blank" rel="noopener noreferrer">GitHub repository</a>
+        <a id="pulls-2" target="_blank" rel="noopener noreferrer">Open pull requests</a>
+      </div>
     </section>
   </div>
+</div>
+
 </main>
+</div>
 </div>
 
 <script>
@@ -242,6 +331,7 @@
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = "research-token";
 let status = null, selected = null, presets = [];
+const seen = { live: null, execution: null, autonomy: null, citations: null, epochs: [] };
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
@@ -257,9 +347,12 @@ function h(tag, attrs, ...children) {
   }
   return el;
 }
+// replaceChildren turns null into the text "null"; drop empty children first.
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
 const money = (x) => "$" + Number(x || 0).toFixed(x >= 1 ? 2 : 4);
 const short = (s, n = 80) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 const outcomeClass = (o) => ({ matched: "ok", refused: "warn", blocked: "warn", error: "bad", budget: "bad" })[o] || "";
+const rev = (r) => (r || "unknown").slice(0, 8);
 
 function toast(msg, bad) {
   const t = h("div", { class: "toast", role: "status" }, msg);
@@ -287,17 +380,36 @@ function logout() {
 
 function bar(label, used, cap) {
   const pct = cap > 0 ? Math.min(100, (used / cap) * 100) : 100;
-  return h("div", { style: "margin-bottom:10px" },
-    h("div", { class: "row small" }, h("span", {}, label), h("span", { class: "mono", style: "text-align:right" },
-      `${money(used)} / ${money(cap)}`)),
+  return h("div", { class: "meter" },
+    h("div", { class: "row small" }, h("span", {}, label), h("span", { class: "mono" }, `${money(used)} / ${money(cap)}`)),
     h("div", { class: "bar" + (pct > 80 ? " hot" : "") }, h("span", { style: `width:${pct}%` })));
+}
+
+function kvRows(pairs) {
+  return h("table", { class: "kv" }, h("tbody", {}, pairs.filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => h("tr", {}, h("td", { class: "small" }, k), h("td", { class: "small" }, v)))));
+}
+
+function systemFacts(s) {
+  const q = s.queue;
+  return kvRows([
+    ["Revision", h("span", { class: "mono", title: s.git_rev }, rev(s.git_rev))],
+    ["Prompts", "v" + s.prompt_version],
+    ["Sandbox", h("span", { class: "chip " + (s.sandbox === "unconfigured" ? "bad" : "ok") }, s.sandbox)],
+    ["Providers", s.providers.join(", ") || h("span", { class: "chip bad" }, "none")],
+    ["Caps and prices", h("span", { class: "chip " + (s.caps.confirmed && s.prices_confirmed ? "ok" : "bad") },
+      s.caps.confirmed && s.prices_confirmed ? "confirmed" : "not confirmed")],
+    ["Queue", q.paused ? "paused" : "running"],
+    ["Default target", (s.execution || {}).default_target],
+    ["Corpora", Object.entries(s.corpora).map(([c, ns]) => `${c} (${ns})`).join(", ")],
+  ]);
 }
 
 function renderStatus(s) {
   status = s;
   const q = s.queue;
-  $("meta").replaceChildren(
-    h("span", { class: "chip mono", title: s.git_rev }, "rev " + s.git_rev.slice(0, 8)),
+  put($("meta"),
+    h("span", { class: "chip mono", title: s.git_rev }, "rev " + rev(s.git_rev)),
     h("span", { class: "chip" }, "prompts v" + s.prompt_version),
     h("span", { class: "chip " + (s.sandbox === "unconfigured" ? "bad" : "ok") }, "sandbox: " + s.sandbox),
     h("span", { class: "chip " + (s.providers.length ? "ok" : "bad") }, "providers: " + (s.providers.join(", ") || "none")),
@@ -307,12 +419,13 @@ function renderStatus(s) {
     q.running ? h("span", { class: "chip ok mono" }, "running " + q.running + (q.running_target ? " on " + q.running_target : "")) : null,
     q.queued ? h("span", { class: "chip" }, q.queued + " queued") : null,
   );
-  $("pulls").href = s.github.pulls;
-  $("spend").replaceChildren(
+  for (const id of ["pulls", "pulls-2"]) $(id).href = s.github.pulls;
+  $("repo-link").href = s.github.repo;
+  put($("spend"),
     bar("Today", s.spend.day_usd, s.caps.day_usd),
     bar("This month", s.spend.month_usd, s.caps.month_usd),
     h("div", { class: "small muted" }, `Epoch cap ${money(s.caps.epoch_usd)} · ${s.epochs_today} of ${s.caps.epochs_per_day} epochs today`),
-    q.last_error ? h("div", { class: "small", style: "color:var(--bad);margin-top:6px" }, q.last_error) : null,
+    q.last_error ? h("div", { class: "small err", style: "margin-top:6px" }, q.last_error) : null,
   );
   for (const [id, key] of [["cap-epoch", "epoch_usd"], ["cap-day", "day_usd"], ["cap-month", "month_usd"], ["cap-epd", "epochs_per_day"]]) {
     if (document.activeElement !== $(id)) $(id).value = s.caps[key];
@@ -320,7 +433,97 @@ function renderStatus(s) {
   for (const sel of [$("corpus"), $("s-corpus")]) {
     if (!sel.options.length) for (const c of Object.keys(s.corpora)) sel.append(h("option", { value: c }, `${c} (${s.corpora[c]})`));
   }
+  put($("ov-system"), systemFacts(s));
+  put($("settings-system"), systemFacts(s));
+  renderLab(s);
+  renderOverview();
 }
+
+// ------------------------------------------------------------------ overview
+
+function kpi(label, value, foot, opts = {}) {
+  return h("a", { class: "kpi", href: opts.href || null, style: "display:block;color:inherit;text-decoration:none" },
+    h("div", { class: "label" }, opts.tone ? h("span", { class: "dot " + opts.tone }) : null, label),
+    h("div", { class: "value" }, value),
+    foot ? h("div", { class: "foot" }, foot) : null,
+    opts.pct !== undefined ? h("div", { class: "bar" + (opts.pct > 80 ? " hot" : "") }, h("span", { style: `width:${opts.pct}%` })) : null);
+}
+const pctOf = (used, cap) => (cap > 0 ? Math.min(100, (used / cap) * 100) : 100);
+
+function autonomyState(a) {
+  const c = a.control, s = a.scheduler || {};
+  const state = c.killed ? "killed" : (c.paused ? "paused" : (s.state || "scheduler not running"));
+  const tone = c.killed ? "bad" : (c.paused || !s.state ? "warn" : (state === "running" ? "ok" : "warn"));
+  return { state, tone };
+}
+
+function renderOverview() {
+  const s = status;
+  if (!s) return;
+  const q = s.queue, ex = seen.execution, au = seen.autonomy, cit = seen.citations;
+  const online = ex ? ex.workers.filter((w) => w.online && !w.revoked).length : null;
+  const auto = au ? autonomyState(au) : null;
+  const blocking = cit ? cit.filter((r) => r.blocking).length : 0;
+  put($("kpis"),
+    kpi("Spend today", money(s.spend.day_usd), `of ${money(s.caps.day_usd)} day cap`, { pct: pctOf(s.spend.day_usd, s.caps.day_usd), href: "#spend" }),
+    kpi("This month", money(s.spend.month_usd), `of ${money(s.caps.month_usd)} month cap`, { pct: pctOf(s.spend.month_usd, s.caps.month_usd), href: "#spend" }),
+    kpi("Epochs today", h("span", {}, String(s.epochs_today), h("small", {}, ` / ${s.caps.epochs_per_day}`)),
+      `epoch cap ${money(s.caps.epoch_usd)}`, { href: "#epochs" }),
+    kpi("Queue", q.running ? "Running" : (q.paused ? "Paused" : "Idle"),
+      q.running ? short(q.running, 30) + (q.running_target ? " on " + q.running_target : "") : `${q.queued} queued`,
+      { tone: q.running ? "ok" : (q.paused ? "warn" : ""), href: "#epochs" }),
+    kpi("Workers online", ex ? h("span", {}, String(online), h("small", {}, ` / ${ex.workers.length}`)) : "—",
+      ex ? `next epoch on ${ex.default_target}` : "", { tone: ex ? (online ? "ok" : "warn") : "", href: "#execution" }),
+    kpi("Autonomy", auto ? auto.state : "—", au ? `${au.checkpoints.length} open checkpoint(s)` : "",
+      { tone: auto ? auto.tone : "", href: "#autonomy" }),
+    kpi("Flagged citations", cit ? String(cit.length) : "—", cit ? `${blocking} blocking` : "",
+      { tone: cit ? (blocking ? "bad" : (cit.length ? "warn" : "ok")) : "", href: "#citations" }),
+  );
+  const attn = [];
+  if (au) for (const cp of au.checkpoints) attn.push(h("div", { class: "list-item small" }, h("span", { class: "chip warn" }, cp.kind), " ",
+    short(cp.detail, 140), " ", h("a", { href: "#autonomy" }, "Resolve")));
+  if (q.last_error) attn.push(h("div", { class: "list-item small err" }, "Queue: " + short(q.last_error, 200)));
+  if (au && au.scheduler && au.scheduler.last_error) attn.push(h("div", { class: "list-item small err" }, "Scheduler: " + short(au.scheduler.last_error, 200)));
+  if (blocking) attn.push(h("div", { class: "list-item small" }, h("span", { class: "chip bad" }, `${blocking} blocking`), " flagged citation(s) ",
+    h("a", { href: "#citations" }, "Review")));
+  if (!(s.caps.confirmed && s.prices_confirmed)) attn.push(h("div", { class: "list-item small err" }, "Caps or prices are not confirmed; new epochs are refused."));
+  if (s.sandbox === "unconfigured") attn.push(h("div", { class: "list-item small err" }, "The sandbox is not configured."));
+  put($("ov-attention"), attn.length ? attn : h("div", { class: "empty" }, "Nothing needs you right now."));
+  Shell.badge("autonomy", au ? au.checkpoints.length : 0, "warn");
+  Shell.badge("citations", cit ? cit.length : 0, blocking ? "bad" : "warn");
+  Shell.badge("epochs", q.running ? "live" : (q.queued ? q.queued : 0), q.running ? "ok" : "");
+  Shell.badge("execution", ex && ex.workers.length ? `${online}/${ex.workers.length}` : 0, online ? "ok" : "warn");
+}
+
+// ------------------------------------------------------------------ lab
+
+function renderLab(s) {
+  const lab = s.lab || { tiers: {}, agents: Object.fromEntries(Object.entries(s.routing || {}).map(([r, m]) => [r, { model: m }])) };
+  const tiers = Object.entries(lab.tiers);
+  put($("lab-tiers"), tiers.length ? tiers.map(([name, t]) => h("tr", {},
+    h("td", {}, h("div", { class: "strong" }, name), t.description ? h("div", { class: "small muted" }, t.description) : null),
+    h("td", { class: "mono" }, t.model), h("td", { class: "mono muted" }, t.fallback || "—")))
+    : h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No tiers reported by this service")));
+  const agents = Object.entries(lab.agents);
+  put($("lab-agents"), agents.length ? agents.map(([role, a]) => h("tr", {},
+    h("td", { class: "strong" }, role), h("td", {}, a.tier ? h("span", { class: "chip" }, a.tier) : "—"),
+    h("td", { class: "mono" }, a.model), h("td", { class: "num mono" }, a.max_tokens ? a.max_tokens.toLocaleString() : "—")))
+    : h("tr", {}, h("td", { colspan: 4, class: "empty" }, "No agents")));
+  put($("lab-meta"), kvRows([
+    ["Providers", s.providers.join(", ") || "none"], ["Prompt version", "v" + s.prompt_version],
+    ["Revision", h("span", { class: "mono", title: s.git_rev }, rev(s.git_rev))],
+    ["Prices", s.prices_confirmed ? "confirmed" : "not confirmed"],
+    ["Agent rooms", h("a", { href: "/chat" }, "Start one under Conversations")]]));
+}
+
+function renderPresets() {
+  put($("lab-presets"), presets.length ? presets.map((p) => h("div", { class: "list-item" },
+    h("div", { class: "small" }, h("b", {}, p.title || p.name), " ", h("span", { class: "chip" }, p.corpus),
+      p.suggested_epoch_usd ? h("span", { class: "muted" }, ` · suggested ${money(p.suggested_epoch_usd)}`) : null),
+    h("div", { class: "small muted" }, short(p.phenomenon, 180)))) : h("div", { class: "empty" }, "No presets in config/epochs"));
+}
+
+// ------------------------------------------------------------------ live and epochs
 
 function eventLine(e) {
   const p = e.payload || {};
@@ -351,22 +554,34 @@ function eventLine(e) {
 }
 
 function renderLive(state) {
-  $("live-head").textContent = state.running ? `Running ${state.running}` : (state.paused ? "Queue paused" : "Idle");
+  seen.live = state;
+  const head = state.running ? `Running ${state.running}` : (state.paused ? "Queue paused" : "Idle");
+  $("live-head").textContent = head;
+  $("ov-live-head").textContent = head;
   const events = state.events.slice().reverse();
-  $("events").replaceChildren(...(events.length ? events.map(eventLine) : [h("div", { class: "empty" }, "No events yet")]));
+  put($("events"), events.length ? events.map(eventLine) : h("div", { class: "empty" }, "No events yet"));
+  put($("ov-live"), events.length ? h("div", { class: "events", style: "max-height:300px" }, events.slice(0, 6).map(eventLine))
+    : h("div", { class: "empty" }, state.running ? "Waiting for the first event" : "Nothing running. Queue an epoch under Epochs."));
 }
 
+const outcomeChip = (e) => h("span", { class: "chip " + outcomeClass(e.outcome) }, e.outcome || "running");
+const checksChip = (e) => (e.failed_checks ? h("span", { class: "chip bad" }, e.failed_checks + " failed") : h("span", { class: "chip ok" }, "all pass"));
+
 function renderEpochs(list) {
-  $("epochs").replaceChildren(...(list.length ? list.map((e) => h("tr", {
+  seen.epochs = list;
+  const row = (e, full) => h("tr", {
       class: e.epoch_id === selected ? "sel" : "", onclick: () => openEpoch(e.epoch_id), tabindex: 0,
       onkeydown: (ev) => { if (ev.key === "Enter") openEpoch(e.epoch_id); } },
     h("td", { class: "mono" }, e.epoch_id),
-    h("td", {}, e.corpus),
-    h("td", { title: e.phenomenon }, short(e.phenomenon, 70)),
-    h("td", {}, h("span", { class: "chip " + outcomeClass(e.outcome) }, e.outcome || "running")),
-    h("td", {}, e.failed_checks ? h("span", { class: "chip bad" }, e.failed_checks + " failed") : h("span", { class: "chip ok" }, "all pass")),
-    h("td", { class: "mono" }, money(e.cost_usd)),
-  )) : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "No epochs yet"))]));
+    full ? h("td", {}, e.corpus) : null,
+    h("td", { title: e.phenomenon, class: "phen" }, short(e.phenomenon, full ? 70 : 54)),
+    h("td", {}, outcomeChip(e)),
+    h("td", {}, checksChip(e)),
+    full ? h("td", { class: "small" }, h("span", { class: "mono", title: e.git_rev }, rev(e.git_rev)), h("span", { class: "muted" }, ` · prompts v${e.prompt_version}`)) : null,
+    full ? h("td", { class: "small muted" }, e.started_at ? new Date(e.started_at).toLocaleString() : "—") : null,
+    h("td", { class: "mono num" }, money(e.cost_usd)));
+  put($("epochs"), list.length ? list.map((e) => row(e, true)) : h("tr", {}, h("td", { colspan: 8, class: "empty" }, "No epochs yet")));
+  put($("ov-epochs"), list.length ? list.slice(0, 6).map((e) => row(e, false)) : h("tr", {}, h("td", { colspan: 5, class: "empty" }, "No epochs yet")));
 }
 
 function hitCard(hit) {
@@ -382,7 +597,7 @@ function kv(obj) {
   const entries = Object.entries(obj || {});
   if (!entries.length) return h("div", { class: "empty small" }, "none");
   return h("table", {}, h("tbody", {}, entries.map(([k, v]) => h("tr", {}, h("td", { class: "mono" }, k),
-    h("td", { class: "mono" }, v === null ? "null" : String(v))))));
+    h("td", { class: "mono" }, v === null ? "—" : String(v))))));
 }
 
 function list(items, empty = "none") {
@@ -391,25 +606,27 @@ function list(items, empty = "none") {
 
 async function openEpoch(id) {
   selected = id;
+  history.replaceState(null, "", "#epoch=" + encodeURIComponent(id));
+  Shell.route();
   const [r, trace] = await Promise.all([api(`/epochs/${encodeURIComponent(id)}`), api(`/epochs/${encodeURIComponent(id)}/trace`).catch(() => [])]);
   const card = r.card, path = r.path, model = r.model, pack = r.pack;
   $("detail-wrap").classList.remove("hidden");
-  $("detail").replaceChildren(
-    h("div", { class: "row small" },
-      h("span", {}, h("b", { class: "mono" }, r.epoch_id)),
+  put($("detail"),
+    h("div", { class: "chips" },
+      h("b", { class: "mono" }, r.epoch_id),
       h("span", { class: "chip " + outcomeClass(r.outcome) }, r.outcome || "running"),
-      h("span", { class: "chip mono" }, "rev " + r.git_rev.slice(0, 8)),
+      h("span", { class: "chip mono" }, "rev " + rev(r.git_rev)),
       h("span", { class: "chip" }, "prompts v" + r.prompt_version),
       h("span", { class: "chip" }, r.spec.corpus)),
     h("p", {}, r.spec.phenomenon),
     r.error ? h("pre", { style: "border-color:var(--bad)" }, r.error) : null,
-    h("h3", { class: "small muted" }, "Checks (computed by the runner)"),
-    h("div", { class: "row", style: "flex-wrap:wrap;justify-content:flex-start" },
-      (r.checks || []).map((c) => h("span", { class: "chip " + (c.passed ? "ok" : "bad"), title: c.detail, style: "flex:0 0 auto" },
+    h("h4", {}, "Checks (computed by the runner)"),
+    h("div", { class: "chips" },
+      (r.checks || []).map((c) => h("span", { class: "chip " + (c.passed ? "ok" : "bad"), title: c.detail },
         `${c.passed ? "✓" : "✗"} ${c.name}`))),
     h("details", { open: true }, h("summary", {}, "Mechanism card"),
       card ? h("div", {},
-        h("div", { class: "row small" }, h("span", { class: "chip " + (card.refused ? "warn" : "ok") }, card.refused ? "refused" : "mechanism"),
+        h("div", { class: "chips" }, h("span", { class: "chip " + (card.refused ? "warn" : "ok") }, card.refused ? "refused" : "mechanism"),
           h("span", { class: "chip" }, "confidence " + card.confidence)),
         h("p", {}, card.statement),
         h("div", { class: "grid2" },
@@ -437,7 +654,7 @@ async function openEpoch(id) {
         : h("div", { class: "empty" }, "no pack")),
     h("details", {}, h("summary", {}, "Model run"),
       model ? h("div", {},
-        h("div", { class: "row small" }, h("span", { class: "chip " + (model.matched ? "ok" : "bad") }, model.matched ? "matched" : "not matched"),
+        h("div", { class: "chips" }, h("span", { class: "chip " + (model.matched ? "ok" : "bad") }, model.matched ? "matched" : "not matched"),
           h("span", { class: "chip" }, model.library || "—"), h("span", { class: "mono small" }, model.notebook || "")),
         h("div", { class: "grid2" }, h("div", {}, h("div", { class: "small muted" }, "Predicted"), kv(model.predicted)),
           h("div", {}, h("div", { class: "small muted" }, "Observed"), kv(model.observed))),
@@ -465,8 +682,8 @@ async function openEpoch(id) {
             h("span", { class: "chip " + ({ verified: "ok", failed: "bad", unverified: "warn", refused: "" })[c.status] }, c.status),
             " ", h("span", { class: "mono" }, c.claim_id), " · ", c.made_by, c.verified_by ? " · " + c.verified_by : ""),
           h("div", { class: "small" }, c.text),
-          h("div", { class: "row small", style: "flex-wrap:wrap;justify-content:flex-start" },
-            c.checks.map((k) => h("span", { class: "chip " + ({ passed: "ok", failed: "bad", not_run: "warn" })[k.state], title: k.detail, style: "flex:0 0 auto" },
+          h("div", { class: "chips" },
+            c.checks.map((k) => h("span", { class: "chip " + ({ passed: "ok", failed: "bad", not_run: "warn" })[k.state], title: k.detail },
               `${k.name}${k.required ? "" : " (info)"}`))))),
         h("div", { class: "small muted", style: "margin-top:8px" }, "Not tested"), list(r.ledger.not_tested))
         : h("div", { class: "empty" }, "no claim ledger")),
@@ -477,8 +694,11 @@ async function openEpoch(id) {
         t.reasoning ? h("div", {}, h("div", { class: "small muted" }, `Reasoning (${t.reasoning_kind}, as returned by the provider)`), h("pre", {}, t.reasoning)) : null,
         h("div", { class: "small muted" }, "Output"), h("pre", {}, t.output))) : h("div", { class: "empty small" }, "trace not available")),
   );
+  $("detail-wrap").scrollIntoView({ block: "start" });
   refreshEpochs();
 }
+
+// ------------------------------------------------------------------ execution and autonomy
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
 const ago = (iso) => { if (!iso) return "never"; const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
@@ -491,7 +711,7 @@ function fillTargets(sel, v, first) {
   const online = Object.fromEntries(v.workers.map((w) => [w.name, w.online]));
   const opts = v.targets.map((t) => h("option", { value: t },
     t === "cloud" ? "cloud (DigitalOcean)" : `${t} · ${online[t] ? "online" : "offline"}`));
-  sel.replaceChildren(...(first ? [h("option", { value: "" }, `Default (${v.default_target})`)] : []), ...opts);
+  put(sel, ...(first ? [h("option", { value: "" }, `Default (${v.default_target})`)] : []), ...opts);
   sel.value = v.targets.includes(keep) || (first && keep === "") ? keep : (first ? "" : "cloud");
 }
 
@@ -499,29 +719,31 @@ function workerRow(w) {
   const b = w.heartbeat || {}, st = b.stats || {};
   const state = w.revoked ? "revoked" : (w.online ? "online" : "offline");
   return h("div", { class: "hit" },
-    h("div", { class: "row small", style: "justify-content:flex-start" },
-      h("b", { style: "flex:0 0 auto" }, w.name),
-      h("span", { class: "chip " + (w.revoked ? "bad" : w.online ? "ok" : "warn"), style: "flex:0 0 auto" }, state),
-      b.running ? h("span", { class: "chip ok mono", style: "flex:0 0 auto" }, "running " + b.running) : null),
-    h("div", { class: "small muted" }, `last heartbeat ${ago(w.last_heartbeat)}` +
+    h("div", { class: "chips" },
+      h("b", {}, w.name),
+      h("span", { class: "chip " + (w.revoked ? "bad" : w.online ? "ok" : "warn") }, state),
+      b.running ? h("span", { class: "chip ok mono" }, "running " + b.running) : null),
+    h("div", { class: "small muted", style: "margin-top:4px" }, `last heartbeat ${ago(w.last_heartbeat)}` +
       (b.platform ? ` · ${b.platform}` : "")),
     w.heartbeat ? h("div", { class: "small mono" },
       `CPU ${st.cpu_percent ?? "?"}% (load ${st.load_1m ?? "?"}, ${st.cpu_count ?? "?"} cores) · RAM ${gb(st.ram_used_mb)}/${gb(st.ram_total_mb)} GB`) : null,
     w.heartbeat ? h("div", { class: "small muted" }, `sandbox ${b.sandbox || "-"} · Lean ${b.lean ? "yes" : "no"} · rev `,
       h("span", { class: "mono" }, (b.git_rev || "").slice(0, 8))) : null,
-    w.revoked ? null : h("button", { class: "danger", style: "margin-top:6px", onclick: () => revokeWorker(w) }, "Revoke"));
+    w.revoked ? null : h("button", { class: "danger-soft small", style: "margin-top:8px", onclick: () => revokeWorker(w) }, "Revoke"));
 }
 
 function renderExecution(v) {
+  seen.execution = v;
   fillTargets($("exec-target"), v, false);
   fillTargets($("epoch-target"), v, true);
   $("exec-fallback").checked = v.fallback_to_cloud;
-  $("workers").replaceChildren(...(v.workers.length ? v.workers.map(workerRow)
-    : [h("div", { class: "empty small" }, "No workers. Make a registration code, then run scripts/setup-mac-worker.sh on the machine.")]));
+  put($("workers"), v.workers.length ? v.workers.map(workerRow)
+    : h("div", { class: "empty small" }, "No workers. Make a registration code, then run scripts/setup-mac-worker.sh on the machine."));
   const active = v.jobs.filter((j) => j.status === "queued" || j.status === "leased");
   $("exec-jobs").textContent = active.length
     ? active.map((j) => `${j.id} ${j.status} on ${j.target}` + (j.attempts > 1 ? ` (attempt ${j.attempts})` : "")).join(" · ")
-    : "";
+    : "None";
+  renderOverview();
 }
 
 async function refreshExecution() { try { renderExecution(await api("/execution")); } catch (e) { /* older service */ } }
@@ -533,38 +755,39 @@ async function revokeWorker(w) {
 }
 
 function renderAutonomy(a) {
+  seen.autonomy = a;
   const c = a.control, s = a.scheduler || {};
-  const state = c.killed ? "killed" : (c.paused ? "paused" : (s.state || "scheduler not running"));
-  const cls = c.killed ? "bad" : (c.paused || !s.state ? "warn" : (state === "running" ? "ok" : "warn"));
+  const { state, tone: cls } = autonomyState(a);
   const am = s.automerge || {};
-  $("auto").replaceChildren(
-    h("div", { class: "row small", style: "justify-content:flex-start;flex-wrap:wrap" },
-      h("span", { class: "chip " + cls, style: "flex:0 0 auto" }, state),
-      h("span", { class: "chip " + (am.active ? "ok" : "warn"), style: "flex:0 0 auto",
+  put($("auto"),
+    h("div", { class: "chips" },
+      h("span", { class: "chip " + cls }, state),
+      h("span", { class: "chip " + (am.active ? "ok" : "warn"),
         title: `config: ${am.config ? "on" : "off"} · GitHub token: ${am.token ? "yes" : "no"}` },
         am.active ? "auto-merge on" : "auto-merge off"),
-      s.consecutive_rollbacks ? h("span", { class: "chip bad", style: "flex:0 0 auto" }, `${s.consecutive_rollbacks} rollbacks in a row`) : null),
-    c.reason ? h("div", { class: "small muted" }, c.reason) : null,
-    h("div", { class: "small muted", style: "margin-top:6px" },
+      s.consecutive_rollbacks ? h("span", { class: "chip bad" }, `${s.consecutive_rollbacks} rollbacks in a row`) : null),
+    c.reason ? h("div", { class: "small muted", style: "margin-top:8px" }, c.reason) : null,
+    h("div", { class: "small muted", style: "margin-top:8px" },
       s.at ? `Last tick ${when(s.at)} · next epoch due ${when(s.next_epoch_due)}` : "No scheduler status yet (is research-scheduler running?)"),
     s.schedule ? h("div", { class: "small muted" }, `Epoch every ${s.schedule.research_every_hours} h · dev cycle ` +
       (s.schedule.dev_cycle_after_epoch ? "after each epoch" : "off") +
-      (s.schedule.nightly_eval_hour !== null ? ` · nightly eval at ${s.schedule.nightly_eval_hour}:00` : "")) : null,
-    s.last_error ? h("div", { class: "small", style: "color:var(--bad)" }, s.last_error) : null,
-    ...(s.open_prs || []).map((p) => h("div", { class: "small" }, p.revert ? "Revert PR " : "Self-dev PR ",
+      (s.schedule.nightly_eval_hour !== null && s.schedule.nightly_eval_hour !== undefined ? ` · nightly eval at ${s.schedule.nightly_eval_hour}:00` : "")) : null,
+    s.last_error ? h("div", { class: "small err", style: "margin-top:6px" }, s.last_error) : null,
+    (s.open_prs || []).map((p) => h("div", { class: "small", style: "margin-top:4px" }, p.revert ? "Revert PR " : "Self-dev PR ",
       h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, "#" + p.number), " ", short(p.title, 70))),
-    ...(s.unverified_merges || []).map((m) => h("div", { class: "small" }, `Merged #${m.number} `,
+    (s.unverified_merges || []).map((m) => h("div", { class: "small" }, `Merged #${m.number} `,
       h("span", { class: "mono" }, m.merge_sha.slice(0, 10)), m.deployed_at ? " · deployed, waiting for the next epoch" : " · waiting for deploy")),
-    ...(s.notes || []).map((n) => h("div", { class: "small muted" }, n)),
+    (s.notes || []).map((n) => h("div", { class: "small muted" }, n)),
   );
-  $("auto-checkpoints").replaceChildren(...(a.checkpoints.length ? a.checkpoints.map((cp) => h("div", { class: "hit" },
-    h("div", { class: "small" }, h("span", { class: "chip warn" }, cp.kind), " ", when(cp.created_at)),
-    h("div", { class: "small", style: "margin:4px 0" }, cp.detail),
-    h("button", { class: "secondary", onclick: () => resolveCheckpoint(cp) }, "Resolve"))) :
-    [h("div", { class: "empty small" }, "None open")]));
+  put($("auto-checkpoints"), a.checkpoints.length ? a.checkpoints.map((cp) => h("div", { class: "hit" },
+    h("div", { class: "small" }, h("span", { class: "chip warn" }, cp.kind), " ", h("span", { class: "muted" }, when(cp.created_at))),
+    h("div", { class: "small", style: "margin:6px 0" }, cp.detail),
+    h("button", { class: "secondary small", onclick: () => resolveCheckpoint(cp) }, "Resolve")))
+    : h("div", { class: "empty small" }, "None open"));
   const sel = $("digest-day"), keep = sel.value;
-  sel.replaceChildren(...a.digest_days.map((d) => h("option", { value: d }, d)));
+  put(sel, a.digest_days.map((d) => h("option", { value: d }, d)));
   if (keep && a.digest_days.includes(keep)) sel.value = keep;
+  renderOverview();
 }
 
 async function resolveCheckpoint(cp) {
@@ -582,13 +805,15 @@ async function refreshStatus() {
 }
 async function refreshEpochs() { try { renderEpochs(await api("/epochs?limit=50")); } catch (e) { /* shown elsewhere */ } }
 
+// ------------------------------------------------------------------ discovery and citations
+
 function renderDiscovery(d) {
   const runs = d.runs || [];
   $("disc-head").textContent = runs.length
     ? `Last run: "${short(runs[0].query, 60)}" · ${runs[0].status} · ${runs[0].added} added, ${runs[0].skipped} skipped` +
       (runs[0].detail ? " · " + short(runs[0].detail, 120) : "")
     : "No discovery runs yet. Agents call discover_literature; the CLI is research-discover.";
-  $("discovery").replaceChildren(...(d.docs.length ? d.docs.map((x) => h("tr", {},
+  put($("discovery"), d.docs.length ? d.docs.map((x) => h("tr", {},
     h("td", { class: "mono small" }, new Date(x.fetched_at).toLocaleString()),
     h("td", {}, x.namespace),
     h("td", { title: x.source_key }, x.url && /^https:\/\//.test(x.url)
@@ -598,16 +823,17 @@ function renderDiscovery(d) {
     h("td", {}, h("span", { class: "chip " + (x.modality === "chunk" ? "ok" : "") }, x.license || "unknown")),
     h("td", { class: "mono" }, `${x.rows} ${x.modality}`),
     h("td", { class: "small mono" }, x.requested_by),
-  )) : [h("tr", {}, h("td", { colspan: 7, class: "empty" }, "Nothing added yet"))]));
+  )) : h("tr", {}, h("td", { colspan: 7, class: "empty" }, "Nothing added yet")));
 }
 async function refreshDiscovery() { try { renderDiscovery(await api("/discovery?limit=30")); } catch (e) { /* not configured */ } }
 
 function renderCitations(rows) {
+  seen.citations = rows;
   const blocking = rows.filter((r) => r.blocking).length;
   $("cit-head").textContent = rows.length
     ? `${rows.length} flagged claims, ${blocking} blocking. A blocking issue keeps an epoch from counting.`
     : "No flagged claims. The citation agent checks every handoff, room batch, and finished epoch.";
-  $("citations").replaceChildren(...(rows.length ? rows.map((r) => h("tr", {},
+  put($("citations"), rows.length ? rows.map((r) => h("tr", {},
     h("td", { class: "mono small" }, new Date(r.created_at).toLocaleString()),
     h("td", { class: "small mono", title: r.artifact_key }, r.epoch_id
       ? h("a", { href: "#", onclick: (e) => { e.preventDefault(); openEpoch(r.epoch_id); } }, short(r.artifact_key, 40))
@@ -615,15 +841,23 @@ function renderCitations(rows) {
     h("td", { title: r.text }, h("span", { class: "small muted" }, r.claim_id + " "), short(r.text, 140)),
     h("td", { class: "small mono" }, r.citations.length ? short(r.citations.join(", "), 60) : "none"),
     h("td", {}, r.support ? h("span", { class: "chip " + (r.support === "supports" ? "ok" : r.support === "partial" ? "warn" : "bad") }, r.support) : "-"),
-    h("td", {}, ...r.codes.map((c) => h("span", { class: "chip " + (r.blocking ? "bad" : "warn") }, c))),
-  )) : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Nothing flagged"))]));
+    h("td", {}, h("div", { class: "chips" }, r.codes.map((c) => h("span", { class: "chip " + (r.blocking ? "bad" : "warn") }, c)))),
+  )) : h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Nothing flagged")));
+  renderOverview();
 }
 async function refreshCitations() { try { renderCitations(await api("/citations/flagged?limit=60")); } catch (e) { /* not configured */ } }
 
 async function loadPresets() {
   try { presets = await api("/epoch-configs"); } catch (e) { presets = []; }
   const sel = $("preset");
-  sel.replaceChildren(h("option", { value: "" }, "Custom"), ...presets.map((p, i) => h("option", { value: String(i) }, p.name)));
+  put(sel, h("option", { value: "" }, "Custom"), presets.map((p, i) => h("option", { value: String(i) }, p.name)));
+  renderPresets();
+}
+
+function renderThemeSeg() {
+  const cur = Shell.theme();
+  put($("theme-seg"), ["auto", "light", "dark"].map((t) => h("button", { type: "button", class: t === cur ? "on" : "",
+    "aria-pressed": t === cur ? "true" : "false", onclick: () => Shell.setTheme(t) }, t[0].toUpperCase() + t.slice(1))));
 }
 
 function wire() {
@@ -635,6 +869,9 @@ function wire() {
   };
   $("token").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect").click(); });
   $("logout").onclick = logout;
+  $("logout-2").onclick = logout;
+  renderThemeSeg();
+  Shell.onTheme(renderThemeSeg);
   $("preset").onchange = () => {
     const p = presets[Number($("preset").value)];
     if (p) { $("corpus").value = p.corpus; $("phenomenon").value = p.phenomenon; }
@@ -698,12 +935,12 @@ function wire() {
     const mod = $("s-modality").value;
     const body = { corpus: $("s-corpus").value, query: q, k: 12, visual: $("s-visual").checked,
                    filters: mod ? { modality: mod.split(",") } : {} };
-    $("s-results").replaceChildren(h("div", { class: "small muted" }, "Searching…"));
+    put($("s-results"), h("div", { class: "small muted" }, "Searching…"));
     try {
       const r = await api("/search", { method: "POST", body: JSON.stringify(body) });
-      $("s-results").replaceChildren(h("div", { class: "small muted" }, `${r.hits.length} hits in ${r.took_ms.toFixed(0)} ms · ${r.namespace}` +
-        (r.vector_leg ? "" : " · BM25 only (no embedder)")), ...r.hits.map(hitCard));
-    } catch (e) { $("s-results").replaceChildren(h("div", { class: "small", style: "color:var(--bad)" }, e.message)); }
+      put($("s-results"), h("div", { class: "small muted", style: "margin-bottom:8px" }, `${r.hits.length} hits in ${r.took_ms.toFixed(0)} ms · ${r.namespace}` +
+        (r.vector_leg ? "" : " · BM25 only (no embedder)")), r.hits.map(hitCard));
+    } catch (e) { put($("s-results"), h("div", { class: "small err" }, e.message)); }
   };
   $("s-query").addEventListener("keydown", (e) => { if (e.key === "Enter") $("s-go").click(); });
 }
@@ -727,6 +964,7 @@ async function boot() {
   if (!sessionStorage.getItem(TOKEN_KEY)) { logout(); return; }
   try { renderStatus(await api("/status")); } catch (e) { toast("Could not connect: " + e.message, true); return; }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  Shell.route();
   timers.forEach(clearInterval);
   refreshStatus(); refreshEpochs(); refreshDiscovery(); refreshCitations(); refreshExecution(); loadPresets();
   const m = /^#epoch=([\w-]+)$/.exec(location.hash);

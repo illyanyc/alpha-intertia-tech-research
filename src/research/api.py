@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
@@ -50,6 +50,7 @@ DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard" / "index.html"
 CHAT_DASHBOARD = DASHBOARD.with_name("chat.html")
 LIBRARY_DASHBOARD = DASHBOARD.with_name("library.html")
 GRAPH_DASHBOARD = DASHBOARD.with_name("graph.html")
+UI_ASSETS = {"ui.css": "text/css; charset=utf-8", "shell.js": "text/javascript; charset=utf-8"}
 GITHUB_REPO = os.environ.get("RESEARCH_GITHUB_REPO", "illyanyc/alpha-intertia-tech-research")
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -297,6 +298,13 @@ def create_app(
             "Cache-Control": "no-store",
         })
 
+    @app.get("/ui/{name}", response_class=Response)
+    async def dashboard_asset(name: str) -> Response:
+        if name not in UI_ASSETS:
+            raise HTTPException(404, "not found")
+        return Response(DASHBOARD.with_name(name).read_text(), media_type=UI_ASSETS[name], headers={
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
     @app.get("/", response_class=HTMLResponse)
     async def dashboard() -> HTMLResponse:
         return page(DASHBOARD)
@@ -329,6 +337,11 @@ def create_app(
             "sandbox": rt.sandbox_mode,
             "providers": sorted(rt.models.providers),
             "routing": {role: r.model for role, r in rt.models.routing.agents.items()},
+            "lab": {
+                "tiers": {name: t.model_dump() for name, t in rt.models.routing.tiers.items()},
+                "agents": {role: {"tier": r.tier, "model": r.model, "max_tokens": r.max_tokens}
+                           for role, r in rt.models.routing.agents.items()},
+            },
             "caps": rt.ledger.caps.model_dump(),
             "prices_confirmed": rt.ledger.prices.confirmed,
             "spend": await rt.ledger.totals(),
