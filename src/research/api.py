@@ -26,6 +26,7 @@ from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
 from research.epoch_configs import ConfigPreset, presets
 from research.library import LibraryClient, StoreLibraryClient, library_router
+from research.login import CODE_TTL_S, SESSION_TTL_S, LoginBroker
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
 from research.queue import EpochManager, QueueState
 from research.runtime import Runtime, build_runtime
@@ -55,6 +56,20 @@ class WarmRequest(BaseModel):
 
 class WarmResponse(BaseModel):
     namespaces: list[str]
+
+
+class LoginCode(BaseModel):
+    code: str
+    expires_in_s: float
+
+
+class LoginExchange(BaseModel):
+    code: str = Field(min_length=20, max_length=200)
+
+
+class LoginSession(BaseModel):
+    token: str
+    expires_in_s: float
 
 
 class ReviewCompleteRequest(BaseModel):
@@ -154,6 +169,7 @@ def create_app(
                 await rt.close()
 
     app = FastAPI(title="research", version="0.1.0", lifespan=lifespan)
+    logins = LoginBroker()
 
     def get_store(request: Request) -> Store:
         return request.app.state.store
@@ -165,6 +181,12 @@ def create_app(
         return rt
 
     def require_token(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
+        """The long-lived API token, or a browser session from the one-click login."""
+        if authorization and authorization.startswith("Bearer ") and logins.valid_session(authorization[7:]):
+            return
+        _check_bearer(request.app.state.settings.api_token, authorization, "RESEARCH_API_TOKEN")
+
+    def require_api_token(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
         _check_bearer(request.app.state.settings.api_token, authorization, "RESEARCH_API_TOKEN")
 
     def require_reviewer(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
@@ -187,6 +209,18 @@ def create_app(
     ManagerDep = Annotated[EpochManager, Depends(get_manager)]
     AutonomyDep = Annotated[AutonomyStore, Depends(get_autonomy)]
     auth = [Depends(require_token)]
+
+    @app.post("/auth/login-code", dependencies=[Depends(require_api_token)])
+    async def login_code() -> LoginCode:
+        """For `research-dashboard`: a one-time code the browser receives in the URL fragment."""
+        return LoginCode(code=logins.issue_code(), expires_in_s=CODE_TTL_S)
+
+    @app.post("/auth/exchange")
+    async def login_exchange(body: LoginExchange) -> LoginSession:
+        session = logins.exchange(body.code)
+        if session is None:
+            raise HTTPException(401, "login code is invalid, used, or expired; run research-dashboard again")
+        return LoginSession(token=session, expires_in_s=SESSION_TTL_S)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, object]:

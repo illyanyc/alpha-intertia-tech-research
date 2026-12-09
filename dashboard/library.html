@@ -86,7 +86,8 @@
 <section id="login" class="hidden" aria-labelledby="login-title">
   <h2 id="login-title">Connect</h2>
   <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
-    tab's session storage only.</p>
+    tab's session storage only.
+    Or run <span class="mono">research-dashboard</span> on the server to open this page signed in.</p>
   <input id="token" type="password" autocomplete="off" aria-label="Token" style="width:100%">
   <div class="row" style="margin-top:10px"><button id="connect">Connect</button></div>
 </section>
@@ -499,7 +500,21 @@ function wire() {
 }
 
 let timers = [];
+// One-click sign-in: research-dashboard opens this page with a one-time code in the fragment.
+async function redeemLogin() {
+  const m = /^#login=([\w-]{20,200})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const res = await fetch("/auth/exchange", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: m[1] }) });
+    if (res.ok) sessionStorage.setItem(TOKEN_KEY, (await res.json()).token);
+    else toast("That sign-in link has expired or was already used. Run research-dashboard again.", true);
+  } catch (e) { toast("Sign-in failed: " + e.message, true); }
+}
+
 async function boot() {
+  await redeemLogin();
   if (!sessionStorage.getItem(TOKEN_KEY)) { logout(); return; }
   let health;
   try { await api("/ingest/jobs"); health = await (await fetch("/healthz")).json(); }
