@@ -218,8 +218,13 @@ class SpendLedger:
         return int(count)
 
     async def start_epoch(self, epoch_id: str) -> None:
+        """Count a new epoch against the daily caps. Starting the same id again (a worker's retry, or a
+        fallback to cloud) is not a new epoch: what it already spent stays on it."""
         self.check_confirmed()
         async with self._lock:
+            cur = await self.db.execute("SELECT 1 FROM epochs WHERE epoch_id = ?", (epoch_id,))
+            if await cur.fetchone() is not None:
+                return
             if await self.epochs_today() >= self.caps.epochs_per_day:
                 raise EpochCapReached(f"{self.caps.epochs_per_day} epochs already started today")
             if await self._sum("day", self._today().isoformat()) >= self.caps.day_usd:

@@ -81,6 +81,8 @@ class EpochSpec(BaseModel):
     phenomenon: str = Field(min_length=3, max_length=4000)
     epoch_id: str | None = None
     config_name: str | None = None
+    # Where the epoch runs: "cloud" (this process) or a registered worker's name. None: the dashboard default.
+    target: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
 class UsageLine(BaseModel):

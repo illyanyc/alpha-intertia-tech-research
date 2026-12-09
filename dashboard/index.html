@@ -112,6 +112,22 @@
       <div id="spend"></div>
     </section>
 
+    <section aria-labelledby="h-exec">
+      <h2 id="h-exec">Execution</h2>
+      <label for="exec-target">Run next epoch on</label>
+      <select id="exec-target"></select>
+      <label class="small" style="display:flex;gap:6px;align-items:center">
+        <input id="exec-fallback" type="checkbox" style="width:auto"> Fall back to cloud when the worker is offline</label>
+      <h3 class="small muted" style="margin:12px 0 4px">Workers</h3>
+      <div id="workers"></div>
+      <div id="exec-jobs" class="small muted" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:10px">
+        <input id="reg-name" placeholder="worker name, e.g. mac-mini" aria-label="Worker name">
+        <button class="secondary" id="reg-code" title="One-time code for scripts/setup-mac-worker.sh, valid 15 minutes">Registration code</button>
+      </div>
+      <pre id="reg-out" class="hidden"></pre>
+    </section>
+
     <section aria-labelledby="h-auto">
       <h2 id="h-auto">Autonomy</h2>
       <div id="auto"></div>
@@ -135,6 +151,8 @@
       <select id="corpus"></select>
       <label for="phenomenon">Phenomenon</label>
       <textarea id="phenomenon" placeholder="One phenomenon, in plain language"></textarea>
+      <label for="epoch-target">Run on</label>
+      <select id="epoch-target"><option value="">Default</option></select>
       <div class="row" style="margin-top:10px">
         <button id="start">Queue epoch</button>
       </div>
@@ -286,7 +304,7 @@ function renderStatus(s) {
     h("span", { class: "chip " + (s.caps.confirmed && s.prices_confirmed ? "ok" : "bad") },
       s.caps.confirmed && s.prices_confirmed ? "caps confirmed" : "caps/prices not confirmed"),
     h("span", { class: "chip " + (q.paused ? "warn" : "ok") }, q.paused ? "queue paused" : "queue running"),
-    q.running ? h("span", { class: "chip ok mono" }, "running " + q.running) : null,
+    q.running ? h("span", { class: "chip ok mono" }, "running " + q.running + (q.running_target ? " on " + q.running_target : "")) : null,
     q.queued ? h("span", { class: "chip" }, q.queued + " queued") : null,
   );
   $("pulls").href = s.github.pulls;
@@ -318,13 +336,18 @@ function eventLine(e) {
     body = h("div", { class: "small" }, "stage ", h("b", {}, p.stage), " written");
   } else if (e.kind === "finished") {
     body = h("div", { class: "small" }, "finished: ", h("b", {}, p.outcome), p.error ? " · " + short(p.error, 160) : "");
+  } else if (e.kind === "dispatched" || e.kind === "fallback" || e.kind === "cancel_requested") {
+    body = h("div", { class: "small" }, e.kind === "dispatched" ? "sent to " + p.target
+      : e.kind === "fallback" ? `fell back to cloud from ${p.from}: ${p.reason}` : "cancel sent to " + p.target);
+  } else if (e.kind === "log") {
+    body = h("div", { class: "small mono" }, `${p.worker || ""} ${p.level} ${p.logger}: ${short(p.message, 300)}`);
   } else if (e.kind === "rejected") {
     body = h("div", { class: "small" }, "not started: " + p.error);
   } else {
     body = h("div", { class: "small" }, e.kind, " ", short(p.phenomenon || "", 120));
   }
   return h("div", { class: `event ${e.kind} ${p.outcome === "error" ? "error" : ""}` },
-    h("div", { class: "small muted mono" }, `${time} · ${e.epoch_id}`), body);
+    h("div", { class: "small muted mono" }, `${time} · ${e.epoch_id}` + (p.worker ? ` · ${p.worker}` : "")), body);
 }
 
 function renderLive(state) {
@@ -458,6 +481,56 @@ async function openEpoch(id) {
 }
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
+const ago = (iso) => { if (!iso) return "never"; const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : when(iso); };
+const gb = (mb) => (mb === null || mb === undefined ? "?" : (mb / 1024).toFixed(1));
+
+function fillTargets(sel, v, first) {
+  if (document.activeElement === sel) return;
+  const keep = first ? sel.value : v.default_target;
+  const online = Object.fromEntries(v.workers.map((w) => [w.name, w.online]));
+  const opts = v.targets.map((t) => h("option", { value: t },
+    t === "cloud" ? "cloud (DigitalOcean)" : `${t} · ${online[t] ? "online" : "offline"}`));
+  sel.replaceChildren(...(first ? [h("option", { value: "" }, `Default (${v.default_target})`)] : []), ...opts);
+  sel.value = v.targets.includes(keep) || (first && keep === "") ? keep : (first ? "" : "cloud");
+}
+
+function workerRow(w) {
+  const b = w.heartbeat || {}, st = b.stats || {};
+  const state = w.revoked ? "revoked" : (w.online ? "online" : "offline");
+  return h("div", { class: "hit" },
+    h("div", { class: "row small", style: "justify-content:flex-start" },
+      h("b", { style: "flex:0 0 auto" }, w.name),
+      h("span", { class: "chip " + (w.revoked ? "bad" : w.online ? "ok" : "warn"), style: "flex:0 0 auto" }, state),
+      b.running ? h("span", { class: "chip ok mono", style: "flex:0 0 auto" }, "running " + b.running) : null),
+    h("div", { class: "small muted" }, `last heartbeat ${ago(w.last_heartbeat)}` +
+      (b.platform ? ` · ${b.platform}` : "")),
+    w.heartbeat ? h("div", { class: "small mono" },
+      `CPU ${st.cpu_percent ?? "?"}% (load ${st.load_1m ?? "?"}, ${st.cpu_count ?? "?"} cores) · RAM ${gb(st.ram_used_mb)}/${gb(st.ram_total_mb)} GB`) : null,
+    w.heartbeat ? h("div", { class: "small muted" }, `sandbox ${b.sandbox || "-"} · Lean ${b.lean ? "yes" : "no"} · rev `,
+      h("span", { class: "mono" }, (b.git_rev || "").slice(0, 8))) : null,
+    w.revoked ? null : h("button", { class: "danger", style: "margin-top:6px", onclick: () => revokeWorker(w) }, "Revoke"));
+}
+
+function renderExecution(v) {
+  fillTargets($("exec-target"), v, false);
+  fillTargets($("epoch-target"), v, true);
+  $("exec-fallback").checked = v.fallback_to_cloud;
+  $("workers").replaceChildren(...(v.workers.length ? v.workers.map(workerRow)
+    : [h("div", { class: "empty small" }, "No workers. Make a registration code, then run scripts/setup-mac-worker.sh on the machine.")]));
+  const active = v.jobs.filter((j) => j.status === "queued" || j.status === "leased");
+  $("exec-jobs").textContent = active.length
+    ? active.map((j) => `${j.id} ${j.status} on ${j.target}` + (j.attempts > 1 ? ` (attempt ${j.attempts})` : "")).join(" · ")
+    : "";
+}
+
+async function refreshExecution() { try { renderExecution(await api("/execution")); } catch (e) { /* older service */ } }
+
+async function revokeWorker(w) {
+  if (!confirm(`Revoke ${w.name}? Its token stops working now and its running epoch goes back to the queue.`)) return;
+  try { await api(`/workers/${encodeURIComponent(w.id)}/revoke`, { method: "POST" }); toast(`Revoked ${w.name}`); refreshExecution(); }
+  catch (e) { toast("Not revoked: " + e.message, true); }
+}
 
 function renderAutonomy(a) {
   const c = a.control, s = a.scheduler || {};
@@ -572,9 +645,28 @@ function wire() {
     const preset = presets[Number($("preset").value)];
     try {
       const spec = await api("/epochs", { method: "POST", body: JSON.stringify({ corpus: $("corpus").value, phenomenon,
-        config_name: preset && preset.phenomenon === phenomenon ? preset.name : null }) });
+        config_name: preset && preset.phenomenon === phenomenon ? preset.name : null,
+        target: $("epoch-target").value || null }) });
       toast("Queued " + spec.epoch_id); refreshStatus();
     } catch (e) { toast("Not queued: " + e.message, true); }
+  };
+  $("exec-target").onchange = async () => {
+    try { renderExecution(await api("/execution/target", { method: "POST", body: JSON.stringify({ target: $("exec-target").value }) }));
+          toast("Next epochs run on " + $("exec-target").value); }
+    catch (e) { toast("Not changed: " + e.message, true); refreshExecution(); }
+  };
+  $("exec-fallback").onchange = async () => {
+    try { renderExecution(await api("/execution/fallback", { method: "POST", body: JSON.stringify({ enabled: $("exec-fallback").checked }) })); }
+    catch (e) { toast(e.message, true); }
+  };
+  $("reg-code").onclick = async () => {
+    const name = $("reg-name").value.trim().toLowerCase() || null;
+    try {
+      const r = await api("/workers/registration-code", { method: "POST", body: JSON.stringify({ name }) });
+      $("reg-out").textContent = `${r.code}\n\nOne-time, valid ${Math.round(r.expires_in_s / 60)} minutes` +
+        (r.name ? ` for ${r.name}` : "") + ". Paste it when scripts/setup-mac-worker.sh asks.";
+      $("reg-out").classList.remove("hidden");
+    } catch (e) { toast("No code: " + e.message, true); }
   };
   $("pause").onclick = async () => { await api("/queue/pause", { method: "POST" }); refreshStatus(); };
   $("resume").onclick = async () => { await api("/queue/resume", { method: "POST" }); refreshStatus(); };
@@ -636,11 +728,11 @@ async function boot() {
   try { renderStatus(await api("/status")); } catch (e) { toast("Could not connect: " + e.message, true); return; }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
   timers.forEach(clearInterval);
-  refreshStatus(); refreshEpochs(); refreshDiscovery(); refreshCitations(); loadPresets();
+  refreshStatus(); refreshEpochs(); refreshDiscovery(); refreshCitations(); refreshExecution(); loadPresets();
   const m = /^#epoch=([\w-]+)$/.exec(location.hash);
   if (m) openEpoch(m[1]).catch((e) => toast(e.message, true));
   timers = [setInterval(refreshStatus, 3000), setInterval(refreshEpochs, 10000), setInterval(refreshDiscovery, 15000),
-            setInterval(refreshCitations, 15000)];
+            setInterval(refreshCitations, 15000), setInterval(refreshExecution, 5000)];
 }
 
 wire();

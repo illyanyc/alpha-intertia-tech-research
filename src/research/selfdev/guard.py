@@ -53,6 +53,9 @@ PROTECTED: tuple[tuple[re.Pattern[str], Checkpoint], ...] = tuple((re.compile(p)
     (r"^prompts/citation[A-Za-z0-9_\-]*\.md$", "protected_core"),
     (r"^src/research/citations/", "protected_core"),
     (r"^src/research/lab/", "protected_core"),
+    # Execution targets: worker tokens, leases, and the model proxy that reserves against the ledger.
+    (r"^src/research/workers/", "protected_core"),
+    (r"^scripts/", "protected_core"),
     (r"^\.env", "protected_core"),
     (r"^\.gitignore$", "protected_core"),
     (r"^src/research/selfdev/", "protected_core"),

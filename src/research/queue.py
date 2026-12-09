@@ -2,6 +2,10 @@
 
 One epoch at a time also keeps an unpinned namespace inside its 16 concurrent queries. Pause stops
 new epochs from starting; cancel stops the running one (its record is still written).
+
+Each epoch runs on a target: ``cloud`` (this process) or a registered worker. A worker epoch is
+handed to the dispatcher, which waits for the worker's record; if the worker is gone the epoch
+falls back to cloud under the same epoch id.
 """
 
 from __future__ import annotations
@@ -16,6 +20,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from research.epoch import EpochRecord, EpochRunner, EpochSpec, new_epoch_id
+from research.workers.dispatch import Fallback, RemoteDispatcher
+from research.workers.models import CLOUD
 
 log = logging.getLogger("research.queue")
 MAX_EVENTS = 500
@@ -31,26 +37,29 @@ class LiveEvent(BaseModel):
 class QueueState(BaseModel):
     paused: bool
     running: str | None
+    running_target: str | None = None
     queued: list[EpochSpec]
     last_error: str | None = None
     events: list[LiveEvent] = Field(default_factory=list)
 
 
 class EpochManager:
-    def __init__(self, runner: EpochRunner) -> None:
+    def __init__(self, runner: EpochRunner, dispatcher: RemoteDispatcher | None = None) -> None:
         self.runner = runner
+        self.dispatcher = dispatcher
         self.queue: asyncio.Queue[EpochSpec] = asyncio.Queue()
         self._pending: list[EpochSpec] = []
         self._resume = asyncio.Event()
         self._resume.set()
         self._worker: asyncio.Task[None] | None = None
-        self._current: asyncio.Task[EpochRecord] | None = None
+        self._current: asyncio.Task[EpochRecord | None] | None = None
         self.running: str | None = None
+        self.running_target: str | None = None
         self.last_error: str | None = None
         self.events: deque[LiveEvent] = deque(maxlen=MAX_EVENTS)
-        runner.observer = self._observe
+        runner.observer = self.observe
 
-    async def _observe(self, epoch_id: str, kind: str, payload: dict[str, Any]) -> None:
+    async def observe(self, epoch_id: str, kind: str, payload: dict[str, Any]) -> None:
         self.events.append(LiveEvent(at=datetime.now(UTC), epoch_id=epoch_id, kind=kind, payload=payload))
 
     def start(self) -> None:
@@ -83,8 +92,24 @@ class EpochManager:
         return False
 
     def state(self, events: int = 100) -> QueueState:
-        return QueueState(paused=not self._resume.is_set(), running=self.running, queued=list(self._pending),
+        return QueueState(paused=not self._resume.is_set(), running=self.running,
+                          running_target=self.running_target, queued=list(self._pending),
                           last_error=self.last_error, events=list(self.events)[-events:])
+
+    def target_for(self, spec: EpochSpec) -> str:
+        return self.dispatcher.target_for(spec) if self.dispatcher is not None else CLOUD
+
+    async def _run(self, spec: EpochSpec) -> EpochRecord | None:
+        target = self.target_for(spec)
+        self.running_target = target
+        if target != CLOUD and self.dispatcher is not None:
+            try:
+                return await self.dispatcher.run(spec, target, self.observe)
+            except Fallback as exc:
+                log.warning("epoch %s falls back to cloud: %s", spec.epoch_id, exc)
+                await self.observe(spec.epoch_id or "", "fallback", {"from": target, "reason": str(exc)})
+                self.running_target = CLOUD
+        return await self.runner.run(spec)
 
     async def _loop(self) -> None:
         while True:
@@ -93,14 +118,23 @@ class EpochManager:
             if spec in self._pending:
                 self._pending.remove(spec)
             self.running = spec.epoch_id
-            self._current = asyncio.create_task(self.runner.run(spec), name=f"epoch-{spec.epoch_id}")
+            self._current = asyncio.create_task(self._run(spec), name=f"epoch-{spec.epoch_id}")
             try:
                 record = await self._current
-                log.info("epoch %s finished: %s", record.epoch_id, record.outcome)
+                # The epoch swallows cancellation to write its record; a stop() of this loop still stops it.
+                if (me := asyncio.current_task()) is not None and me.cancelling():
+                    raise asyncio.CancelledError
+                if record is not None:
+                    log.info("epoch %s finished: %s", record.epoch_id, record.outcome)
+            except asyncio.CancelledError:
+                if (me := asyncio.current_task()) is not None and me.cancelling():
+                    raise
+                log.info("epoch %s cancelled before it started", spec.epoch_id)
             except Exception as exc:  # noqa: BLE001 - e.g. caps not confirmed; the queue keeps running
                 self.last_error = f"{spec.epoch_id}: {type(exc).__name__}: {exc}"
-                await self._observe(spec.epoch_id or "", "rejected", {"error": self.last_error})
+                await self.observe(spec.epoch_id or "", "rejected", {"error": self.last_error})
             finally:
                 self.running = None
+                self.running_target = None
                 self._current = None
                 self.queue.task_done()
