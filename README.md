@@ -86,6 +86,12 @@ evidence pack, mechanism card (each English math claim beside its locked Lean st
 run, Lean log, product path, and full agent trace. Controls: queue an epoch on either corpus, pause,
 resume, cancel, lower caps (never raise), search. Same-origin only; no CORS is enabled.
 
+One-click sign-in on the server: `uv run research-dashboard` (or `research-dashboard epochs|chat`) reads
+the token from the environment or `~/.config/research/service.env`, gets a one-time login code from the
+API, and opens `/library#login=<code>`. The code lives in the URL fragment (never sent to a server or
+logged), is single-use and expires in 60 s; the page trades it for a session token that expires after
+12 hours or when the API restarts. The long-lived token never goes into a URL.
+
 ## Discovery
 
 Agents, the CLI, and `POST /discovery` find new papers on free sources and add the ones that pass a

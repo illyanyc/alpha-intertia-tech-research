@@ -448,7 +448,21 @@ function wire() {
 }
 
 let timer = null;
+// One-click sign-in: research-dashboard opens this page with a one-time code in the fragment.
+async function redeemLogin() {
+  const m = /^#login=([\w-]{20,200})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const res = await fetch("/auth/exchange", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: m[1] }) });
+    if (res.ok) sessionStorage.setItem(TOKEN_KEY, (await res.json()).token);
+    else toast("That sign-in link has expired or was already used. Run research-dashboard again.", true);
+  } catch (e) { toast("Sign-in failed: " + e.message, true); }
+}
+
 async function boot() {
+  await redeemLogin();
   if (!sessionStorage.getItem(TOKEN_KEY)) { logout(); return; }
   try { await refreshList(); } catch (e) { toast("Could not connect: " + e.message, true); return; }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
