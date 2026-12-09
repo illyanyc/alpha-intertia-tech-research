@@ -1,12 +1,13 @@
 # Spend caps in USD for eval runs only (the nightly full eval and the self-dev PR gate in CI).
-# Each case runs three times, so one full run is many epochs; these caps are separate from
-# config/caps.toml and the eval runs use their own ledger. Not confirmed: Illya sets the numbers and
-# flips confirmed = true. Until then eval epochs refuse to start, the positive controls skip, and
-# nothing can auto-merge.
+# Separate from config/caps.toml; eval runs use their own ledger (CI: a fresh one per job, so each
+# base or PR run is bounded by day_usd; nightly: state/eval-nightly).
+# Set 2026-12-09 under Illya's delegation, deliberately conservative: one eval epoch may spend $0.50
+# and a day $2. A full run is 18 epochs (6 epoch cases x 3 repeats), which $2 does not cover, so the
+# positive controls skip and nothing auto-merges until these are raised.
 
-confirmed = false
+confirmed = true
 
-epoch_usd = 2.00
-day_usd = 40.00
-month_usd = 300.00
-epochs_per_day = 40
+epoch_usd = 0.50
+day_usd = 2.00
+month_usd = 30.00
+epochs_per_day = 18

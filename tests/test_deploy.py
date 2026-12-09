@@ -88,7 +88,8 @@ def test_autonomy_config_defaults_are_safe():
     assert cfg.automerge is False and cfg.max_consecutive_rollbacks == 3 and cfg.dev_cycle_after_epoch
     assert "config/eval-caps.toml" in cfg.nightly_eval_cmd
     assert "RESEARCH_STATE_DIR=state/eval-nightly" in cfg.nightly_eval_cmd
-    assert Caps.load(ROOT / "config" / "eval-caps.toml").confirmed is False
+    eval_caps = Caps.load(ROOT / "config" / "eval-caps.toml")
+    assert eval_caps.confirmed and eval_caps.epoch_usd <= 0.5 and eval_caps.day_usd <= 2.0
     route = Routing.load(ROOT / "config" / "models.toml").agents["developer"]
     assert route.model in PriceTable.load(ROOT / "config" / "prices.toml").models
     assert tomllib.loads((ROOT / "config" / "caps.toml").read_text())["epochs_per_day"] >= 1
