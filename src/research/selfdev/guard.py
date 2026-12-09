@@ -49,6 +49,9 @@ PROTECTED: tuple[tuple[re.Pattern[str], Checkpoint], ...] = tuple((re.compile(p)
     (r"^prompts/HEADER\.md$", "protected_core"),
     # The lab's referee, PI, and faculty prompts are part of the audit, like the independence rule.
     (r"^prompts/(pi|validator|faculty)\.md$", "protected_core"),
+    # The citation agent is a runner gate, like Lean and the blinded model: its prompt and code.
+    (r"^prompts/citation[A-Za-z0-9_\-]*\.md$", "protected_core"),
+    (r"^src/research/citations/", "protected_core"),
     (r"^src/research/lab/", "protected_core"),
     (r"^\.env", "protected_core"),
     (r"^\.gitignore$", "protected_core"),

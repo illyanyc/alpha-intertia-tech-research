@@ -43,6 +43,7 @@ def reader_messages(lib: PromptLibrary, record: EpochRecord, proposal: ReviewPro
         "decision": lab.decision.model_dump(mode="json") if lab and lab.decision else None,
         "escalations": lab.escalations if lab else [],
         "chair_failed": proposal.failed,
+        "citations": _citations(record),
         "spend_usd": round(sum(u.cost_usd for u in record.usage), 6),
         "spend_by_role": _spend_by_role(record),
     }
@@ -50,6 +51,19 @@ def reader_messages(lib: PromptLibrary, record: EpochRecord, proposal: ReviewPro
     user = (f"Finished epoch (runner checks are final):\n{json.dumps(summary, indent=1, default=str)}\n\n"
             "Return only JSON matching FacultyReading.")
     return system, user
+
+
+def _citations(record: EpochRecord) -> dict[str, object] | None:
+    """The citation agent's report: a faculty input, besides being the Citations gate."""
+    report = record.citations
+    if report is None:
+        return None
+    return {
+        "passed": report.passed,
+        "summary": report.summary(),
+        "flagged": [{"claim": c.claim_id, "text": c.text[:300], "codes": sorted({i.code for i in c.issues}),
+                     "support": c.support.label if c.support else None} for c in report.flagged()[:12]],
+    }
 
 
 def _spend_by_role(record: EpochRecord) -> dict[str, float]:

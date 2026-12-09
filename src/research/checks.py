@@ -8,6 +8,7 @@
 | Product | refused exactly when the card is refused, a formalized Lean check failed, or the model did not match |
 | Spend   | settled + reserved dollars stay under the epoch and day caps |
 | Ledger  | an unrefused product path rests on no failed claim (``research.ledger``) |
+| Citations | the citation agent's epoch report has no blocking issue (present when the agent runs) |
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import unicodedata
 
 from pydantic import BaseModel
 
+from research.citations.models import CitationReport
 from research.models import Budget, EvidencePack, LeanResult, MechanismCard, ModelRun, ProductPath
 from research.store import Store
 
@@ -114,6 +116,12 @@ def check_spend(budget: Budget | None, day_usd: float | None = None) -> CheckRes
     return CheckResult(name="Spend", passed=ok, detail=f"epoch ${epoch_total:.4f} of ${budget.epoch_usd_cap:.2f}")
 
 
+def check_citations(report: CitationReport | None) -> CheckResult:
+    if report is None:
+        return CheckResult(name="Citations", passed=False, detail="citations not checked")
+    return CheckResult(name="Citations", passed=report.passed, detail=report.summary()[:300])
+
+
 async def compute_checks(
     *,
     pack: EvidencePack | None,
@@ -126,8 +134,11 @@ async def compute_checks(
     day_usd: float | None = None,
     unmatched: list[str] | None = None,
     ledger: CheckResult | None = None,
+    citations: CitationReport | None = None,
+    citations_required: bool = False,
 ) -> list[CheckResult]:
-    """``unmatched`` reuses an earlier quote lookup; ``ledger`` is ``research.ledger.check_ledger``'s result."""
+    """``unmatched`` reuses an earlier quote lookup; ``ledger`` is ``research.ledger.check_ledger``'s result;
+    ``citations`` is the citation agent's epoch report (``citations_required``: missing fails the gate)."""
     checks = [
         await check_pack(pack, store, unmatched),
         check_refusal(card),
@@ -136,4 +147,8 @@ async def compute_checks(
         check_product(card, model, path),
         check_spend(budget, day_usd),
     ]
-    return [*checks, ledger] if ledger is not None else checks
+    if ledger is not None:
+        checks.append(ledger)
+    if citations is not None or citations_required:
+        checks.append(check_citations(citations))
+    return checks

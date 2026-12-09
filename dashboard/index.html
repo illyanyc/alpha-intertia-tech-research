@@ -200,6 +200,15 @@
       </table>
     </section>
 
+    <section aria-labelledby="h-citations">
+      <h2 id="h-citations">Flagged citations</h2>
+      <div id="cit-head" class="small muted"></div>
+      <table>
+        <thead><tr><th>When</th><th>Artifact</th><th>Claim</th><th>Cites</th><th>Support</th><th>Issues</th></tr></thead>
+        <tbody id="citations"></tbody>
+      </table>
+    </section>
+
     <section aria-labelledby="h-detail" id="detail-wrap" class="hidden">
       <h2 id="h-detail">Epoch detail</h2>
       <div id="detail"></div>
@@ -518,6 +527,24 @@ function renderDiscovery(d) {
 }
 async function refreshDiscovery() { try { renderDiscovery(await api("/discovery?limit=30")); } catch (e) { /* not configured */ } }
 
+function renderCitations(rows) {
+  const blocking = rows.filter((r) => r.blocking).length;
+  $("cit-head").textContent = rows.length
+    ? `${rows.length} flagged claims, ${blocking} blocking. A blocking issue keeps an epoch from counting.`
+    : "No flagged claims. The citation agent checks every handoff, room batch, and finished epoch.";
+  $("citations").replaceChildren(...(rows.length ? rows.map((r) => h("tr", {},
+    h("td", { class: "mono small" }, new Date(r.created_at).toLocaleString()),
+    h("td", { class: "small mono", title: r.artifact_key }, r.epoch_id
+      ? h("a", { href: "#", onclick: (e) => { e.preventDefault(); openEpoch(r.epoch_id); } }, short(r.artifact_key, 40))
+      : short(r.artifact_key, 40)),
+    h("td", { title: r.text }, h("span", { class: "small muted" }, r.claim_id + " "), short(r.text, 140)),
+    h("td", { class: "small mono" }, r.citations.length ? short(r.citations.join(", "), 60) : "none"),
+    h("td", {}, r.support ? h("span", { class: "chip " + (r.support === "supports" ? "ok" : r.support === "partial" ? "warn" : "bad") }, r.support) : "-"),
+    h("td", {}, ...r.codes.map((c) => h("span", { class: "chip " + (r.blocking ? "bad" : "warn") }, c))),
+  )) : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Nothing flagged"))]));
+}
+async function refreshCitations() { try { renderCitations(await api("/citations/flagged?limit=60")); } catch (e) { /* not configured */ } }
+
 async function loadPresets() {
   try { presets = await api("/epoch-configs"); } catch (e) { presets = []; }
   const sel = $("preset");
@@ -593,10 +620,11 @@ async function boot() {
   try { renderStatus(await api("/status")); } catch (e) { toast("Could not connect: " + e.message, true); return; }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
   timers.forEach(clearInterval);
-  refreshStatus(); refreshEpochs(); refreshDiscovery(); loadPresets();
+  refreshStatus(); refreshEpochs(); refreshDiscovery(); refreshCitations(); loadPresets();
   const m = /^#epoch=([\w-]+)$/.exec(location.hash);
   if (m) openEpoch(m[1]).catch((e) => toast(e.message, true));
-  timers = [setInterval(refreshStatus, 3000), setInterval(refreshEpochs, 10000), setInterval(refreshDiscovery, 15000)];
+  timers = [setInterval(refreshStatus, 3000), setInterval(refreshEpochs, 10000), setInterval(refreshDiscovery, 15000),
+            setInterval(refreshCitations, 15000)];
 }
 
 wire();

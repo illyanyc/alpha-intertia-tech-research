@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -198,6 +198,11 @@ class Store:
         self._embedder = embedder
         self._prefix = namespace_prefix
         self.registry = registry
+        self._upsert_listeners: list[Callable[[AddItemsRequest], Awaitable[None]]] = []
+
+    def add_upsert_listener(self, listener: Callable[[AddItemsRequest], Awaitable[None]]) -> None:
+        """Called after each source is written (the citation agent's raw-file manifest)."""
+        self._upsert_listeners.append(listener)
 
     # ------------------------------------------------------------------ namespaces
 
@@ -255,6 +260,8 @@ class Store:
         await ns.write(delete_by_filter=("And", [("key", "Eq", req.source_key), ("id", "NotIn", ids)]))
         if self.registry is not None:
             await asyncio.to_thread(self.registry.record_upsert, req.corpus, req.source_key, rows)
+        for listener in self._upsert_listeners:
+            await listener(req)
         return AddItemsResponse(
             corpus=req.corpus, namespace=self.namespace_name(req.corpus), ids=ids, batches=len(batches)
         )

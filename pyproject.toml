@@ -28,6 +28,7 @@ research-seed-ingest = "research.seed_ingest:main"
 research-bulk = "research.bulk.cli:main"
 research-developer = "research.selfdev.developer:main"
 research-scheduler = "research.selfdev.scheduler:main"
+research-citations = "research.citations.cli:main"
 
 [dependency-groups]
 dev = [

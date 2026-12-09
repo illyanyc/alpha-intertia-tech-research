@@ -3,12 +3,14 @@
 One conversation per (epoch, sender, recipient). Each handoff message's parent is the previous
 handoff of the same epoch, so the graph view draws the epoch as one ordered chain. Tokens and cost
 are the completions spent since the previous handoff. Recording never fails an epoch.
+
+A ``listener`` (the citation agent) is called after each handoff, recorded or not.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
 from pydantic import BaseModel
@@ -18,6 +20,9 @@ from research.chat.service import ConversationService
 from research.models import Agenda, EpochDecision, EvidencePack, MechanismCard, ModelRun, ProductPath, RefereeReport
 
 log = logging.getLogger("research.chat.handoffs")
+
+
+HandoffListener = Callable[[str, str, str, BaseModel | str], Awaitable[None]]  # (epoch, sender, recipient, obj)
 
 
 class UsageLike(Protocol):
@@ -63,8 +68,10 @@ def describe(obj: BaseModel | str) -> str:
 class HandoffLog:
     """Per-epoch recorder. With no service it does nothing."""
 
-    def __init__(self, service: ConversationService | None, epoch_id: str, topic: str) -> None:
+    def __init__(self, service: ConversationService | None, epoch_id: str, topic: str,
+                 listener: HandoffListener | None = None) -> None:
         self.service = service
+        self.listener = listener
         self.epoch_id = epoch_id
         self.topic = topic
         self.last_message_id: str | None = None
@@ -72,6 +79,11 @@ class HandoffLog:
         self._created: set[str] = set()
 
     async def record(self, sender: str, recipient: str, obj: BaseModel | str, usage: Sequence[UsageLike]) -> None:
+        await self._record(sender, recipient, obj, usage)
+        if self.listener is not None:
+            await self.listener(self.epoch_id, sender, recipient, obj)
+
+    async def _record(self, sender: str, recipient: str, obj: BaseModel | str, usage: Sequence[UsageLike]) -> None:
         if self.service is None:
             return
         spent = list(usage[self._usage_mark:])

@@ -1,7 +1,8 @@
 """Path allowlist for bot prompt PRs, run by CI from ``main``.
 
 A PR is eligible for the prompt gate only if every changed file is ``prompts/*.md`` (never
-``prompts/HEADER.md``), ``prompts/VERSION``, or ``reviews/*.json``. Anything else (workflows, the
+``prompts/HEADER.md`` or the citation checker's ``prompts/citation.md``, a gate input),
+``prompts/VERSION``, or ``reviews/*.json``. Anything else (workflows, the
 model client, spend, sandbox, evals, prompting, epoch, pyproject) makes it ineligible: a human
 reviews it like any other code change. Auto-merge is off in phase one either way.
 
@@ -16,7 +17,7 @@ import re
 import sys
 
 ALLOWED = (
-    re.compile(r"^prompts/(?!HEADER\.md$)[A-Za-z0-9_\-]+\.md$"),
+    re.compile(r"^prompts/(?!(HEADER|citation)\.md$)[A-Za-z0-9_\-]+\.md$"),
     re.compile(r"^prompts/VERSION$"),
     re.compile(r"^reviews/[A-Za-z0-9_\-:.]+\.json$"),
 )
