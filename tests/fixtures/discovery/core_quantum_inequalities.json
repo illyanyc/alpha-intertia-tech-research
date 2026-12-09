@@ -1,0 +1,145 @@
+{
+ "totalHits": 1888517,
+ "limit": 2,
+ "offset": 0,
+ "results": [
+  {
+   "acceptedDate": "2006-09-20T01:00:00+01:00",
+   "arxivId": null,
+   "authors": [
+    {
+     "name": "Man'Ko, Volodya"
+    },
+    {
+     "name": "Lupo, Cosmo"
+    },
+    {
+     "name": "V I Man'ko"
+    },
+    {
+     "name": "G Marmo"
+    },
+    {
+     "name": "Marmo, Giuseppe"
+    },
+    {
+     "name": "C Lupo"
+    },
+    {
+     "name": "Marmo, G."
+    },
+    {
+     "name": "Lupo, C."
+    },
+    {
+     "name": "Man\\u27ko, V. I."
+    }
+   ],
+   "citationCount": 0,
+   "createdDate": "2012-04-13T15:24:56+01:00",
+   "depositedDate": "2007-05-23T01:00:00+01:00",
+   "abstract": "The tomographic approach to quantum mechanics is revisited as a\ndirect tool to investigate violation of Bell-like inequalities.\nSince quantum tomograms are well defined probability distributions,\nthe tomographic approach is emphasized to be the most natural one to\ncompare the predictions of classical and quantum theory. Examples of\ninequalities for two qubits an two qutrits are considered in the\ntomographic probability representation of spin states",
+   "documentType": "text",
+   "doi": "10.1088/0305-4470/39/40/016",
+   "downloadUrl": "https://core.ac.uk/download/2664194.pdf",
+   "fieldOfStudy": "mathematics",
+   "fullText": "Not available for public API users.",
+   "id": 1147468,
+   "title": "Bell\\u27s inequalities in the tomographic representation",
+   "language": {
+    "code": "en",
+    "name": "English"
+   },
+   "magId": null,
+   "publishedDate": "2006-01-01T00:00:00+00:00",
+   "publisher": "IOP Publishing",
+   "pubmedId": null,
+   "sourceFulltextUrls": [
+    "https://core.ac.uk/download/2664194.pdf"
+   ],
+   "updatedDate": "2026-11-14T00:53:21+00:00",
+   "yearPublished": 2006,
+   "links": [
+    {
+     "type": "download",
+     "url": "https://core.ac.uk/download/2664194.pdf"
+    },
+    {
+     "type": "reader",
+     "url": "https://core.ac.uk/reader/2664194"
+    },
+    {
+     "type": "thumbnail_m",
+     "url": "https://core.ac.uk/image/2664194/large"
+    },
+    {
+     "type": "thumbnail_l",
+     "url": "https://core.ac.uk/image/2664194/large"
+    },
+    {
+     "type": "display",
+     "url": "https://core.ac.uk/works/1147468"
+    }
+   ]
+  },
+  {
+   "acceptedDate": "",
+   "arxivId": null,
+   "authors": [
+    {
+     "name": "E. Szab\u00f3, L\u00e1szl\u00f3"
+    },
+    {
+     "name": "Szabo, Laszlo E."
+    }
+   ],
+   "citationCount": 0,
+   "createdDate": "2010-10-07T16:15:56+01:00",
+   "depositedDate": "2007-12-11T00:00:00+00:00",
+   "abstract": "In 1935 Einstein, Podolsky, and Rosen (EPR) published an important paper in which they claimed that the whole formalism of quantum mechanics together with what they called ``Reality Criterion'' imply that quantum mechanics cannot be complete. That is, there must exist some elements of reality that are not described by quantum mechanics. There must be, they concluded, a more complete description of physical reality behind quantum mechanics. There must be a state, a hidden variable, characterizing the state of affairs in the world in more details than the quantum mechanical state, something that also reflects the missing elements of reality. Under some further but quite plausible assumptions, this conclusion implies that in some spin-correlation experiments the measured quantum mechanical probabilities should satisfy particular inequalities (Bell-type inequalities). The paradox consists in the fact that quantum probabilities do not satisfy these inequalities. And this paradoxical fact has been confirmed by several laboratory experiments in the last three decades. The problem is still open and hotly debated among both physicists and philosophers. It has motivated a wide range of research from the most fundamental quantum mechanical experiments through foundations of probability theory to the theory of stochastic causality as well as the metaphysics of free will",
+   "documentType": "text",
+   "doi": null,
+   "downloadUrl": "https://core.ac.uk/download/1972551.pdf",
+   "fieldOfStudy": null,
+   "fullText": "Not available for public API users.",
+   "id": 26258169,
+   "title": "The Einstein-Podolsky-Rosen Argument and the Bell Inequalities",
+   "language": {
+    "code": "en",
+    "name": "English"
+   },
+   "magId": null,
+   "publishedDate": "2007-12-09T00:00:00+00:00",
+   "publisher": "",
+   "pubmedId": null,
+   "sourceFulltextUrls": [
+    "https://core.ac.uk/download/1972551.pdf"
+   ],
+   "updatedDate": "2026-10-28T11:51:13+00:00",
+   "yearPublished": 2007,
+   "links": [
+    {
+     "type": "download",
+     "url": "https://core.ac.uk/download/1972551.pdf"
+    },
+    {
+     "type": "reader",
+     "url": "https://core.ac.uk/reader/1972551"
+    },
+    {
+     "type": "thumbnail_m",
+     "url": "https://core.ac.uk/image/1972551/large"
+    },
+    {
+     "type": "thumbnail_l",
+     "url": "https://core.ac.uk/image/1972551/large"
+    },
+    {
+     "type": "display",
+     "url": "https://core.ac.uk/works/26258169"
+    }
+   ]
+  }
+ ],
+ "searchId": "f9212ae184fc0763af87abcfa00ef465"
+}

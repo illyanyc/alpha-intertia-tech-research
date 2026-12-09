@@ -1,0 +1,72 @@
+# Literature discovery: free sources only. Agents call it as a tool; the CLI and POST /discovery use
+# the same service. Nothing here spends model dollars. Discovery still refuses to run when the
+# spend caps in config/caps.toml are unconfirmed or already spent, and it has its own caps below
+# because Turbopuffer writes are not priced in config/prices.toml.
+#
+# YouTube is not a source. Captions are downloadable through the official API only for videos the
+# account owns, and the YouTube API Developer Policies limit how long API metadata may be stored,
+# which a permanent corpus cannot honour. See README "Discovery".
+
+[limits]
+max_results_per_call = 25        # candidates kept after the merge, before admission
+max_new_docs_per_call = 10
+calls_per_epoch = 3
+calls_per_day = 40
+new_docs_per_day = 200
+max_pdf_mb = 25
+max_chunks_per_doc = 120
+# OpenAlex bills each request against a daily free allowance ($0.10/day without a key, $1/day with a
+# free key). Stay under it so discovery never costs money.
+openalex_usd_per_day = 0.08
+
+# Minimum seconds between two requests to one source, from each provider's published guidance.
+[rate]
+arxiv = 3.0             # arXiv API terms: one request every three seconds, one connection
+openalex = 0.2
+semantic_scholar = 1.1  # 1 request per second with a key; unauthenticated traffic is shared and throttled
+core = 2.0              # free tier: about 5 single requests per 10 seconds
+unpaywall = 0.2         # 100,000 calls per day
+pdf = 1.0
+
+# Full text is chunked only under these licenses. Anything else (including NC and ND variants and an
+# unknown license) is stored as one abstract row.
+[license]
+full_text = ["cc-by", "cc-by-sa", "cc0", "public-domain", "pd"]
+
+# Admission per corpus. A candidate is admitted when its title plus abstract contains at least
+# `min_matches` distinct `include` terms, none of the `exclude` terms, and it is not older than
+# `year_min`. Terms are case-insensitive substrings, so "inequalit" matches both forms.
+[admission.negative-energy]
+shelf = "negative-energy"
+min_matches = 1
+year_min = 1940
+include = [
+  "negative energy", "casimir", "quantum inequalit", "energy condition", "exotic matter", "warp drive",
+  "alcubierre", "wormhole", "squeezed vacuum", "squeezed state", "vacuum fluctuation", "zero-point energy",
+  "energy density", "averaged null energy", "stress-energy", "stress tensor", "quantum interest",
+]
+exclude = ["dark energy survey", "negative energy balance", "energy expenditure", "dietary"]
+
+[admission.quantum]
+shelf = "quantum-compute"
+min_matches = 1
+year_min = 1980
+include = [
+  "qubit", "quantum comput", "quantum error correction", "surface code", "fault-tolerant", "fault tolerant",
+  "quantum circuit", "quantum algorithm", "logical qubit", "quantum advantage", "trapped ion", "superconducting",
+  "quantum gate", "decoherence", "quantum simulation",
+]
+exclude = ["quantum dot solar", "quantum of solace"]
+
+# Two terms: words like "oscillation" or "transmission" alone also match medicine and telecoms.
+[admission.energy-grid]
+shelf = "grid-dynamics"
+min_matches = 2
+year_min = 1960
+include = [
+  "power grid", "power system", "grid stability", "frequency regulation", "frequency response", "transmission",
+  "inverter", "small-signal", "optimal power flow", "microgrid", "voltage stability", "load flow", "power flow",
+  "demand response", "data center load", "data centre load", "large load", "oscillation", "bounded-real",
+  "battery energy storage",
+]
+exclude = ["wireless power transmission", "neural network transmission"]

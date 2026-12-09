@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import math
 from typing import Any
 
@@ -41,6 +42,8 @@ def _match(row: dict[str, Any], flt: Any) -> bool:
             return v is not None and v >= value
         case "Lte":
             return v is not None and v <= value
+        case "IGlob":
+            return isinstance(v, str) and fnmatch.fnmatchcase(v.lower(), value.lower().replace("\\", ""))
         case _:
             raise AssertionError(f"fake does not support {cmp}")
 
@@ -113,7 +116,12 @@ class FakeEmbedder:
         self.table = table or {}
         self.default = default
         self.calls: list[str] = []
+        self.documents: list[str] = []
 
     async def embed_query(self, text: str) -> list[float]:
         self.calls.append(text)
         return self.table.get(text, unit(self.default))
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.documents.extend(texts)
+        return [self.table.get(t, unit(self.default + len(self.documents) + i)) for i, t in enumerate(texts)]

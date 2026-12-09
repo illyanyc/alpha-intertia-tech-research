@@ -11,6 +11,7 @@ dependencies = [
     "httpx>=0.28",
     "aiosqlite>=0.22",
     "anthropic>=2.18,<3",
+    "pypdf>=6,<7",
 ]
 
 [project.scripts]
@@ -18,6 +19,7 @@ research-api = "research.api:main"
 research-reviewer = "research.review_worker:main"
 research-sandbox-worker = "research.sandbox_worker:main"
 research-evals = "research.evals:main"
+research-discover = "research.discovery.cli:main"
 
 [dependency-groups]
 dev = [

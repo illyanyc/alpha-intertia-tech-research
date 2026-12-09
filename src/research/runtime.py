@@ -9,6 +9,7 @@ from pathlib import Path
 from turbopuffer import AsyncTurbopuffer
 
 from research.config import Settings
+from research.discovery import DiscoveryService, build_discovery
 from research.embedder import HttpEmbedder
 from research.epoch import EpochRunner, Gates, LocalRecordSink, UnconfiguredGates
 from research.gates import SandboxGates
@@ -30,8 +31,11 @@ class Runtime:
     sink: LocalRecordSink
     runner: EpochRunner
     sandbox_mode: str
+    discovery: DiscoveryService | None = None
 
     async def close(self) -> None:
+        if self.discovery is not None:
+            await self.discovery.close()
         await self.ledger.close()
 
 
@@ -70,6 +74,7 @@ async def build_runtime(
     caps: Caps | None = None,
     routing: Routing | None = None,
     gates: Gates | None = None,
+    discovery: DiscoveryService | None = None,
 ) -> Runtime:
     store = store or build_store(settings)
     ledger = await SpendLedger(prices or PriceTable.load(), caps or Caps.load(),
@@ -81,8 +86,9 @@ async def build_runtime(
     sandbox_mode = "injected"
     if gates is None:
         gates, sandbox_mode = build_gates(settings)
+    discovery = discovery or await build_discovery(settings, store, ledger=ledger)
     runner = EpochRunner(store=store, models=models, prompts=prompts, sink=sink,
                          scratch_root=settings.state_dir / "scratch", repo_dir=settings.repo_dir,
-                         gates=gates, memory=VectorMemory(store))
+                         gates=gates, memory=VectorMemory(store), discovery=discovery)
     return Runtime(settings=settings, store=store, ledger=ledger, models=models, prompts=prompts, sink=sink,
-                   runner=runner, sandbox_mode=sandbox_mode)
+                   runner=runner, sandbox_mode=sandbox_mode, discovery=discovery)

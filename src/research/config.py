@@ -18,6 +18,9 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "MODAL_TOKEN_ID",
     "MODAL_TOKEN_SECRET",
+    "OPENALEX_API_KEY",
+    "S2_API_KEY",
+    "CORE_API_KEY",
 )
 
 
@@ -35,6 +38,10 @@ class Settings(BaseModel):
     anthropic_api_key: SecretStr | None = None
     modal_token_id: SecretStr | None = None  # optional; for Modal-hosted models later
     modal_token_secret: SecretStr | None = None
+    openalex_api_key: SecretStr | None = None
+    s2_api_key: SecretStr | None = None
+    core_api_key: SecretStr | None = None
+    discovery_contact_email: str | None = None
     bind_host: str = "127.0.0.1"
     port: int = 8710
     embedder_url: str | None = None
@@ -57,6 +64,10 @@ class Settings(BaseModel):
             anthropic_api_key=secret("ANTHROPIC_API_KEY"),
             modal_token_id=secret("MODAL_TOKEN_ID"),
             modal_token_secret=secret("MODAL_TOKEN_SECRET"),
+            openalex_api_key=secret("OPENALEX_API_KEY"),
+            s2_api_key=secret("S2_API_KEY"),
+            core_api_key=secret("CORE_API_KEY"),
+            discovery_contact_email=os.environ.get("DISCOVERY_CONTACT_EMAIL") or None,
             bind_host=os.environ.get("RESEARCH_BIND_HOST", "127.0.0.1"),
             port=int(os.environ.get("RESEARCH_PORT", "8710")),
             embedder_url=os.environ.get("EMBEDDER_URL") or None,
@@ -69,6 +80,17 @@ class Settings(BaseModel):
             return s.get_secret_value() if s else None
 
         return {"anthropic": val(self.anthropic_api_key)}
+
+    def discovery_keys(self) -> dict[str, str | None]:
+        def val(s: SecretStr | None) -> str | None:
+            return s.get_secret_value() if s else None
+
+        return {
+            "contact_email": self.discovery_contact_email,
+            "openalex_api_key": val(self.openalex_api_key),
+            "s2_api_key": val(self.s2_api_key),
+            "core_api_key": val(self.core_api_key),
+        }
 
     def secret_values(self) -> list[str]:
         """Every secret this process holds, for log redaction."""

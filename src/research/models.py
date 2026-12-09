@@ -47,6 +47,14 @@ class ItemRow(BaseModel):
     start_s: float | None = None
     end_s: float | None = None
     extract_version: str = "v1"
+    # Provenance, set by discovery (research.discovery); the bulk ingest worker may leave these empty.
+    arxiv_id: str | None = None
+    content_hash: str | None = None
+    source: str | None = None
+    license: str | None = None
+    fetched_at: str | None = None
+    requested_by: str | None = None
+    discovery_run: str | None = None
 
     @field_validator("vector")
     @classmethod

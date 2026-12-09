@@ -30,6 +30,7 @@ from research.agents.lean import run_formalizer
 from research.agents.research import run_research
 from research.agents.solver import run_solver
 from research.checks import CheckResult, compute_checks
+from research.discovery.service import DiscoveryService
 from research.memory import VectorMemory, make_lesson
 from research.models import (
     Budget,
@@ -245,6 +246,7 @@ class EpochRunner:
     gates: Gates = field(default_factory=UnconfiguredGates)
     memory: VectorMemory | None = None
     observer: Observer | None = None
+    discovery: DiscoveryService | None = None
 
     async def _notify(self, epoch_id: str, kind: str, payload: dict) -> None:
         if self.observer is not None:
@@ -265,7 +267,7 @@ class EpochRunner:
         lessons = await self.memory.recent_lessons(spec.corpus) if self.memory else []
         prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
         deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
-                         lessons=lessons, prior_failures=prior)
+                         lessons=lessons, prior_failures=prior, discovery=self.discovery)
 
         async with Scratch(self.scratch_root, epoch_id) as scratch:
             async def trace(c: Completion) -> None:

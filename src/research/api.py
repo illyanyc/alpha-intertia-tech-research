@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
 from research.config import Settings
+from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
 from research.epoch_configs import ConfigPreset, presets
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
@@ -253,6 +254,21 @@ def create_app(
         except SpendError as exc:
             raise HTTPException(403, str(exc)) from exc
         return caps.model_dump()
+
+    @app.get("/discovery", dependencies=auth)
+    async def discovery_log(rt: RuntimeDep, limit: int = 50) -> dict[str, Any]:
+        if rt.discovery is None:
+            raise HTTPException(503, "discovery is not configured")
+        return await rt.discovery.log.recent(min(max(limit, 1), 500))
+
+    @app.post("/discovery", dependencies=auth)
+    async def discover(req: DiscoverRequest, rt: RuntimeDep) -> DiscoverResult:
+        if rt.discovery is None:
+            raise HTTPException(503, "discovery is not configured")
+        try:
+            return await rt.discovery.discover(req, requested_by="api")
+        except DiscoveryRefused as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @app.post("/internal/review/complete", dependencies=[Depends(require_reviewer)])
     async def review_complete(req: ReviewCompleteRequest, rt: RuntimeDep) -> ReviewCompleteResponse:
