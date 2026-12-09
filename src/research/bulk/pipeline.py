@@ -101,16 +101,21 @@ class BulkIngest:
     config: IngestConfig
     gpu: bool = True
     _oa_charged: int = 0
+    _oa_usd_charged: float = 0.0
     window_seq: int = 0
     stats: Counter = field(default_factory=Counter)
 
     # ------------------------------------------------------------------ spend
 
     def _charge_openalex(self, job_id: str) -> None:
-        new = self.openalex.requests - self._oa_charged
-        if new:
-            self.jobs.add_spend(job_id, openalex=new * self.config.rates.openalex_usd_per_request)
+        """Charge what OpenAlex reported per request; fall back to the configured rate when it reports nothing."""
+        new_requests = self.openalex.requests - self._oa_charged
+        new_usd = self.openalex.spent_usd - self._oa_usd_charged
+        if new_requests:
+            usd = new_usd if new_usd > 0 else new_requests * self.config.rates.openalex_usd_per_request
+            self.jobs.add_spend(job_id, openalex=usd)
             self._oa_charged = self.openalex.requests
+            self._oa_usd_charged = self.openalex.spent_usd
 
     def _check(self, job_id: str, next_cost: float = 0.0) -> None:
         status = self.jobs.status(job_id)
