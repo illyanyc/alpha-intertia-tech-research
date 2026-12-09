@@ -216,8 +216,12 @@ class Store:
         if include_memory:
             names.append(self.memory_namespace_name)
             targets.append(self.memory_ns())
-        await asyncio.gather(*(t.hint_cache_warm() for t in targets))
-        return names
+        results = await asyncio.gather(*(t.hint_cache_warm() for t in targets), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(result, NotFoundError):
+                raise result
+        # A namespace that has never been written does not exist yet; there is nothing to warm.
+        return [n for n, r in zip(names, results, strict=True) if not isinstance(r, NotFoundError)]
 
     # ------------------------------------------------------------------ writes
 

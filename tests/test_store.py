@@ -185,3 +185,18 @@ async def test_never_written_namespace_reads_as_empty():
     assert resp.hits == []
     assert await store.get("energy-grid", "x#0") is None
     assert await store.has_rows("energy-grid") is False
+
+
+async def test_warm_skips_namespaces_that_do_not_exist_yet():
+    class Partial(FakeTurbopuffer):
+        def namespace(self, namespace):
+            ns = super().namespace(namespace)
+            if namespace == "agent-memory":
+                async def missing(**kw):
+                    request = httpx.Request("POST", "https://example.invalid")
+                    raise NotFoundError("not found", response=httpx.Response(404, request=request), body=None)
+                ns.hint_cache_warm = missing
+            return ns
+
+    names = await Store(Partial()).warm()
+    assert "agent-memory" not in names and "negative-energy" in names
