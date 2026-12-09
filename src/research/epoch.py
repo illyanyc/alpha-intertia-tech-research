@@ -29,6 +29,8 @@ from research.agents.engineering import GateSummary, run_engineering
 from research.agents.lean import run_formalizer
 from research.agents.research import run_research
 from research.agents.solver import run_solver
+from research.chat.handoffs import HandoffLog
+from research.chat.service import ConversationService
 from research.checks import CheckResult, compute_checks
 from research.discovery.service import DiscoveryService
 from research.memory import VectorMemory, make_lesson
@@ -247,6 +249,7 @@ class EpochRunner:
     memory: VectorMemory | None = None
     observer: Observer | None = None
     discovery: DiscoveryService | None = None
+    conversations: ConversationService | None = None
 
     async def _notify(self, epoch_id: str, kind: str, payload: dict) -> None:
         if self.observer is not None:
@@ -268,6 +271,7 @@ class EpochRunner:
         prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
         deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
                          lessons=lessons, prior_failures=prior, discovery=self.discovery)
+        handoffs = HandoffLog(self.conversations, epoch_id, spec.phenomenon)
 
         async with Scratch(self.scratch_root, epoch_id) as scratch:
             async def trace(c: Completion) -> None:
@@ -278,7 +282,7 @@ class EpochRunner:
 
             self.models.set_trace(trace)
             try:
-                await self._stages(deps, spec, record, scratch)
+                await self._stages(deps, spec, record, scratch, handoffs)
             except SpendError as exc:
                 record.outcome, record.error = "budget", str(exc)
             except asyncio.CancelledError:
@@ -313,29 +317,48 @@ class EpochRunner:
     async def research_callback(self, deps: AgentDeps, corpus: Corpus, question: str) -> EvidencePack:
         return await run_research(deps, corpus, question)
 
-    async def _stages(self, deps: AgentDeps, spec: EpochSpec, record: EpochRecord, scratch: Scratch) -> None:
+    async def _engineering_callback(
+        self, deps: AgentDeps, corpus: Corpus, question: str, record: EpochRecord, handoffs: HandoffLog
+    ) -> EvidencePack:
+        await handoffs.record("engineering", "research", question, record.usage)
+        pack = await self.research_callback(deps, corpus, question)
+        await handoffs.record("research", "engineering", pack, record.usage)
+        return pack
+
+    async def _stages(
+        self, deps: AgentDeps, spec: EpochSpec, record: EpochRecord, scratch: Scratch, handoffs: HandoffLog
+    ) -> None:
         record.pack = await run_research(deps, spec.corpus, spec.phenomenon)
         await self._stage(scratch, "pack", record.pack)
+        await handoffs.record("research", "solver", record.pack, record.usage)
 
         card = await run_solver(deps, record.pack)
         await self._stage(scratch, "card", card)
         if card.refused:
+            await handoffs.record("solver", "engineering", card, record.usage)
             record.card = card
             record.path = await run_engineering(deps, card, record.pack, GateSummary())
+            await handoffs.record("engineering", "review", record.path, record.usage)
             record.outcome = "refused"
             return
+        await handoffs.record("solver", "formalizer", card, record.usage)
 
         card = await run_formalizer(deps, card)
+        await handoffs.record("formalizer", "lean", card, record.usage)
         card, record.lean = await self.gates.lean(deps, card)
         record.card = card
         await self._stage(scratch, "card_locked", card)
+        # The modeling agent never sees predictions, so the recorded handoff omits them too.
+        await handoffs.record("lean", "modeling", card.model_copy(update={"predictions": {}}), record.usage)
 
         record.model = await self.gates.model(deps, card)
         await self._stage(scratch, "model_run", record.model)
+        await handoffs.record("modeling", "engineering", record.model, record.usage)
 
         record.path = await run_engineering(
             deps, card, record.pack, GateSummary(lean=record.lean, model=record.model),
-            research=lambda q: self.research_callback(deps, spec.corpus, q),
+            research=lambda q: self._engineering_callback(deps, spec.corpus, q, record, handoffs),
         )
         await self._stage(scratch, "path", record.path)
+        await handoffs.record("engineering", "review", record.path, record.usage)
         record.outcome = "matched" if (record.model.matched and not record.path.refused) else "blocked"

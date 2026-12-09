@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
+from research.chat.api import chat_router
 from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
@@ -27,6 +28,7 @@ from research.store import CORPUS_NAMESPACES, Store
 
 log = logging.getLogger("research.api")
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard" / "index.html"
+CHAT_DASHBOARD = DASHBOARD.with_name("chat.html")
 GITHUB_REPO = os.environ.get("RESEARCH_GITHUB_REPO", "illyanyc/alpha-intertia-tech-research")
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -164,12 +166,21 @@ def create_app(
     async def warm(req: WarmRequest, store: StoreDep) -> WarmResponse:
         return WarmResponse(namespaces=await store.warm(req.corpora))
 
-    @app.get("/", response_class=HTMLResponse)
-    async def dashboard() -> HTMLResponse:
-        return HTMLResponse(DASHBOARD.read_text(), headers={
+    def page(path: Path) -> HTMLResponse:
+        return HTMLResponse(path.read_text(), headers={
             "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
             "Cache-Control": "no-store",
         })
+
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard() -> HTMLResponse:
+        return page(DASHBOARD)
+
+    @app.get("/chat", response_class=HTMLResponse)
+    async def chat_dashboard() -> HTMLResponse:
+        return page(CHAT_DASHBOARD)
+
+    app.include_router(chat_router(auth))
 
     @app.get("/status", dependencies=auth)
     async def status(rt: RuntimeDep, mgr: ManagerDep) -> dict[str, Any]:

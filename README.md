@@ -34,6 +34,8 @@ src/research/promptgate.py path allowlist for bot prompt PRs (prompts/*.md, prom
 src/research/discovery/    literature discovery from free sources into the store (agent tool, CLI, POST /discovery)
 src/research/queue.py      asyncio.Queue, one epoch at a time; pause, resume, cancel; live events for the dashboard
 dashboard/index.html       local dashboard, served by the API at / (reach it through an SSH tunnel or the tailnet)
+src/research/chat/         agent conversations: group chat rooms, recorded epoch handoffs, SQLite/Postgres + JSONL storage
+dashboard/chat.html        conversations dashboard at /chat: rooms, threads, agent graph, message flow, JSON import/export
 deploy/home/                install.sh + launchd agents (macOS) or systemd user units: run on the home machine
 deploy/digitalocean/       cloud-init for the agent and sandbox droplets, hardened systemd units, provision.sh (dry run)
 deploy/modal/              optional Modal backend: network-blocked notebook sandbox, bulk embedding
@@ -112,6 +114,29 @@ until that changes.
 
 Agents use it as the `discover_literature` tool (`research.discovery.tool.tool_spec()` /
 `run_tool`, or `AgentDeps.discover` in-process). The agent prompts do not call it yet.
+
+## Agent conversations
+
+Rooms (`POST /chat/rooms`) put two to eight agents in one discussion: the built-in roles, or ad-hoc
+personas routed to any model in `config/models.toml`. Turn-taking is `round_robin`, `addressed`
+(whoever the last message named), or `moderator` (a moderator call picks the next speaker or stops).
+A room stops at `max_turns`, at its budget, when a full round passes or says done, when the
+moderator stops it, on a spend cap, or from the dashboard. Every call is reserved on the shared
+ledger under `room-{id}`, so the epoch cap applies per room, the day and month caps apply across
+rooms and epochs, and the room budget is clamped to the epoch cap. Agents may cite only the
+evidence ids the room was given (`epoch_id` loads that epoch's pack); an invented id is repaired.
+
+Every epoch handoff (research → solver → formalizer → lean → modeling → engineering → review, and
+the engineering research callback) is recorded as a 1:1 conversation with the stage JSON, tokens,
+cost, and evidence ids. The modeling handoff omits predictions, as the modeling agent never sees them.
+
+Each message has an id, a parent id (threads branch when a reply targets an older message), the
+room, sender, recipients, timestamps, tokens, cost, and evidence ids. Messages are written to the
+database (`CHAT_DB_URL`: unset for SQLite at `state/chat.sqlite`, or `postgresql://...`) and to
+`state/conversations/{id}.jsonl` (versioned, `schema_version: 1`). `GET /chat/export` and
+`POST /chat/import` move conversations as one versioned JSON document; import is idempotent.
+With `CHAT_MEMORY_INDEX=1`, closed conversations are summarized (no model call) into `agent-memory`
+as `conversation_summary` rows, searchable at `GET /chat/memory/search` and never read as lessons.
 
 ## Epoch configs
 

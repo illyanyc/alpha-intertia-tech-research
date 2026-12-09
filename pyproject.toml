@@ -12,6 +12,7 @@ dependencies = [
     "aiosqlite>=0.22",
     "anthropic>=2.18,<3",
     "pypdf>=6,<7",
+    "asyncpg>=0.31",
 ]
 
 [project.scripts]

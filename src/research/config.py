@@ -21,6 +21,7 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "OPENALEX_API_KEY",
     "S2_API_KEY",
     "CORE_API_KEY",
+    "CHAT_DB_URL",
 )
 
 
@@ -47,6 +48,8 @@ class Settings(BaseModel):
     embedder_url: str | None = None
     state_dir: Path = Path("state")
     repo_dir: Path = Path(".")
+    chat_db_url: SecretStr | None = None
+    chat_memory_index: bool = False
 
     @classmethod
     def from_env(cls, *, pop_secrets: bool = True) -> Settings:
@@ -73,6 +76,8 @@ class Settings(BaseModel):
             embedder_url=os.environ.get("EMBEDDER_URL") or None,
             state_dir=Path(os.environ.get("RESEARCH_STATE_DIR", "state")),
             repo_dir=Path(os.environ.get("RESEARCH_REPO_DIR", ".")),
+            chat_db_url=secret("CHAT_DB_URL"),
+            chat_memory_index=os.environ.get("CHAT_MEMORY_INDEX", "").lower() in ("1", "true", "yes"),
         )
 
     def provider_keys(self) -> dict[str, str | None]:
