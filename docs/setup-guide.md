@@ -151,6 +151,12 @@ sets each check to `off`, `auto` (the default: run it when installed; a failure 
 absent tool leaves the claim `unverified` in the claim ledger), or `required` (an absent tool fails the
 claim).
 
+## 3b. Mac worker (run epochs on the Mac mini)
+
+Any epoch can run on a registered worker instead of the droplet, with the spend ledger kept on the
+control plane. On the Mac mini: clone the repo, run `scripts/setup-mac-worker.sh`, and paste a
+registration code from the dashboard's Execution panel. See [mac-worker.md](mac-worker.md).
+
 ## 4. DigitalOcean (ready to run, not created)
 
 Nothing on DigitalOcean was created. `doctl` on the laptop is authenticated as

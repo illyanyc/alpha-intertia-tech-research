@@ -41,6 +41,9 @@ from research.runtime import Runtime, build_runtime
 from research.selfdev.control import AutonomyStore, Checkpoint, Control
 from research.spend import CONFIG_DIR, Caps, PriceTable, SpendError, SpendLedger
 from research.store import CORPUS_NAMESPACES, Store
+from research.workers.api import check_target, dashboard_router, worker_router
+from research.workers.dispatch import RemoteDispatcher
+from research.workers.registry import WorkerRegistry
 
 log = logging.getLogger("research.api")
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard" / "index.html"
@@ -186,7 +189,8 @@ def create_app(
         own_graph = rt is None or rt.graph is None
         app.state.graph = open_graph_service(cfg.state_dir, app.state.store) if own_graph else rt.graph
         app.state.graph_jobs = graph_jobs(cfg, rt)
-        app.state.manager = EpochManager(rt.runner) if rt else None
+        app.state.workers = WorkerRegistry(cfg.state_dir / "workers.sqlite") if rt else None
+        app.state.manager = EpochManager(rt.runner, RemoteDispatcher(app.state.workers, rt.sink)) if rt else None
         if app.state.manager is not None:
             app.state.manager.start()
         if rt is not None and runtime is None:
@@ -200,6 +204,8 @@ def create_app(
                 app.state.graph.close()
             if rt is not None and runtime is None:
                 await rt.close()
+            if app.state.workers is not None:
+                app.state.workers.close()
 
     app = FastAPI(title="research", version="0.1.0", lifespan=lifespan)
     logins = LoginBroker()
@@ -305,6 +311,8 @@ def create_app(
 
     app.include_router(chat_router(auth))
     app.include_router(library_router(auth))
+    app.include_router(dashboard_router(auth))
+    app.include_router(worker_router())
 
     @app.get("/graph", response_class=HTMLResponse)
     async def graph_dashboard() -> HTMLResponse:
@@ -325,7 +333,9 @@ def create_app(
             "prices_confirmed": rt.ledger.prices.confirmed,
             "spend": await rt.ledger.totals(),
             "epochs_today": await rt.ledger.epochs_today(),
-            "queue": {"paused": q.paused, "running": q.running, "queued": len(q.queued), "last_error": q.last_error},
+            "queue": {"paused": q.paused, "running": q.running, "running_target": q.running_target,
+                      "queued": len(q.queued), "last_error": q.last_error},
+            "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},
             "corpora": CORPUS_NAMESPACES,
             "github": {"repo": f"https://github.com/{GITHUB_REPO}",
                        "pulls": f"https://github.com/{GITHUB_REPO}/pulls"},
@@ -403,7 +413,9 @@ def create_app(
         return await rt.sweep_citations()
 
     @app.post("/epochs", dependencies=auth)
-    async def start_epoch(spec: EpochSpec, rt: RuntimeDep, mgr: ManagerDep) -> EpochSpec:
+    async def start_epoch(spec: EpochSpec, request: Request, rt: RuntimeDep, mgr: ManagerDep) -> EpochSpec:
+        """``target`` overrides the dashboard's "Run next epoch on" for this epoch."""
+        check_target(request.app.state.workers, spec.target)
         try:
             rt.ledger.check_confirmed()
         except SpendError as exc:

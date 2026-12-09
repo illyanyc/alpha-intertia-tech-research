@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.alphainertia.research.worker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@APP_DIR@/.venv/bin/research-worker</string>
+    <string>run</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@APP_DIR@</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <!-- On SIGTERM (an auto-update restart) the worker finishes its running epoch before it exits. -->
+  <key>ExitTimeOut</key>
+  <integer>10800</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>@APP_DIR@/state/logs/worker.log</string>
+  <key>StandardErrorPath</key>
+  <string>@APP_DIR@/state/logs/worker.log</string>
+</dict>
+</plist>
