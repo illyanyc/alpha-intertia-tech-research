@@ -1,3 +1,6 @@
+import tomllib
+from pathlib import Path
+
 import pytest
 from pydantic import BaseModel
 
@@ -96,3 +99,13 @@ def test_schema_block_names_mechanism_card_fields():
     block = schema_block(MechanismCard)
     for field in ("constraints", "falsifier", "predictions", "prediction_units", "math_claims"):
         assert f'"{field}"' in block
+
+
+def test_roles_on_modal_reasoning_models_leave_room_for_the_answer():
+    cfg = tomllib.loads((Path(__file__).resolve().parents[1] / "config" / "models.toml").read_text())
+    tiers = cfg.get("tiers", {})
+    prices = PriceTable.load()
+    for role, agent in cfg["agents"].items():
+        model = agent.get("model") or tiers.get(agent.get("tier"), {}).get("model")
+        if model and prices.models[model].provider == "modal" and "DeepSeek" not in model:
+            assert agent["max_tokens"] >= 12000, f"{role} on {model}: thinking alone used 6000 tokens"
