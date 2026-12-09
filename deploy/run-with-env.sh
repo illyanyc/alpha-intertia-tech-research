@@ -11,7 +11,8 @@ if [ ! -r "$env_file" ]; then
   echo "env file not readable: $env_file" >&2
   exit 78
 fi
-perm=$(stat -f '%Lp' "$env_file" 2>/dev/null || stat -c '%a' "$env_file")
+# GNU stat first: on Linux `stat -f` means filesystem status and would not fail.
+perm=$(stat -c '%a' "$env_file" 2>/dev/null || stat -f '%Lp' "$env_file")
 case "$perm" in
   600|400) ;;
   *) echo "refusing $env_file: permissions $perm (want 600)" >&2; exit 78 ;;
