@@ -300,9 +300,14 @@ class ModelClient:
         validate: Callable[[T], None] | None = None,
         model: str | None = None,
     ) -> T:
-        """Call, parse, validate. On a bad reply, retry with the error appended, up to the repair limit."""
+        """Call, parse, validate. On a bad reply, retry with the error appended, up to the repair limit.
+
+        The model is shown the exact JSON Schema of ``schema``: a prompt that only names the model
+        ("Return JSON matching MechanismCard") lets it guess field names and types.
+        """
         retries = self.routing.retry("json_repair", 2)
-        prompt = user
+        shape = schema_block(schema)
+        prompt = f"{user}\n\n{shape}"
         last_error = ""
         for attempt in range(1, retries + 2):
             completion = await self.complete(epoch_id, role, system, prompt, attempt=attempt, model=model)
@@ -314,10 +319,21 @@ class ModelClient:
             except (ValueError, ValidationError) as exc:
                 last_error = str(exc)[:1500]
                 prompt = (
-                    f"{user}\n\nYour previous reply was rejected:\n{last_error}\n"
-                    f"Return only JSON matching {schema.__name__}."
+                    f"{user}\n\n{shape}\n\nYour previous reply was rejected:\n{last_error}\n"
+                    f"Return only JSON matching {schema.__name__}, with every required field."
                 )
         raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {last_error}")
+
+
+def schema_block(schema: type[BaseModel]) -> str:
+    """The JSON Schema the reply must validate against, compact, with the required fields named."""
+    js = schema.model_json_schema()
+    required = ", ".join(js.get("required", []))
+    return (
+        f"Reply with one JSON object that validates against this JSON Schema for {schema.__name__} "
+        f"(required fields: {required}). Use exactly these field names and types; do not add or rename fields.\n"
+        + json.dumps(js, separators=(",", ":"))
+    )
 
 
 def build_providers(keys: dict[str, str | None], *,

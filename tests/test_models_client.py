@@ -2,7 +2,8 @@ import pytest
 from pydantic import BaseModel
 
 from agentfakes import client
-from research.models_client import JSONRepairFailed, Routing, build_providers, parse_json
+from research.models import MechanismCard
+from research.models_client import JSONRepairFailed, Routing, build_providers, parse_json, schema_block
 from research.spend import BudgetExceeded, PriceTable
 
 
@@ -79,3 +80,19 @@ def test_build_providers_ignores_missing_keys_and_unknown_providers():
     assert build_providers({"anthropic": None}) == {}
     assert build_providers({"openai": "x", "gemini": "y"}) == {}
     assert set(build_providers({"anthropic": "test-key-not-real"})) == {"anthropic"}
+
+
+async def test_complete_json_shows_the_schema_and_repair_keeps_it(tmp_path):
+    replies = iter(['{"wrong": 1}', '{"answer": 7}'])
+    mc, provider = await client(tmp_path, lambda r, s, u: next(replies))
+    out = await mc.complete_json("e1", "solver", "You are the solver", "go", Out)
+    assert out.answer == 7
+    first, second = provider.calls[0]["user"], provider.calls[1]["user"]
+    assert "JSON Schema for Out" in first and '"answer"' in first and "required fields: answer" in first
+    assert "JSON Schema for Out" in second and "previous reply was rejected" in second
+
+
+def test_schema_block_names_mechanism_card_fields():
+    block = schema_block(MechanismCard)
+    for field in ("constraints", "falsifier", "predictions", "prediction_units", "math_claims"):
+        assert f'"{field}"' in block
