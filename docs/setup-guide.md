@@ -143,7 +143,10 @@ dependency closure), runs `lake comparator` on the two exports, and runs nanoda 
 nanoda must report a nonzero checked count, because it exits 0 on an empty export. `lake comparator` runs
 with `--inadvisably-no-sandbox`, because its own sandbox is bwrap (Linux only), so the worker's jail is the
 sandbox (no network, writes only to the job's work dir). Cost per claim on the home machine is about 30 s
-(compile + exports + both checks). The DigitalOcean sandbox unit does not set them yet. `config/verification.toml`
+(compile + exports + both checks). The DigitalOcean sandbox unit sets both too, and passes `--sandboxed`
+so `lake comparator` keeps its own bwrap sandbox, nested inside the worker's jail (about 48 s for both
+checks there). Code reaches that droplet only through `deploy/digitalocean/sync-sandbox.sh`, because it
+has no egress. `config/verification.toml`
 sets each check to `off`, `auto` (the default: run it when installed; a failure fails the claim; an
 absent tool leaves the claim `unverified` in the claim ledger), or `required` (an absent tool fails the
 claim).

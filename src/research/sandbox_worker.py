@@ -89,11 +89,24 @@ class WorkerConfig:
         )
 
     def ro_paths(self) -> list[Path]:
-        venv = Path(self.python).resolve().parents[1]
-        paths = [venv, Path(self.python).parent.parent, *self.extra_ro]
+        paths = [*interpreter_roots(Path(self.python)), Path(self.python).parent.parent, *self.extra_ro]
         if self.elan_home:
             paths.append(self.elan_home)
         return list(dict.fromkeys(p for p in paths if p.exists()))
+
+
+def interpreter_roots(exe: Path) -> list[Path]:
+    """The install root (the parent of bin/) of the interpreter and of every symlink hop to it. A uv venv
+    links through a minor-version alias directory (cpython-3.12-... -> cpython-3.12.16-...), and a bwrap
+    jail that binds only the resolved root cannot follow the alias."""
+    roots, hop = [], exe
+    for _ in range(16):
+        if not hop.is_symlink():
+            break
+        hop = hop.parent / os.readlink(hop)
+        roots.append(hop.parents[1])
+    roots.append(exe.resolve().parents[1])
+    return roots
 
 
 def child_env(cfg: WorkerConfig, home: str) -> dict[str, str]:
@@ -121,6 +134,8 @@ def bwrap_argv(cfg: WorkerConfig, workdir: Path, argv: list[str], *, cwd_lean: b
         "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
         "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
         "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",  # noqa: S108 - a fresh tmpfs inside the jail
+        # Empty mountpoints for `lake comparator`'s own bwrap, which covers these with tmpfs.
+        "--dir", "/home", "--dir", "/root", "--dir", "/run/user", "--dir", "/var",
     ]
     for p in cfg.ro_paths():
         cmd += ["--ro-bind", str(p), str(p)]
@@ -167,7 +182,9 @@ def _limits(cpu_s: int, mem_mb: int) -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
     resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 2**20, 512 * 2**20))
     if sys.platform.startswith("linux"):
-        resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 2**20, mem_mb * 2**20))
+        # RLIMIT_DATA, not RLIMIT_AS: Lean maps every Mathlib .olean read-only (about 5 GB of address
+        # space but little memory), which RLIMIT_AS counts. RLIMIT_DATA counts heap and anonymous maps.
+        resource.setrlimit(resource.RLIMIT_DATA, (mem_mb * 2**20, mem_mb * 2**20))
 
 
 async def run_jailed(

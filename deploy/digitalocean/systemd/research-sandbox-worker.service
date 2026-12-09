@@ -8,7 +8,12 @@ WorkingDirectory=/srv/sandbox
 Environment=SANDBOX_PYTHON=/srv/sandbox/venv/bin/python
 Environment=SANDBOX_LEAN_PROJECT=/srv/sandbox/lean
 Environment=SANDBOX_ELAN_HOME=/srv/sandbox/elan
-Environment=SANDBOX_MEM_MB=6144
+# Per-job RLIMIT_DATA. Lean maps Mathlib's oleans copy-on-write (counted, though mostly never
+# written), so it needs far more than it uses; MemoryMax below is the real RAM bound.
+Environment=SANDBOX_MEM_MB=16384
+# bwrap is available here, so the comparator runs its own sandbox inside the worker's jail.
+Environment="SANDBOX_COMPARATOR_CMD=/srv/sandbox/venv/bin/python {lean}/checks/fidelity.py comparator {work} --sandboxed"
+Environment="SANDBOX_KERNEL2_CMD=/srv/sandbox/venv/bin/python {lean}/checks/fidelity.py kernel2 {work}"
 ExecStart=/srv/sandbox/worker-venv/bin/research-sandbox-worker --root /srv/sandbox/jobs --backend bwrap
 Restart=on-failure
 RestartSec=10

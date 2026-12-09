@@ -91,6 +91,20 @@ def test_bwrap_argv_isolates(tmp_path):
     assert argv[-3:] == ["--", "python", "/work/notebook.py"]
 
 
+def test_jail_binds_every_hop_of_a_uv_venv_interpreter(tmp_path):
+    real = tmp_path / "uv" / "cpython-3.12.16" / "bin"
+    real.mkdir(parents=True)
+    (real / "python3.12").write_text("")
+    (tmp_path / "uv" / "cpython-3.12").symlink_to(tmp_path / "uv" / "cpython-3.12.16")
+    venv = tmp_path / "venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(tmp_path / "uv" / "cpython-3.12" / "bin" / "python3.12")
+    paths = WorkerConfig(root=tmp_path, backend="bwrap", python=str(venv / "python")).ro_paths()
+    assert tmp_path / "uv" / "cpython-3.12" in paths
+    assert (tmp_path / "uv" / "cpython-3.12.16").resolve() in paths
+    assert tmp_path / "venv" in paths
+
+
 def test_sbpl_profile_denies_network_and_home(tmp_path):
     profile = sbpl_profile(WorkerConfig(root=tmp_path, backend="sandbox-exec"), tmp_path / "w")
     assert "(deny default)" in profile and "(deny network*)" in profile
