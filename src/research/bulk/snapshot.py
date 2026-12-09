@@ -110,6 +110,7 @@ def list_files() -> list[str]:
 
 def scan_file(path: str, wanted_path: str, out_dir: str) -> tuple[str, int]:
     """Worker: one Parquet file -> one JSONL.gz of matching papers. Skips work already done."""
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
     out = Path(out_dir) / (path.replace("/", "__") + ".jsonl.gz")
     if out.exists():
         return path, -1
