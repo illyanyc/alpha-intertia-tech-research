@@ -1,5 +1,5 @@
 """The autonomous loop (``research-scheduler``): timed research epochs, a dev cycle after each epoch,
-merge-and-verify, automatic rollback, a nightly full eval, and the daily digest.
+merge-and-verify, automatic rollback, a weekly full eval, and the daily digest.
 
 Each tick, in order:
 
@@ -9,11 +9,13 @@ Each tick, in order:
    Three rollbacks in a row open a human checkpoint and stop dev cycles and merges.
 3. Merge green revert PRs (safety work continues while paused, never while killed).
 4. Paused or disabled: stop here.
-5. Poll self-dev PRs: merge when every required check is green and auto-merge is on; close on a
-   failed gate. One change is in flight at a time, so a rollback always names the right commit.
+5. Poll self-dev PRs: once test and guard are green, request one CI eval run (the run-evals label)
+   if the month's eval budget has room; merge when every required check is green and auto-merge
+   is on; close on a failed gate. One change is in flight at a time, so a rollback always names the right commit.
 6. Dev cycle: for the newest finished epoch, run the developer process, then open its PR.
 7. Research epoch when due, if the queue is idle and the epoch, day, and month caps leave room.
-8. Nightly full eval; a regression against the previous night rolls back the latest change.
+8. Scheduled full eval at most once a week (budget permitting); a regression against the previous
+   one rolls back the latest change.
 
 The scheduler holds no provider keys and runs no model. Spend goes through the service's ledger.
 
@@ -38,13 +40,13 @@ import httpx
 from pydantic import BaseModel, Field
 
 from research.epoch import EpochRecord, EpochSpec
-from research.evals import EvalReport, load_report, report_regressions
+from research.evals import EvalReport, load_report, report_regressions, report_spend
 from research.review_worker import FORBIDDEN_ENV
 from research.selfdev.bot import Bot, BotError, GitBot, TrackedPR
 from research.selfdev.control import AutonomyStore
 from research.selfdev.models import CodeProposal, utcnow
 from research.selfdev.regression import epoch_regressions
-from research.spend import CONFIG_DIR
+from research.spend import CONFIG_DIR, Caps
 
 log = logging.getLogger("research.selfdev.scheduler")
 # Checked after the scheduler pops its own three tokens, so any left over is a leak.
@@ -58,6 +60,7 @@ class AutonomyConfig(BaseModel):
     dev_cycle_after_epoch: bool = True
     nightly_eval: bool = True
     nightly_eval_hour: int = Field(default=3, ge=0, le=23)
+    nightly_eval_min_days: int = Field(default=7, ge=1)
     nightly_eval_cmd: list[str] = Field(default_factory=list)
     automerge: bool = False
     rotation: list[str] = Field(default_factory=list)
@@ -93,6 +96,7 @@ class SchedulerState(BaseModel):
     merged: list[MergedChange] = Field(default_factory=list)
     consecutive_rollbacks: int = 0
     last_nightly: date | None = None
+    eval_spend: dict[str, float] = Field(default_factory=dict)  # "YYYY-MM" -> USD (CI runs at worst case)
     last_error: str | None = None
     notes: list[str] = Field(default_factory=list)
 
@@ -178,9 +182,11 @@ class SubprocessEvals:
 
 class Scheduler:
     def __init__(self, config: AutonomyConfig, store: AutonomyStore, service: Service, bot: Bot,
-                 developer: DevRunner, evals: EvalRunner | None = None, *, reviews: Path | None = None) -> None:
+                 developer: DevRunner, evals: EvalRunner | None = None, *, reviews: Path | None = None,
+                 eval_caps: Caps | None = None) -> None:
         self.config, self.store, self.service, self.bot = config, store, service, bot
         self.developer, self.evals, self.reviews = developer, evals, reviews
+        self.eval_caps = eval_caps
         self.state_path = store.root / "scheduler.json"
         self.state = (SchedulerState.model_validate_json(self.state_path.read_text())
                       if self.state_path.exists() else SchedulerState())
@@ -210,6 +216,26 @@ class Scheduler:
     @property
     def automerge(self) -> bool:
         return self.config.automerge and self.bot.can_push and not self.halted_by_rollbacks
+
+    @property
+    def eval_run_usd(self) -> float:
+        """Worst case for one full eval run: every epoch at the eval epoch cap, bounded by the day cap."""
+        c = self.eval_caps
+        return min(c.day_usd, c.epochs_per_day * c.epoch_usd) if c else 0.0
+
+    def _eval_budget_left(self, now: datetime) -> float:
+        c = self.eval_caps
+        if c is None or not c.confirmed:
+            return 0.0
+        return c.month_usd - self.state.eval_spend.get(now.strftime("%Y-%m"), 0.0)
+
+    def _charge_evals(self, now: datetime, usd: float) -> None:
+        month = now.strftime("%Y-%m")
+        self.state.eval_spend[month] = round(self.state.eval_spend.get(month, 0.0) + usd, 4)
+
+    def _latest_eval_report(self) -> Path | None:
+        reports = sorted((self.store.root / "evals").glob("*.json"))
+        return reports[-1] if reports else None
 
     def _unverified(self) -> list[MergedChange]:
         return [m for m in self.state.merged if not m.verified and not m.rolled_back]
@@ -260,6 +286,9 @@ class Scheduler:
                          "dev_cycle_after_epoch": self.config.dev_cycle_after_epoch,
                          "nightly_eval_hour": self.config.nightly_eval_hour if self.config.nightly_eval else None},
             "last_nightly": self.state.last_nightly.isoformat() if self.state.last_nightly else None,
+            "eval_budget": {"month_usd": self.eval_caps.month_usd if self.eval_caps else 0.0,
+                            "spent_usd": self.state.eval_spend.get(now.strftime("%Y-%m"), 0.0),
+                            "run_worst_case_usd": self.eval_run_usd},
             "last_error": self.state.last_error, "notes": self._notes,
         })
         return state
@@ -336,6 +365,8 @@ class Scheduler:
                 self._digest(f"#{pr.number} closed: {pr.title}", now)
             elif st.state == "failed":
                 await self._failed(pr, st.detail, st.guard_failed, now)
+            elif st.state == "needs_evals":
+                await self._request_evals(pr, now)
             elif st.state == "green":
                 await self._green(pr, now)
             elif now - pr.opened_at > timedelta(hours=self.config.merge_wait_hours):
@@ -344,6 +375,19 @@ class Scheduler:
                 self._digest(f"#{pr.number} closed: checks never finished ({st.detail})", now)
             else:
                 self._note(f"#{pr.number} {st.detail}")
+
+    async def _request_evals(self, pr: TrackedPR, now: datetime) -> None:
+        cost = self.eval_run_usd
+        if cost <= 0 or self._eval_budget_left(now) < cost:
+            self._note(f"#{pr.number} waits for eval budget: ${self._eval_budget_left(now):.2f} left this month, "
+                       f"a run can cost ${cost:.2f} (config/eval-caps.toml)")
+            return
+        latest = self._latest_eval_report()
+        baseline = load_report(latest).model_dump_json() if latest else None
+        await self.bot.request_evals(pr, baseline)
+        pr.evals_requested = True
+        self._charge_evals(now, cost)
+        self._digest(f"requested evals on #{pr.number} (up to ${cost:.2f} of the monthly eval budget)", now)
 
     async def _failed(self, pr: TrackedPR, detail: str, guard_failed: bool, now: datetime) -> None:
         if pr.revert:
@@ -463,7 +507,13 @@ class Scheduler:
         if not self.config.nightly_eval or self.evals is None:
             return
         local = now.astimezone()
-        if local.hour != self.config.nightly_eval_hour or self.state.last_nightly == local.date():
+        if local.hour != self.config.nightly_eval_hour:
+            return
+        last = self.state.last_nightly
+        if last is not None and (local.date() - last).days < self.config.nightly_eval_min_days:
+            return
+        if self._eval_budget_left(now) < self.eval_run_usd or self.eval_run_usd <= 0:
+            self._note("scheduled eval skipped: not enough eval budget left this month")
             return
         self.state.last_nightly = local.date()
         evals_dir = self.store.root / "evals"
@@ -473,19 +523,20 @@ class Scheduler:
         report = await self.evals.run(out)
         if report is None:
             return
-        summary = report.summary()
-        self._digest(f"nightly eval: {json.dumps(summary)}", now)
+        spent = report_spend(out) if out.exists() else self.eval_run_usd
+        self._charge_evals(now, spent)
+        self._digest(f"weekly eval (${spent:.2f}): {json.dumps(report.summary())}", now)
         if not previous:
             return
         reasons = report_regressions(load_report(previous[-1]), report)
         if not reasons:
             return
-        since = [m for m in self.state.merged if not m.rolled_back
-                 and m.merged_at.astimezone().date() >= (local.date() - timedelta(days=1))]
+        since = [m for m in self.state.merged if not m.rolled_back and last is not None
+                 and m.merged_at.astimezone().date() >= last]
         if since:
-            await self._rollback(since[-1], now, "nightly eval regressed: " + "; ".join(reasons))
+            await self._rollback(since[-1], now, "weekly eval regressed: " + "; ".join(reasons))
         else:
-            self._digest("nightly eval regressed with no self-dev change since the last run: " + "; ".join(reasons),
+            self._digest("weekly eval regressed with no self-dev change since the last run: " + "; ".join(reasons),
                          now)
 
 
@@ -521,6 +572,7 @@ def main() -> None:
         SubprocessDeveloper(repo, state, dev_token, url, config.developer_timeout_minutes * 60),
         SubprocessEvals(config.nightly_eval_cmd, repo),
         reviews=repo / "reviews",
+        eval_caps=Caps.load(CONFIG_DIR / "eval-caps.toml"),
     )
 
     async def loop() -> None:

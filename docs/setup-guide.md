@@ -271,9 +271,9 @@ next epoch rolls it back with a revert PR if it regresses. Processes:
   `config/models.toml`) through the service's `/internal/dev/complete` proxy, so the spend caps apply.
   Writes `state/selfdev/proposals/<epoch>.json`. It never runs code and never touches git.
 - `research-scheduler` (launchd `com.alphainertia.research.scheduler`, env `scheduler.env`): timed epochs,
-  the dev cycle, PR polling, merge, verification, rollback, the nightly eval, and the daily digest in
+  the dev cycle, PR polling, merge, verification, rollback, the weekly eval, and the daily digest in
   `state/autonomy/digests/<day>.md`. Holds the API token, the developer token, and the bot's GitHub
-  token; no provider keys. Schedule in `config/autonomy.toml` (epoch every 8 h, nightly eval at 03:00).
+  token; no provider keys. Schedule in `config/autonomy.toml` (epoch every 8 h; full eval at most weekly, at 03:00).
 
 **What the developer may change** (`src/research/selfdev/guard.py`, enforced by the `selfdev-gate`
 workflow from `main`): `src/research/agents/` except `review.py`, `lean.py`, `modeling.py`;
@@ -285,13 +285,21 @@ the updater. Added lines may not read the environment or files, start processes,
 reflection, reach providers or the ledger directly, or add network clients or URLs.
 
 **Merge rule.** A `selfdev/` PR merges only when `test`, `guard`, and `evals` all succeed (a skip is
-not a success). `evals` runs main's frozen cases and fixtures on the base and on the PR, and fails
-unless every positive control passes and no case, refusal rate, or support recall regressed against
-the base. Revert PRs need `test` and `guard`. One change is in flight at a time.
+not a success). `evals` runs only after `test` and `guard` are green and the scheduler adds the
+`run-evals` label, which it does only when the month's eval budget has room. It runs main's frozen
+cases and fixtures once on the PR head, and fails unless every positive control passes and no case,
+refusal rate, or support recall regressed against the baseline (the latest weekly eval, posted on the
+PR by the bot). Revert PRs need `test` and `guard`. One change is in flight at a time.
+
+**Eval budget** (`config/eval-caps.toml`, confirmed): $0.50 per eval epoch, $10 a day, $40 a month. A
+full run is 18 epochs, so at most $9, and always fits a day. Full evals run only for a waiting developer
+PR and at most once a week on this host. The scheduler counts each CI run at the $9 worst case and the
+weekly run at its actual spend, and starts neither past $40 a month. With the main caps ($150 a month)
+the total ceiling is about $190.
 
 **Rollback.** If the updater has not deployed a merge within 30 minutes, or the first epoch on the new
 code errors, fails a check that passed before, or drops its outcome on the same phenomenon, the
-scheduler opens and merges a revert PR. A nightly-eval regression reverts the latest change.
+scheduler opens and merges a revert PR. A weekly-eval regression reverts the latest change.
 
 **Human checkpoints** (dashboard, "Autonomy"): a proposal that needs protected core, a cap increase, or
 a new paid resource (new dependency, model, deploy target, network client, or URL); and three
@@ -309,9 +317,9 @@ the running epoch).
    and listed in the digest but no PR is opened.
 3. GitHub: an environment named `selfdev-evals` with its own low-cap provider and Turbopuffer keys (the
    PR's agent code runs there during the eval job). Branch protection on `main`: require `test`,
-   `guard`, and `evals`, and allow the bot's token to merge.
-4. Set the numbers in `config/eval-caps.toml` and `confirmed = true` (a cap decision; until then eval
-   epochs refuse to start, positive controls skip, and nothing can auto-merge).
+   `guard`, and `evals` (a skipped `evals`, as on human PRs, counts as passing there; the scheduler
+   still requires a real success), and allow the bot's token to merge.
+4. Eval caps are set and confirmed (above); raising them is a cap decision.
 5. When the evals pass on real rows, set `automerge = true` in `config/autonomy.toml` in a reviewed PR.
 
 ## 7. Every environment variable

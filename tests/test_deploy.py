@@ -73,13 +73,16 @@ def test_scheduler_is_restarted_by_the_updater_and_never_reads_service_env():
 
 def test_selfdev_gate_runs_trusted_code_and_frozen_evals():
     wf = (ROOT / ".github" / "workflows" / "selfdev-gate.yml").read_text()
-    assert "\n  pull_request:\n" in wf and "persist-credentials: false" in wf
+    assert "\n  pull_request:\n" in wf and "persist-credentials: false" in wf and "labeled]" in wf
     guard_job = wf.split("\n  evals:\n")[0]
     assert "github.event.pull_request.head.sha" not in guard_job  # the guard reads the PR only as data
     assert "python -m research.selfdev.guard" in guard_job
     evals_job = wf.split("\n  evals:\n")[1]
     assert "needs.guard.outputs.eligible == 'true'" in evals_job and "revert != 'true'" in evals_job
-    assert 'cp -R "base/$p" "head/$p"' in evals_job and "--previous ../base-report.json" in evals_job
+    assert "github.event.label.name == 'run-evals'" in evals_job  # only the scheduler's label spends
+    assert 'cp -R "base/$p" "head/$p"' in evals_job and "--caps config/eval-caps.toml" in evals_job
+    assert evals_job.count("python -m research.evals") == 1  # one full run per PR
+    assert "LABELER: ${{ github.event.sender.login }}" in evals_job
     assert "--gate" in evals_job and "environment: selfdev-evals" in evals_job
 
 
@@ -89,7 +92,11 @@ def test_autonomy_config_defaults_are_safe():
     assert "config/eval-caps.toml" in cfg.nightly_eval_cmd
     assert "RESEARCH_STATE_DIR=state/eval-nightly" in cfg.nightly_eval_cmd
     eval_caps = Caps.load(ROOT / "config" / "eval-caps.toml")
-    assert eval_caps.confirmed and eval_caps.epoch_usd <= 0.5 and eval_caps.day_usd <= 2.0
+    assert eval_caps.confirmed and (eval_caps.epoch_usd, eval_caps.day_usd, eval_caps.month_usd) == (0.5, 10, 40)
+    assert eval_caps.epochs_per_day * eval_caps.epoch_usd <= eval_caps.day_usd  # one full run (18 epochs) fits
+    assert cfg.nightly_eval_min_days == 7
+    main_caps = Caps.load(ROOT / "config" / "caps.toml")
+    assert main_caps.month_usd + eval_caps.month_usd <= 200
     route = Routing.load(ROOT / "config" / "models.toml").agents["developer"]
     assert route.model in PriceTable.load(ROOT / "config" / "prices.toml").models
     assert tomllib.loads((ROOT / "config" / "caps.toml").read_text())["epochs_per_day"] >= 1
