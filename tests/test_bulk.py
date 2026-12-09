@@ -10,6 +10,7 @@ from pydantic import SecretStr
 
 from fakes import FakeTurbopuffer, unit
 from research.api import create_app
+from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import LegitFetcher, blocked, candidate_urls
 from research.bulk.jobs import JobStore
 from research.bulk.openalex import OpenAlexClient, PruneRule, keep, to_meta
@@ -266,11 +267,8 @@ def openalex_transport(works: dict[str, dict]) -> httpx.MockTransport:
                 200, json={"meta": {"next_cursor": None}, "results": [works[i] for i in ids if i in works]}
             )
         core = [w for w in works.values() if w["title"].startswith("Core")]
-        cursor = request.url.params.get("cursor")
-        return httpx.Response(
-            200,
-            json={"meta": {"next_cursor": None if cursor != "*" else None}, "results": core if cursor == "*" else []},
-        )
+        first = request.url.params.get("cursor") == "*" or request.url.params.get("page") == "1"
+        return httpx.Response(200, json={"meta": {"next_cursor": None}, "results": core if first else []})
 
     return httpx.MockTransport(handler)
 
@@ -422,3 +420,58 @@ async def test_library_page_api_is_served_by_the_bulk_backend(tmp_path):
         assert c.post(f"/ingest/jobs/{job_id}/pause", headers=h).status_code == 409  # finished jobs stay finished
         wanted = c.get("/ingest/wanted", headers=h).json()
         assert [w["doc_id"] for w in wanted["items"]] == ["openalex:W2"]
+
+
+async def test_backfill_registers_existing_rows_in_every_corpus(tmp_path):
+    tp = FakeTurbopuffer()
+    plain = Store(tp)  # written before the registry existed
+    await plain.upsert(AddItemsRequest(corpus="energy-grid", source_key="nerc", rows=[
+        ItemRow(id=f"nerc#{i}", modality="chunk", vector=unit(i), title="NERC", text="t", kind="seed")
+        for i in range(3)]))
+    await plain.upsert(AddItemsRequest(corpus="negative-energy", source_key="arxiv:1", rows=[
+        ItemRow(id="arxiv:1#a", modality="abstract", vector=unit(1), title="QI", text="abs", kind="discovered")]))
+    reg = DocRegistry(tmp_path / "lib.sqlite")
+    assert reg.is_empty()
+    counts = await backfill_registry(Store(tp, registry=reg), reg)
+    assert counts["energy-grid"] == 1 and counts["negative-energy"] == 1 and counts["quantum"] == 0
+    assert reg.get("energy-grid", "nerc").rows == 3 and reg.get("energy-grid", "nerc").kind == "seed"
+    assert reg.get(None, "arxiv:1").corpus == "negative-energy"
+    all_page = reg.list(None, limit=1)
+    assert all_page.total == 2 and all_page.next_cursor
+    second = reg.list(None, limit=1, cursor=all_page.next_cursor)
+    assert {all_page.items[0].corpus, second.items[0].corpus} == {"energy-grid", "negative-energy"}
+    assert reg.list("energy-grid").total == 1
+
+
+async def test_openalex_pages_without_a_key_and_uses_cursors_with_one():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        page = int(request.url.params.get("page", "1"))
+        n = 200 if page == 1 else 5
+        return httpx.Response(200, json={"meta": {"next_cursor": None},
+                                         "results": [work(f"W{page}{i}", title="t") for i in range(n)]})
+
+    keyless = OpenAlexClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), min_interval_s=0)
+    out = await keyless.search("x", max_results=1000)
+    assert len(out) == 205 and [s.get("page") for s in seen] == ["1", "2"] and "cursor" not in seen[0]
+    seen.clear()
+    keyed = OpenAlexClient(api_key="k-test", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                           min_interval_s=0)
+    await keyed.search("x", max_results=10)
+    assert seen[0]["cursor"] == "*" and seen[0]["api_key"] == "k-test"
+
+
+async def test_all_namespaces_listing_in_the_library_api(tmp_path):
+    reg = DocRegistry(tmp_path / "library.sqlite")
+    store = Store(FakeTurbopuffer(), registry=reg)
+    for corpus, key in (("energy-grid", "a"), ("quantum", "b")):
+        await store.upsert(AddItemsRequest(corpus=corpus, source_key=key, rows=[
+            ItemRow(id=f"{key}#a", modality="abstract", vector=unit(1), title=key, text="t", kind="seed")]))
+    app = create_app(Settings(api_token=SecretStr("tok-all"), state_dir=tmp_path), store=store)
+    with TestClient(app) as c:
+        h = {"Authorization": "Bearer tok-all"}
+        page = c.get("/library/documents", headers=h).json()
+        assert {d["corpus"] for d in page["items"]} == {"energy-grid", "quantum"}
+        assert c.get("/library/documents/b", headers=h).json()["corpus"] == "quantum"

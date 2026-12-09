@@ -1,5 +1,6 @@
 """FastAPI control API. External callers use HTTP; agents call the same Store in-process."""
 
+import asyncio
 import json
 import logging
 import os
@@ -15,6 +16,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
+from research.bulk.backfill import backfill_registry
 from research.bulk.jobs import JobStore
 from research.bulk.library_client import BulkLibraryClient
 from research.bulk.rawstore import raw_store_from_settings
@@ -138,6 +140,8 @@ def create_app(
         ) if bulk_registry is not None else None) or StoreLibraryClient(
             app.state.store, discovery_log=rt.discovery.log if rt and rt.discovery else None,
             limits=rt.discovery.config.limits if rt and rt.discovery else None, raw_root=cfg.state_dir / "raw")
+        if bulk_registry is not None and bulk_registry.is_empty() and app.state.store is not None:
+            app.state.registry_backfill = asyncio.create_task(backfill_registry(app.state.store, bulk_registry))
         app.state.manager = EpochManager(rt.runner) if rt else None
         if app.state.manager is not None:
             app.state.manager.start()

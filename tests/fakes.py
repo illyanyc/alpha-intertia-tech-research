@@ -40,6 +40,8 @@ def _match(row: dict[str, Any], flt: Any) -> bool:
             return v not in value
         case "Gt":
             return v is not None and v > value
+        case "Gt":
+            return v is not None and v > value
         case "Gte":
             return v is not None and v >= value
         case "Lte":

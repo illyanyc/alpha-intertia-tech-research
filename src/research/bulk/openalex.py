@@ -22,6 +22,7 @@ SELECT = ",".join([
 ])
 IDS_PER_REQUEST = 100
 USD_PER_REQUEST = 0.0001
+MAX_PAGED_RESULTS = 10_000  # OpenAlex's limit for page= paging; deeper needs cursor= and an API key
 
 
 class OpenAlexBudget(RuntimeError):
@@ -132,15 +133,26 @@ class OpenAlexClient:
 
     async def search(self, filter_: str, *, max_results: int,
                      sort: str = "cited_by_count:desc") -> list[dict[str, Any]]:
+        """Cursor paging needs an API key; without one, page paging (OpenAlex allows up to 10,000 results)."""
         out: list[dict[str, Any]] = []
-        cursor = "*"
-        while cursor and len(out) < max_results:
-            data = await self._get("works", {"filter": filter_, "sort": sort, "per_page": 200, "cursor": cursor,
-                                             "select": SELECT})
-            out.extend(to_meta(w) for w in data.get("results", []))
-            cursor = (data.get("meta") or {}).get("next_cursor")
-            if not data.get("results"):
+        params: dict[str, Any] = {"filter": filter_, "sort": sort, "per_page": 200, "select": SELECT}
+        if "api_key" in self._params:
+            cursor: str | None = "*"
+            while cursor and len(out) < max_results:
+                data = await self._get("works", {**params, "cursor": cursor})
+                out.extend(to_meta(w) for w in data.get("results", []))
+                cursor = (data.get("meta") or {}).get("next_cursor")
+                if not data.get("results"):
+                    break
+            return out[:max_results]
+        page = 1
+        while len(out) < min(max_results, MAX_PAGED_RESULTS):
+            data = await self._get("works", {**params, "page": page})
+            results = data.get("results", [])
+            out.extend(to_meta(w) for w in results)
+            if len(results) < 200:
                 break
+            page += 1
         return out[:max_results]
 
     async def count(self, filter_: str) -> int:

@@ -18,6 +18,7 @@ import sys
 
 import httpx
 
+from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import USER_AGENT, LegitFetcher
 from research.bulk.jobs import JobStore
 from research.bulk.openalex import OpenAlexClient
@@ -84,6 +85,7 @@ def main() -> None:
     s.add_argument("job_id", nargs="?")
     for name in ("pause", "resume"):
         sub.add_parser(name).add_argument("job_id")
+    sub.add_parser("backfill-registry")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = Settings.from_env()
@@ -105,6 +107,10 @@ def main() -> None:
             jobs.set(args.job_id, status="paused")
         case "resume":
             jobs.set(args.job_id, status="queued", last_error=None)
+        case "backfill-registry":
+            store = build_store(settings)
+            assert store.registry is not None
+            print(json.dumps(asyncio.run(backfill_registry(store, store.registry))))
         case _:
             parser.print_help()
             sys.exit(2)

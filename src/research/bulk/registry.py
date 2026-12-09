@@ -183,10 +183,11 @@ class DocRegistry:
         d["cited_by_kept"] = d.get("cited_by_kept") or 0
         return cls.model_validate({k: v for k, v in d.items() if k in cls.model_fields})
 
-    def get(self, corpus: str, doc_id: str) -> DocumentRecord | None:
+    def get(self, corpus: str | None, doc_id: str) -> DocumentRecord | None:
+        """One document; with ``corpus=None`` the first corpus that has this id."""
+        sql = "SELECT * FROM documents WHERE doc_id = ?" + (" AND corpus = ?" if corpus else "") + " ORDER BY corpus"  # noqa: S608
         with self._lock:
-            row = self._db.execute("SELECT * FROM documents WHERE corpus = ? AND doc_id = ?",
-                                   (corpus, doc_id)).fetchone()
+            row = self._db.execute(sql, (doc_id, corpus) if corpus else (doc_id,)).fetchone()
         return self._summary(row, DocumentRecord) if row else None  # type: ignore[return-value]
 
     def find_by_doi(self, corpus: str, doi: str | None) -> str | None:
@@ -198,10 +199,15 @@ class DocRegistry:
                                    (corpus, d)).fetchone()
         return row["doc_id"] if row else None
 
-    def list(self, corpus: str, *, q: str | None = None, kind: str | None = None, hop: int | None = None,
+    def list(self, corpus: str | None, *, q: str | None = None, kind: str | None = None, hop: int | None = None,
              status: str | None = None, has_raw: bool | None = None, license: str | None = None,
              limit: int = 50, cursor: str | None = None) -> DocumentPage:
-        where, args = ["corpus = ?"], [corpus]
+        """Keyset paging ordered by (corpus, doc_id). ``corpus=None`` spans every corpus."""
+        where: list[str] = []
+        args: list = []
+        if corpus:
+            where.append("corpus = ?")
+            args.append(corpus)
         if q:
             where.append("(title LIKE ? OR doi LIKE ? OR doc_id LIKE ?)")
             args += [f"%{q}%"] * 3
@@ -211,27 +217,36 @@ class DocRegistry:
                 args.append(val)
         if has_raw is not None:
             where.append("raw_key IS NOT NULL" if has_raw else "raw_key IS NULL")
-        clause = " AND ".join(where)
+        clause = " AND ".join(where) or "1 = 1"
         after = _decode(cursor)
         limit = min(max(limit, 1), 200)
         with self._lock:
             total = self._db.execute(f"SELECT COUNT(*) FROM documents WHERE {clause}", args).fetchone()[0]  # noqa: S608
-            page_args = [*args, after] if after else args
+            page_clause, page_args = clause, list(args)
+            if after and "\x1f" in after:
+                after_corpus, after_id = after.split("\x1f", 1)
+                page_clause += " AND (corpus > ? OR (corpus = ? AND doc_id > ?))"
+                page_args += [after_corpus, after_corpus, after_id]
             rows = self._db.execute(
-                f"SELECT * FROM documents WHERE {clause}{' AND doc_id > ?' if after else ''} "  # noqa: S608
-                "ORDER BY doc_id LIMIT ?", [*page_args, limit + 1]).fetchall()
+                f"SELECT * FROM documents WHERE {page_clause} ORDER BY corpus, doc_id LIMIT ?",  # noqa: S608
+                [*page_args, limit + 1]).fetchall()
         items = [self._summary(r) for r in rows[:limit]]
-        nxt = _encode(items[-1].doc_id) if len(rows) > limit and items else None
+        nxt = _encode(f"{items[-1].corpus}\x1f{items[-1].doc_id}") if len(rows) > limit and items else None
         return DocumentPage(items=items, next_cursor=nxt, total=total)
 
-    def wanted(self, corpus: str, *, hop: int | None = None, limit: int = 50, cursor: str | None = None) -> WantedPage:
+    def wanted(self, corpus: str | None, *, hop: int | None = None, limit: int = 50,
+               cursor: str | None = None) -> WantedPage:
         page = self.list(corpus, status="wanted", hop=hop, limit=limit, cursor=cursor)
         items = []
         for s in page.items:
-            rec = self.get(corpus, s.doc_id)
+            rec = self.get(s.corpus, s.doc_id)
             items.append(WantedItem(doc_id=s.doc_id, doi=s.doi, title=s.title, year=s.year, hop=s.hop,
                                     cited_by_kept=rec.cited_by_kept if rec else 0, url=s.url))
         return WantedPage(items=items, next_cursor=page.next_cursor, total=page.total)
+
+    def is_empty(self) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM documents LIMIT 1").fetchone() is None
 
     def counts(self, corpus: str) -> dict[str, int]:
         with self._lock:

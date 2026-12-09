@@ -28,7 +28,6 @@ from research.library.models import (
 )
 from research.store import Store
 
-DEFAULT_CORPUS = "energy-grid"
 KINDS = {"seed", "discovered", "bulk"}
 PHASES = {"core", "hop1", "hop2", "fetch", "embed", "store"}
 
@@ -64,7 +63,7 @@ class BulkLibraryClient:
         self.job_store = jobs
 
     async def list_documents(self, query: DocumentQuery) -> DocumentPage:
-        page = self.registry.list(query.corpus or DEFAULT_CORPUS, q=query.q or None, kind=query.kind, hop=query.hop,
+        page = self.registry.list(query.corpus or None, q=query.q or None, kind=query.kind, hop=query.hop,
                                   status=query.status, has_raw=query.has_raw, license=query.license,
                                   limit=query.limit, cursor=query.cursor)
         items = []
@@ -76,12 +75,11 @@ class BulkLibraryClient:
 
     async def get_document(self, doc_id: str, corpus: str | None, include_vectors: bool = False
                            ) -> DocumentDetail | None:
-        corpus = corpus or DEFAULT_CORPUS
-        rec = self.registry.get(corpus, doc_id)
+        rec = self.registry.get(corpus or None, doc_id)
         if rec is None:
             return None
         chunks = []
-        for r in await self.store.chunks(corpus, doc_id, include_vectors=include_vectors):  # type: ignore[arg-type]
+        for r in await self.store.chunks(rec.corpus, doc_id, include_vectors=include_vectors):  # type: ignore[arg-type]
             vec = r.get("vector") if include_vectors else None
             chunks.append(Chunk(id=str(r["id"]), modality=str(r.get("modality") or "chunk"), page=r.get("page"),
                                 text=str(r.get("text") or ""), vector_dim=768,
@@ -90,7 +88,7 @@ class BulkLibraryClient:
                               cited_by=rec.cited_by, source_url=rec.source_url, chunks=chunks)
 
     async def raw(self, doc_id: str, corpus: str | None) -> RawFile | None:
-        rec = self.registry.get(corpus or DEFAULT_CORPUS, doc_id)
+        rec = self.registry.get(corpus or None, doc_id)
         if rec is None or rec.raw is None:
             return None
         data = await self.raw_store.get(rec.raw.key)
@@ -123,7 +121,7 @@ class BulkLibraryClient:
         return _job(self.job_store.summary(job_id))  # type: ignore[arg-type]
 
     async def wanted(self, corpus: str | None, hop: int | None, limit: int, cursor: str | None) -> WantedPage:
-        page = self.registry.wanted(corpus or DEFAULT_CORPUS, hop=hop, limit=limit, cursor=cursor)
+        page = self.registry.wanted(corpus or None, hop=hop, limit=limit, cursor=cursor)
         return WantedPage(items=[WantedItem(doc_id=w.doc_id, doi=w.doi, title=w.title or w.doc_id, year=w.year,
                                             hop=w.hop, cited_by_kept=w.cited_by_kept, url=w.url) for w in page.items],
                           next_cursor=page.next_cursor, total=page.total)
