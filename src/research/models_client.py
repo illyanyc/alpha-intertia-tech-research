@@ -44,6 +44,7 @@ class ProviderReply(BaseModel):
     output_tokens: int
     reasoning: str | None = None
     reasoning_kind: ReasoningKind = "none"
+    stop_reason: str | None = None  # as the provider reports it: end_turn, max_tokens, stop, length, ...
 
 
 class Completion(ProviderReply):
@@ -79,6 +80,7 @@ class AnthropicProvider:
             output_tokens=msg.usage.output_tokens,
             reasoning=thinking or None,
             reasoning_kind="summarized" if thinking else "none",
+            stop_reason=msg.stop_reason,
         )
 
 
@@ -111,7 +113,8 @@ class ModalModelProvider:
         })
         resp.raise_for_status()
         body: dict[str, Any] = resp.json()
-        message = body["choices"][0]["message"]
+        choice = body["choices"][0]
+        message = choice["message"]
         usage = body.get("usage") or {}
         reasoning = message.get("reasoning_content") or None
         return ProviderReply(
@@ -120,6 +123,7 @@ class ModalModelProvider:
             output_tokens=int(usage.get("completion_tokens", 0)),
             reasoning=reasoning,
             reasoning_kind="raw" if reasoning else "none",
+            stop_reason=choice.get("finish_reason"),
         )
 
 
@@ -134,11 +138,16 @@ class Route(BaseModel):
     tier: str | None = None
     max_tokens: int = Field(gt=0)
     expected_output_tokens: int | None = Field(default=None, gt=0)
+    # Floor for the expected output and for the ledger's clamp: a reasoning model given less than
+    # this spends it all thinking and returns empty content.
+    min_output_tokens: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _bounded(self) -> Route:
         if self.expected_output_tokens is not None and self.expected_output_tokens > self.max_tokens:
             raise ValueError("expected_output_tokens cannot exceed max_tokens")
+        if self.min_output_tokens is not None and self.min_output_tokens > self.max_tokens:
+            raise ValueError("min_output_tokens cannot exceed max_tokens")
         return self
 
 
@@ -199,8 +208,40 @@ class Routing(BaseModel):
         return out
 
 
+LENGTH_STOPS = frozenset({"max_tokens", "length", "max_output_tokens"})
+
+
+class AttemptFailure(BaseModel):
+    attempt: int
+    model: str
+    error: str
+    empty: bool
+    stop_reason: str | None
+    output_tokens: int
+    max_tokens: int
+    reasoning_chars: int = 0
+
+
 class JSONRepairFailed(RuntimeError):
-    pass
+    def __init__(self, message: str, attempts: list[AttemptFailure] | None = None) -> None:
+        super().__init__(message)
+        self.attempts = attempts or []
+
+
+def describe_failure(completion: Completion, error: str) -> AttemptFailure:
+    """Tell a too-small output budget (empty, stopped at the limit) from an empty provider reply."""
+    empty = not completion.text.strip()
+    if empty:
+        budget = f"{completion.output_tokens} of {completion.max_tokens} output tokens"
+        if completion.stop_reason in LENGTH_STOPS or (completion.max_tokens and
+                                                      completion.output_tokens >= completion.max_tokens):
+            error = (f"empty output: stopped at the output limit (stop_reason={completion.stop_reason}, {budget}, "
+                     f"{len(completion.reasoning or '')} reasoning chars); the output budget is too small")
+        else:
+            error = f"empty output from the provider (stop_reason={completion.stop_reason}, {budget})"
+    return AttemptFailure(attempt=completion.attempt, model=completion.model, error=error[:1500], empty=empty,
+                          stop_reason=completion.stop_reason, output_tokens=completion.output_tokens,
+                          max_tokens=completion.max_tokens, reasoning_chars=len(completion.reasoning or ""))
 
 
 TraceSink = Callable[[Completion], Awaitable[None]]
@@ -250,9 +291,8 @@ class ModelClient:
     async def expected_output(self, role: str, model: str) -> int:
         route = self.routing.agents[role]
         measured = await self.ledger.median_output(role, model, min_epochs=MEASURED_AFTER_EPOCHS)
-        if measured is not None:
-            return min(measured, route.max_tokens)
-        return route.expected_output_tokens or route.max_tokens
+        expected = measured if measured is not None else (route.expected_output_tokens or route.max_tokens)
+        return min(max(expected, route.min_output_tokens or 0), route.max_tokens)
 
     async def complete(
         self,
@@ -308,7 +348,7 @@ class ModelClient:
         retries = self.routing.retry("json_repair", 2)
         shape = schema_block(schema)
         prompt = f"{user}\n\n{shape}"
-        last_error = ""
+        failures: list[AttemptFailure] = []
         for attempt in range(1, retries + 2):
             completion = await self.complete(epoch_id, role, system, prompt, attempt=attempt, model=model)
             try:
@@ -317,12 +357,53 @@ class ModelClient:
                     validate(obj)
                 return obj
             except (ValueError, ValidationError) as exc:
-                last_error = str(exc)[:1500]
+                failure = describe_failure(completion, str(exc))
+                failures.append(failure)
+                log.warning("%s attempt %d on %s: %s", role, attempt, completion.model, failure.error)
                 prompt = (
-                    f"{user}\n\n{shape}\n\nYour previous reply was rejected:\n{last_error}\n"
+                    f"{user}\n\n{shape}\n\nYour previous reply was rejected:\n{failure.error}\n"
                     f"Return only JSON matching {schema.__name__}, with every required field."
                 )
-        raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {last_error}")
+        detail = "; ".join(f"attempt {f.attempt}: {f.error}" for f in failures)
+        raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {detail}"[:4000],
+                               failures)
+
+
+def max_json_tokens(schema: type[BaseModel]) -> int:
+    """Tokens (at the ledger's estimate) of the largest JSON a bounded model can validate as: every
+    list at max_length, every string at max_length, the longest literal. Raises on an unbounded field."""
+
+    def size(node: dict[str, Any], defs: dict[str, Any]) -> int:
+        if "$ref" in node:
+            return size(defs[node["$ref"].rsplit("/", 1)[-1]], defs)
+        if "enum" in node:
+            return max(len(json.dumps(v)) for v in node["enum"])
+        if "const" in node:
+            return len(json.dumps(node["const"]))
+        if "anyOf" in node:
+            return max(size(n, defs) for n in node["anyOf"])
+        kind = node.get("type")
+        if kind == "object":
+            props = node.get("properties", {})
+            return 2 + sum(len(json.dumps(k)) + 2 + size(v, defs) for k, v in props.items()) + len(props)
+        if kind == "array":
+            if "maxItems" not in node:
+                raise ValueError("unbounded list")
+            return 2 + node["maxItems"] * (size(node["items"], defs) + 1)
+        if kind == "string":
+            if "maxLength" not in node:
+                raise ValueError("unbounded string")
+            return 2 + node["maxLength"]
+        if kind in ("integer", "number"):
+            return 24
+        if kind == "boolean":
+            return 5
+        if kind == "null":
+            return 4
+        raise ValueError(f"cannot bound JSON type {kind!r}")
+
+    js = schema.model_json_schema()
+    return estimate_tokens("x" * size(js, js.get("$defs", {})))
 
 
 def schema_block(schema: type[BaseModel]) -> str:
