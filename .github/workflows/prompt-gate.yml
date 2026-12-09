@@ -1,9 +1,11 @@
 name: prompt-gate
 
-# Defined on main. Reads a PR's prompt files as data and runs main's eval code on them.
-# It never checks out or executes code from the PR. Auto-merge stays off in phase one.
+# Reads a PR's prompt files as data and runs main's eval code on them (the base commit is checked
+# out explicitly). It never executes code from the PR. Auto-merge stays off in phase one.
+# `pull_request`, not `pull_request_target`: GitHub's default event policy blocks the latter on public
+# repositories. Fork PRs get no secrets here, so their evals skip and cannot adopt.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
 
 permissions:

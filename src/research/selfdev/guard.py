@@ -138,6 +138,8 @@ def parse_unified_diff(text: str) -> list[FileChange]:
             m = re.match(r"^diff --git a/(.+?) b/(.+)$", line)
             current = FileChange(path=m.group(2) if m else line[11:])
             changes.append(current)
+            if m and m.group(1) != m.group(2):  # a rename or copy also touches the old path
+                changes.append(FileChange(path=m.group(1), deleted=True))
             continue
         if current is None:
             continue

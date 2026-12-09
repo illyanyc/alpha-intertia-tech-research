@@ -174,7 +174,17 @@ if [ "$OS" = Darwin ]; then
     plutil -lint -s "$target"
     if [ "$START" = 1 ]; then
       launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-      launchctl bootstrap "gui/$(id -u)" "$target"
+      # bootout returns before the job is gone; bootstrapping too early fails with error 5.
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || break
+        sleep 1
+      done
+      ok=0
+      for _ in 1 2 3 4 5; do
+        if launchctl bootstrap "gui/$(id -u)" "$target" 2>/dev/null; then ok=1; break; fi
+        sleep 2
+      done
+      [ "$ok" = 1 ] || { echo "could not start $label (launchctl bootstrap kept failing)"; exit 1; }
     fi
   done
 else

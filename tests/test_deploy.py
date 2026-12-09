@@ -73,7 +73,7 @@ def test_scheduler_is_restarted_by_the_updater_and_never_reads_service_env():
 
 def test_selfdev_gate_runs_trusted_code_and_frozen_evals():
     wf = (ROOT / ".github" / "workflows" / "selfdev-gate.yml").read_text()
-    assert "pull_request_target" in wf and "persist-credentials: false" in wf
+    assert "\n  pull_request:\n" in wf and "persist-credentials: false" in wf
     guard_job = wf.split("\n  evals:\n")[0]
     assert "github.event.pull_request.head.sha" not in guard_job  # the guard reads the PR only as data
     assert "python -m research.selfdev.guard" in guard_job
@@ -88,7 +88,8 @@ def test_autonomy_config_defaults_are_safe():
     assert cfg.automerge is False and cfg.max_consecutive_rollbacks == 3 and cfg.dev_cycle_after_epoch
     assert "config/eval-caps.toml" in cfg.nightly_eval_cmd
     assert "RESEARCH_STATE_DIR=state/eval-nightly" in cfg.nightly_eval_cmd
-    assert Caps.load(ROOT / "config" / "eval-caps.toml").confirmed is False
+    eval_caps = Caps.load(ROOT / "config" / "eval-caps.toml")
+    assert eval_caps.confirmed and eval_caps.epoch_usd <= 0.5 and eval_caps.day_usd <= 2.0
     route = Routing.load(ROOT / "config" / "models.toml").agents["developer"]
     assert route.model in PriceTable.load(ROOT / "config" / "prices.toml").models
     assert tomllib.loads((ROOT / "config" / "caps.toml").read_text())["epochs_per_day"] >= 1
