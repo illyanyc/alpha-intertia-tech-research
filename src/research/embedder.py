@@ -1,7 +1,8 @@
-"""Query embedding client.
+"""Embedding client for the nomic text/vision embedder (``EMBEDDER_URL``).
 
-The 3.14 service never imports torch or ONNX. It sends one query string to the runbook's
-Python 3.12 helper (``embedder/server.py``) over localhost and gets back a 768-d vector.
+The 3.14 service never imports torch or ONNX. It posts text to the embedder over HTTP and gets
+back 768-d vectors: either the Modal web endpoint in ``deploy/modal/embedder_app.py`` (bearer
+token ``EMBEDDER_TOKEN``) or the runbook's local Python 3.12 helper in ``embedder/server.py``.
 """
 
 from __future__ import annotations
@@ -10,7 +11,12 @@ from typing import Protocol
 
 import httpx
 
+from research.config import Settings
 from research.models import VECTOR_DIM
+
+DOCUMENT_BATCH = 64  # the embedder's request limit
+DOCUMENT_TIMEOUT_S = 300.0
+QUERY_TIMEOUT_S = 60.0  # covers a Modal cold start (container boot + model load)
 
 
 class Embedder(Protocol):
@@ -25,14 +31,20 @@ class EmbedderError(RuntimeError):
     pass
 
 
-DOCUMENT_BATCH = 64  # the helper's request limit
-DOCUMENT_TIMEOUT_S = 300.0
-
-
 class HttpEmbedder:
-    def __init__(self, base_url: str, *, timeout: float = 10.0, client: httpx.AsyncClient | None = None):
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        token: str | None = None,
+        timeout: float = QUERY_TIMEOUT_S,
+        client: httpx.AsyncClient | None = None,
+    ):
         self._url = base_url.rstrip("/") + "/embed"
-        self._client = client or httpx.AsyncClient(timeout=timeout)
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        self._client = client or httpx.AsyncClient(timeout=timeout, headers=headers)
+        if client is not None and token:
+            self._client.headers.update(headers)
 
     async def _embed(self, texts: list[str], kind: str, request_timeout_s: float | None = None) -> list[list[float]]:
         kw = {"timeout": request_timeout_s} if request_timeout_s else {}
@@ -48,7 +60,7 @@ class HttpEmbedder:
         return (await self._embed([text], "query"))[0]
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        """``search_document:`` vectors, in batches the helper accepts."""
+        """``search_document:`` vectors, in batches the embedder accepts."""
         out: list[list[float]] = []
         for i in range(0, len(texts), DOCUMENT_BATCH):
             out.extend(await self._embed(texts[i:i + DOCUMENT_BATCH], "document", DOCUMENT_TIMEOUT_S))
@@ -56,3 +68,11 @@ class HttpEmbedder:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def embedder_from_settings(settings: Settings) -> HttpEmbedder | None:
+    """The one place the embedder is built, so every caller sends ``EMBEDDER_TOKEN``."""
+    if not settings.embedder_url:
+        return None
+    token = settings.embedder_token.get_secret_value() if settings.embedder_token else None
+    return HttpEmbedder(settings.embedder_url, token=token)

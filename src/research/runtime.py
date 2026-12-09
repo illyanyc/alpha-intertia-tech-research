@@ -12,7 +12,7 @@ from research.chat.room import RoomManager, RoomRunner
 from research.chat.service import ConversationService, open_conversation_service
 from research.config import Settings
 from research.discovery import DiscoveryService, build_discovery
-from research.embedder import HttpEmbedder
+from research.embedder import HttpEmbedder, embedder_from_settings
 from research.epoch import EpochRunner, Gates, LocalRecordSink, UnconfiguredGates
 from research.gates import SandboxGates
 from research.memory import VectorMemory
@@ -45,13 +45,17 @@ class Runtime:
         await self.ledger.close()
 
 
+def build_embedder(settings: Settings) -> HttpEmbedder | None:
+    return embedder_from_settings(settings)
+
+
 def build_store(settings: Settings) -> Store:
     if settings.turbopuffer_api_key is None:
         raise RuntimeError("TURBOPUFFER_API_KEY is not set")
     client = AsyncTurbopuffer(
         api_key=settings.turbopuffer_api_key.get_secret_value(), region=settings.turbopuffer_region
     )
-    embedder = HttpEmbedder(settings.embedder_url) if settings.embedder_url else None
+    embedder = build_embedder(settings)
     return Store(client, embedder, namespace_prefix=settings.namespace_prefix)
 
 

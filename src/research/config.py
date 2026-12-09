@@ -15,6 +15,7 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "TURBOPUFFER_API_KEY",
     "RESEARCH_API_TOKEN",
     "RESEARCH_REVIEWER_TOKEN",
+    "EMBEDDER_TOKEN",
     "RESEARCH_DEVELOPER_TOKEN",
     "ANTHROPIC_API_KEY",
     "MODAL_TOKEN_ID",
@@ -48,6 +49,7 @@ class Settings(BaseModel):
     bind_host: str = "127.0.0.1"
     port: int = 8710
     embedder_url: str | None = None
+    embedder_token: SecretStr | None = None
     state_dir: Path = Path("state")
     repo_dir: Path = Path(".")
     chat_db_url: SecretStr | None = None
@@ -77,6 +79,7 @@ class Settings(BaseModel):
             bind_host=os.environ.get("RESEARCH_BIND_HOST", "127.0.0.1"),
             port=int(os.environ.get("RESEARCH_PORT", "8710")),
             embedder_url=os.environ.get("EMBEDDER_URL") or None,
+            embedder_token=secret("EMBEDDER_TOKEN"),
             state_dir=Path(os.environ.get("RESEARCH_STATE_DIR", "state")),
             repo_dir=Path(os.environ.get("RESEARCH_REPO_DIR", ".")),
             chat_db_url=secret("CHAT_DB_URL"),

@@ -9,7 +9,7 @@ from research.discovery.log import DiscoveryLog
 from research.discovery.models import DiscoverRequest, DiscoverResult, DiscoveryConfig
 from research.discovery.service import DiscoveryRefused, DiscoveryService
 from research.discovery.sources import Http, RateLimiter, SourceKeys
-from research.embedder import DocumentEmbedder, HttpEmbedder
+from research.embedder import DocumentEmbedder, embedder_from_settings
 from research.spend import SpendLedger
 from research.store import Store
 
@@ -30,7 +30,7 @@ async def build_discovery(
 ) -> DiscoveryService:
     config = config or DiscoveryConfig.load()
     if embedder is None and settings.embedder_url:
-        embedder = HttpEmbedder(settings.embedder_url)
+        embedder = embedder_from_settings(settings)
     http = Http(
         client=client or httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False),
         limiter=RateLimiter(config.rate),
