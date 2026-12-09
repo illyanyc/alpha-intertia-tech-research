@@ -26,6 +26,10 @@
     <string>@ELAN_HOME@</string>
     <key>SANDBOX_MEM_MB</key>
     <string>6144</string>
+    <key>SANDBOX_COMPARATOR_CMD</key>
+    <string>@SANDBOX_VENV@/bin/python {lean}/checks/fidelity.py comparator {work}</string>
+    <key>SANDBOX_KERNEL2_CMD</key>
+    <string>@SANDBOX_VENV@/bin/python {lean}/checks/fidelity.py kernel2 {work}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>

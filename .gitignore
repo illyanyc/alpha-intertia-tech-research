@@ -22,3 +22,6 @@ sandbox/lean/.lake/
 sandbox/work/
 
 .DS_Store
+
+# written by `lake exe cache get` on each machine; committing it would block the live checkout's fast-forward
+sandbox/lean/lake-manifest.json
