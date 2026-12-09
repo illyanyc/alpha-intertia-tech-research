@@ -38,6 +38,8 @@ def _match(row: dict[str, Any], flt: Any) -> bool:
             return v in value
         case "NotIn":
             return v not in value
+        case "Gt":
+            return v is not None and v > value
         case "Gte":
             return v is not None and v >= value
         case "Lte":
@@ -84,6 +86,9 @@ class FakeNamespace:
             if unknown:
                 raise AssertionError(f"turbopuffer rejects include_attributes not in the schema: {unknown}")
         rows = [r for r in self.rows.values() if _match(r, q.get("filters"))]
+        if "aggregate_by" in q:
+            assert set(q) <= {"aggregate_by", "filters"}, "fake supports Count aggregates without grouping"
+            return {"aggregations": {label: len(rows) for label in q["aggregate_by"]}}
         rank_by = q["rank_by"]
         out: list[dict[str, Any]] = []
         if rank_by[1] == "ANN":
