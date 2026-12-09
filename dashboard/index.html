@@ -96,6 +96,7 @@
   <div class="meta" id="meta"></div>
   <div class="spacer"></div>
   <div class="meta">
+    <a href="/chat">Agent conversations</a>
     <a id="pulls" target="_blank" rel="noopener noreferrer">Open PRs</a>
     <button class="secondary" id="logout" title="Forget the token for this tab">Disconnect</button>
   </div>
@@ -186,6 +187,15 @@
       <table>
         <thead><tr><th>Epoch</th><th>Corpus</th><th>Phenomenon</th><th>Outcome</th><th>Checks</th><th>Cost</th></tr></thead>
         <tbody id="epochs"></tbody>
+      </table>
+    </section>
+
+    <section aria-labelledby="h-discovery">
+      <h2 id="h-discovery">Discovered literature</h2>
+      <div id="disc-head" class="small muted"></div>
+      <table>
+        <thead><tr><th>Added</th><th>Namespace</th><th>Title</th><th>Source</th><th>License</th><th>Rows</th><th>Requested by</th></tr></thead>
+        <tbody id="discovery"></tbody>
       </table>
     </section>
 
@@ -474,6 +484,26 @@ async function refreshStatus() {
 }
 async function refreshEpochs() { try { renderEpochs(await api("/epochs?limit=50")); } catch (e) { /* shown elsewhere */ } }
 
+function renderDiscovery(d) {
+  const runs = d.runs || [];
+  $("disc-head").textContent = runs.length
+    ? `Last run: "${short(runs[0].query, 60)}" · ${runs[0].status} · ${runs[0].added} added, ${runs[0].skipped} skipped` +
+      (runs[0].detail ? " · " + short(runs[0].detail, 120) : "")
+    : "No discovery runs yet. Agents call discover_literature; the CLI is research-discover.";
+  $("discovery").replaceChildren(...(d.docs.length ? d.docs.map((x) => h("tr", {},
+    h("td", { class: "mono small" }, new Date(x.fetched_at).toLocaleString()),
+    h("td", {}, x.namespace),
+    h("td", { title: x.source_key }, x.url && /^https:\/\//.test(x.url)
+      ? h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, short(x.title, 70)) : short(x.title, 70),
+      x.year ? ` (${x.year})` : ""),
+    h("td", { class: "small" }, x.source),
+    h("td", {}, h("span", { class: "chip " + (x.modality === "chunk" ? "ok" : "") }, x.license || "unknown")),
+    h("td", { class: "mono" }, `${x.rows} ${x.modality}`),
+    h("td", { class: "small mono" }, x.requested_by),
+  )) : [h("tr", {}, h("td", { colspan: 7, class: "empty" }, "Nothing added yet"))]));
+}
+async function refreshDiscovery() { try { renderDiscovery(await api("/discovery?limit=30")); } catch (e) { /* not configured */ } }
+
 async function loadPresets() {
   try { presets = await api("/epoch-configs"); } catch (e) { presets = []; }
   const sel = $("preset");
@@ -549,8 +579,8 @@ async function boot() {
   try { renderStatus(await api("/status")); } catch (e) { toast("Could not connect: " + e.message, true); return; }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
   timers.forEach(clearInterval);
-  refreshStatus(); refreshEpochs(); loadPresets();
-  timers = [setInterval(refreshStatus, 3000), setInterval(refreshEpochs, 10000)];
+  refreshStatus(); refreshEpochs(); refreshDiscovery(); loadPresets();
+  timers = [setInterval(refreshStatus, 3000), setInterval(refreshEpochs, 10000), setInterval(refreshDiscovery, 15000)];
 }
 
 wire();

@@ -1,0 +1,1711 @@
+{
+ "meta": {
+  "notice": "No API key, so this request shares one free daily budget ($0.10) with everyone on your network's IP address. Get a free key with its own $1/day at https://openalex.org/settings/api and add api_key=YOUR_KEY to your requests. An AI agent can get one for its user in one call: POST https://api.openalex.org/api-keys with {\"email\": \"<your user's email>\"}; we email them a link, and the key works once they click it. Docs for agents: https://help.openalex.org/llms.txt",
+  "count": 100640,
+  "db_response_time_ms": 199,
+  "page": 1,
+  "per_page": 3,
+  "groups_count": null,
+  "x_query": {
+   "oql": "get works with (quantum inequalities negative energy) in the title, abstract, or full text",
+   "x_new_oql": "get works with (quantum inequalities negative energy) in the title, abstract, or full text",
+   "oqo": {
+    "get_rows": "works",
+    "filter_rows": [
+     {
+      "column_id": "fulltext.search",
+      "value": "quantum inequalities negative energy",
+      "operator": "has"
+     }
+    ]
+   },
+   "url": "/works?filter=fulltext.search:quantum inequalities negative energy&per_page=3",
+   "order": "best matches first",
+   "order_default": true
+  },
+  "cost_usd": 0.001
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W2020503104",
+   "doi": "https://doi.org/10.1103/physrevd.57.4839",
+   "title": "Quantum inequalities and singular negative energy densities",
+   "publication_year": 1998,
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A5073957607",
+      "display_name": "Lawrence H. Ford",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0002-8359-120X",
+      "observed_orcids": [
+       "https://orcid.org/0000-0002-8359-120X"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I121934306",
+       "display_name": "Tufts University",
+       "ror": "https://ror.org/05wvpxv85",
+       "country_code": "US",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": true,
+     "contributor_roles": [],
+     "raw_author_name": "L. H. Ford",
+     "raw_affiliation_strings": [
+      "Institute of Cosmology, Department of Physics and Astronomy, Tufts University, Medford, Massachusetts 02155"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Institute of Cosmology, Department of Physics and Astronomy, Tufts University, Medford, Massachusetts 02155",
+       "institution_ids": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A5043863875",
+      "display_name": "Michael J. Pfenning",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I121934306",
+       "display_name": "Tufts University",
+       "ror": "https://ror.org/05wvpxv85",
+       "country_code": "US",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": true,
+     "contributor_roles": [],
+     "raw_author_name": "Michael J. Pfenning",
+     "raw_affiliation_strings": [
+      "Institute of Cosmology, Department of Physics and Astronomy, Tufts University, Medford, Massachusetts 02155"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Institute of Cosmology, Department of Physics and Astronomy, Tufts University, Medford, Massachusetts 02155",
+       "institution_ids": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A5031462278",
+      "display_name": "Thomas A. Roman",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I121934306",
+       "display_name": "Tufts University",
+       "ror": "https://ror.org/05wvpxv85",
+       "country_code": "US",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Thomas A. Roman",
+     "raw_affiliation_strings": [
+      "Institute of Cosmology, Department of Physics and Astronomy, Tufts University, Medford, Massachusetts 02155"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Institute of Cosmology, Department of Physics and Astronomy, Tufts University, Medford, Massachusetts 02155",
+       "institution_ids": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ]
+    }
+   ],
+   "abstract_inverted_index": {
+    "There": [
+     0
+    ],
+    "has": [
+     1
+    ],
+    "been": [
+     2
+    ],
+    "much": [
+     3
+    ],
+    "recent": [
+     4
+    ],
+    "work": [
+     5
+    ],
+    "on": [
+     6,
+     17
+    ],
+    "quantum": [
+     7,
+     37,
+     65
+    ],
+    "inequalities": [
+     8,
+     66
+    ],
+    "to": [
+     9,
+     63
+    ],
+    "constrain": [
+     10
+    ],
+    "negative": [
+     11,
+     23,
+     49
+    ],
+    "energy.": [
+     12
+    ],
+    "These": [
+     13
+    ],
+    "are": [
+     14
+    ],
+    "uncertainty-principle-type": [
+     15
+    ],
+    "restrictions": [
+     16
+    ],
+    "the": [
+     18,
+     36,
+     48,
+     85
+    ],
+    "magnitude": [
+     19
+    ],
+    "and": [
+     20,
+     77
+    ],
+    "duration": [
+     21
+    ],
+    "of": [
+     22,
+     32,
+     35,
+     42,
+     59,
+     87
+    ],
+    "energy": [
+     24,
+     50,
+     89
+    ],
+    "densities": [
+     25
+    ],
+    "or": [
+     26
+    ],
+    "fluxes.": [
+     27
+    ],
+    "We": [
+     28,
+     54,
+     73
+    ],
+    "consider": [
+     29
+    ],
+    "several": [
+     30
+    ],
+    "examples": [
+     31
+    ],
+    "apparent": [
+     33
+    ],
+    "failures": [
+     34
+    ],
+    "inequalities,": [
+     38,
+     76
+    ],
+    "which": [
+     39
+    ],
+    "involve": [
+     40
+    ],
+    "passage": [
+     41
+    ],
+    "an": [
+     43
+    ],
+    "observer": [
+     44
+    ],
+    "through": [
+     45
+    ],
+    "regions": [
+     46
+    ],
+    "where": [
+     47
+    ],
+    "density": [
+     51
+    ],
+    "becomes": [
+     52
+    ],
+    "singular.": [
+     53
+    ],
+    "argue": [
+     55,
+     78
+    ],
+    "that": [
+     56,
+     79
+    ],
+    "this": [
+     57
+    ],
+    "type": [
+     58
+    ],
+    "situation": [
+     60
+    ],
+    "requires": [
+     61
+    ],
+    "one": [
+     62
+    ],
+    "formulate": [
+     64
+    ],
+    "using": [
+     67
+    ],
+    "sampling": [
+     68
+    ],
+    "functions": [
+     69
+    ],
+    "with": [
+     70
+    ],
+    "compact": [
+     71
+    ],
+    "support.": [
+     72
+    ],
+    "discuss": [
+     74
+    ],
+    "such": [
+     75
+    ],
+    "they": [
+     80
+    ],
+    "remain": [
+     81
+    ],
+    "valid": [
+     82
+    ],
+    "even": [
+     83
+    ],
+    "in": [
+     84
+    ],
+    "presence": [
+     86
+    ],
+    "singular": [
+     88
+    ],
+    "densities.": [
+     90
+    ]
+   },
+   "best_oa_location": {
+    "id": "pmh:oai:arXiv.org:gr-qc/9711030",
+    "doi": "https://doi.org/10.48550/arxiv.gr-qc/9711030",
+    "is_oa": true,
+    "landing_page_url": "http://arxiv.org/abs/gr-qc/9711030",
+    "pdf_url": "https://arxiv.org/pdf/gr-qc/9711030",
+    "source": {
+     "id": "https://openalex.org/S4306400194",
+     "display_name": "arXiv",
+     "issn_l": "2331-8422",
+     "issn": [
+      "2331-8422"
+     ],
+     "is_oa": true,
+     "is_in_doaj": false,
+     "is_core": false,
+     "is_suspected_hijacked": false,
+     "listed_in": [],
+     "host_organization": "https://openalex.org/I4402554005",
+     "host_organization_name": "arXiv",
+     "host_organization_lineage": [
+      "https://openalex.org/I4402554005"
+     ],
+     "host_organization_lineage_names": [],
+     "type": "repository"
+    },
+    "license": null,
+    "license_id": null,
+    "version": "submittedVersion",
+    "is_accepted": false,
+    "is_published": false,
+    "raw_source_name": null,
+    "raw_type": "text"
+   },
+   "open_access": {
+    "is_oa": true,
+    "oa_status": "green",
+    "oa_url": "https://arxiv.org/pdf/gr-qc/9711030",
+    "any_repository_has_fulltext": true
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W2020503104",
+    "doi": "https://doi.org/10.1103/physrevd.57.4839",
+    "mag": "2020503104",
+    "arxiv": "https://arxiv.org/abs/gr-qc/9711030"
+   },
+   "cited_by_count": 52
+  },
+  {
+   "id": "https://openalex.org/W2123530893",
+   "doi": "https://doi.org/10.48550/arxiv.gr-qc/9805037",
+   "title": "Quantum Inequality Restrictions on Negative Energy Densities in Curved Spacetimes",
+   "publication_year": 1998,
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A5043863875",
+      "display_name": "Michael J. Pfenning",
+      "type": null,
+      "orcid": null,
+      "observed_orcids": []
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I121934306",
+       "display_name": "Tufts University",
+       "ror": "https://ror.org/05wvpxv85",
+       "country_code": "US",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": true,
+     "contributor_roles": [],
+     "raw_author_name": "Pfenning, Michael John",
+     "raw_affiliation_strings": [
+      "Dept. of Physics,Astronomy, Tufts University",
+      "Tufts University"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Dept. of Physics,Astronomy, Tufts University",
+       "institution_ids": [
+        "https://openalex.org/I121934306"
+       ]
+      },
+      {
+       "raw_affiliation_string": "Tufts University",
+       "institution_ids": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A5073957607",
+      "display_name": "Lawrence H. Ford",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0002-8359-120X",
+      "observed_orcids": [
+       "https://orcid.org/0000-0002-8359-120X"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I121934306",
+       "display_name": "Tufts University",
+       "ror": "https://ror.org/05wvpxv85",
+       "country_code": "US",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ],
+     "countries": [
+      "US"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Ford, L. H.",
+     "raw_affiliation_strings": [
+      "Dept. of Physics,Astronomy, Tufts University"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "Dept. of Physics,Astronomy, Tufts University",
+       "institution_ids": [
+        "https://openalex.org/I121934306"
+       ]
+      }
+     ]
+    }
+   ],
+   "abstract_inverted_index": {
+    "In": [
+     0,
+     85
+    ],
+    "quantum": [
+     1,
+     31,
+     45,
+     202
+    ],
+    "field": [
+     2,
+     19,
+     32
+    ],
+    "theory,": [
+     3
+    ],
+    "there": [
+     4
+    ],
+    "exist": [
+     5
+    ],
+    "states": [
+     6
+    ],
+    "in": [
+     7,
+     41,
+     81,
+     123,
+     135,
+     159
+    ],
+    "which": [
+     8,
+     148,
+     160
+    ],
+    "the": [
+     9,
+     13,
+     42,
+     53,
+     67,
+     70,
+     75,
+     86,
+     89,
+     92,
+     98,
+     104,
+     114,
+     121,
+     124,
+     133,
+     140,
+     151,
+     164,
+     171,
+     191,
+     198,
+     201,
+     205,
+     215,
+     218,
+     225,
+     234,
+     240,
+     244
+    ],
+    "expectation": [
+     10
+    ],
+    "value": [
+     11
+    ],
+    "of": [
+     12,
+     44,
+     57,
+     66,
+     88,
+     163,
+     200,
+     217,
+     243
+    ],
+    "energy": [
+     14,
+     24,
+     71,
+     220,
+     237
+    ],
+    "density": [
+     15,
+     72
+    ],
+    "for": [
+     16,
+     73
+    ],
+    "a": [
+     17,
+     63,
+     109,
+     194,
+     248
+    ],
+    "quantized": [
+     18,
+     76
+    ],
+    "is": [
+     20,
+     117,
+     130
+    ],
+    "negative.": [
+     21
+    ],
+    "These": [
+     22,
+     48,
+     169
+    ],
+    "negative": [
+     23,
+     35,
+     59,
+     219,
+     236
+    ],
+    "densities": [
+     25
+    ],
+    "lead": [
+     26
+    ],
+    "to": [
+     27,
+     119,
+     139,
+     204,
+     211,
+     223
+    ],
+    "many": [
+     28
+    ],
+    "problems.": [
+     29
+    ],
+    "Although": [
+     30
+    ],
+    "theory": [
+     33
+    ],
+    "introduces": [
+     34
+    ],
+    "energies,": [
+     36
+    ],
+    "it": [
+     37
+    ],
+    "also": [
+     38
+    ],
+    "provides": [
+     39
+    ],
+    "constraints": [
+     40,
+     213
+    ],
+    "form": [
+     43,
+     65,
+     143
+    ],
+    "inequalities": [
+     46,
+     203
+    ],
+    "(QI's).": [
+     47
+    ],
+    "uncertainty": [
+     49
+    ],
+    "principle-type": [
+     50
+    ],
+    "relations": [
+     51
+    ],
+    "limit": [
+     52,
+     137
+    ],
+    "magnitude": [
+     54
+    ],
+    "and": [
+     55,
+     78,
+     173,
+     185,
+     190
+    ],
+    "duration": [
+     56
+    ],
+    "any": [
+     58
+    ],
+    "energy.": [
+     60
+    ],
+    "We": [
+     61
+    ],
+    "derive": [
+     62,
+     120
+    ],
+    "general": [
+     64
+    ],
+    "QI": [
+     68,
+     93,
+     122,
+     134
+    ],
+    "on": [
+     69,
+     103,
+     113,
+     150,
+     214
+    ],
+    "both": [
+     74
+    ],
+    "scalar": [
+     77,
+     90
+    ],
+    "electromagnetic": [
+     79
+    ],
+    "fields": [
+     80
+    ],
+    "static": [
+     82,
+     175,
+     186
+    ],
+    "curved": [
+     83
+    ],
+    "spacetimes.": [
+     84
+    ],
+    "case": [
+     87
+    ],
+    "field,": [
+     91
+    ],
+    "can": [
+     94,
+     166
+    ],
+    "be": [
+     95,
+     167
+    ],
+    "written": [
+     96
+    ],
+    "as": [
+     97
+    ],
+    "Euclidean": [
+     99,
+     105
+    ],
+    "wave": [
+     100
+    ],
+    "operator": [
+     101
+    ],
+    "acting": [
+     102
+    ],
+    "Green's": [
+     106,
+     115
+    ],
+    "function.": [
+     107
+    ],
+    "Additionally,": [
+     108
+    ],
+    "small": [
+     110
+    ],
+    "distance": [
+     111
+    ],
+    "expansion": [
+     112
+    ],
+    "function": [
+     116
+    ],
+    "used": [
+     118
+    ],
+    "short": [
+     125
+    ],
+    "sampling": [
+     126
+    ],
+    "time": [
+     127
+    ],
+    "limit.": [
+     128
+    ],
+    "It": [
+     129
+    ],
+    "found": [
+     131
+    ],
+    "that": [
+     132,
+     233
+    ],
+    "this": [
+     136
+    ],
+    "reduces": [
+     138
+    ],
+    "flat": [
+     141,
+     178
+    ],
+    "space": [
+     142,
+     179
+    ],
+    "with": [
+     144,
+     180
+    ],
+    "subdominant": [
+     145
+    ],
+    "correction": [
+     146
+    ],
+    "terms": [
+     147
+    ],
+    "depend": [
+     149
+    ],
+    "spacetime": [
+     152,
+     192,
+     209
+    ],
+    "geometry.": [
+     153
+    ],
+    "Several": [
+     154
+    ],
+    "example": [
+     155
+    ],
+    "spacetimes": [
+     156
+    ],
+    "are": [
+     157
+    ],
+    "studied": [
+     158
+    ],
+    "exact": [
+     161
+    ],
+    "forms": [
+     162
+    ],
+    "QI's": [
+     165
+    ],
+    "found.": [
+     168
+    ],
+    "include": [
+     170
+    ],
+    "three-": [
+     172
+    ],
+    "four-dimensional": [
+     174
+    ],
+    "Robertson-Walker": [
+     176
+    ],
+    "spacetimes,": [
+     177
+    ],
+    "perfectly": [
+     181
+    ],
+    "reflecting": [
+     182
+    ],
+    "mirrors,": [
+     183
+    ],
+    "Rindler": [
+     184
+    ],
+    "de": [
+     187
+    ],
+    "Sitter": [
+     188
+    ],
+    "space,": [
+     189
+    ],
+    "outside": [
+     193
+    ],
+    "black": [
+     195
+    ],
+    "hole.": [
+     196
+    ],
+    "Finally,": [
+     197
+    ],
+    "application": [
+     199
+    ],
+    "Alcubierre": [
+     206
+    ],
+    "warp": [
+     207,
+     226
+    ],
+    "drive": [
+     208
+    ],
+    "leads": [
+     210
+    ],
+    "strict": [
+     212
+    ],
+    "thickness": [
+     216
+    ],
+    "region": [
+     221
+    ],
+    "needed": [
+     222
+    ],
+    "maintain": [
+     224
+    ],
+    "drive.": [
+     227
+    ],
+    "Under": [
+     228
+    ],
+    "these": [
+     229
+    ],
+    "constraints,": [
+     230
+    ],
+    "we": [
+     231
+    ],
+    "discover": [
+     232
+    ],
+    "total": [
+     235,
+     241
+    ],
+    "required": [
+     238
+    ],
+    "exceeds": [
+     239
+    ],
+    "mass": [
+     242
+    ],
+    "visible": [
+     245
+    ],
+    "universe": [
+     246
+    ],
+    "by": [
+     247
+    ],
+    "hundred": [
+     249
+    ],
+    "billion": [
+     250
+    ],
+    "times.": [
+     251
+    ]
+   },
+   "best_oa_location": {
+    "id": "pmh:oai:arXiv.org:gr-qc/9805037",
+    "doi": "https://doi.org/10.48550/arxiv.gr-qc/9805037",
+    "is_oa": true,
+    "landing_page_url": "http://arxiv.org/abs/gr-qc/9805037",
+    "pdf_url": "https://arxiv.org/pdf/gr-qc/9805037",
+    "source": {
+     "id": "https://openalex.org/S4306400194",
+     "display_name": "arXiv",
+     "issn_l": "2331-8422",
+     "issn": [
+      "2331-8422"
+     ],
+     "is_oa": true,
+     "is_in_doaj": false,
+     "is_core": false,
+     "is_suspected_hijacked": false,
+     "listed_in": [],
+     "host_organization": "https://openalex.org/I4402554005",
+     "host_organization_name": "arXiv",
+     "host_organization_lineage": [
+      "https://openalex.org/I4402554005"
+     ],
+     "host_organization_lineage_names": [],
+     "type": "repository"
+    },
+    "license": null,
+    "license_id": null,
+    "version": "submittedVersion",
+    "is_accepted": false,
+    "is_published": false,
+    "raw_source_name": null,
+    "raw_type": "text"
+   },
+   "open_access": {
+    "is_oa": true,
+    "oa_status": "green",
+    "oa_url": "https://arxiv.org/pdf/gr-qc/9805037",
+    "any_repository_has_fulltext": true
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W2123530893",
+    "doi": "https://doi.org/10.48550/arxiv.gr-qc/9805037",
+    "mag": "2123530893",
+    "arxiv": "https://arxiv.org/abs/gr-qc/9805037"
+   },
+   "cited_by_count": 72
+  },
+  {
+   "id": "https://openalex.org/W2067578965",
+   "doi": "https://doi.org/10.1016/j.physletb.2003.07.026",
+   "title": "Quantum states with negative energy density in the Dirac field and quantum inequalities",
+   "publication_year": 2003,
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A5000918733",
+      "display_name": "Hongwei Yu",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0002-3303-9724",
+      "observed_orcids": [
+       "https://orcid.org/0000-0002-3303-9724"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I173759888",
+       "display_name": "Hunan Normal University",
+       "ror": "https://ror.org/053w1zy07",
+       "country_code": "CN",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I173759888"
+       ]
+      },
+      {
+       "id": "https://openalex.org/I31590910",
+       "display_name": "Jianghan University",
+       "ror": "https://ror.org/041c9x778",
+       "country_code": "CN",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I31590910"
+       ]
+      },
+      {
+       "id": "https://openalex.org/I51296178",
+       "display_name": "China Center of Advanced Science and Technology",
+       "ror": "https://ror.org/02egfyg20",
+       "country_code": "CN",
+       "type": "facility",
+       "lineage": [
+        "https://openalex.org/I102398690",
+        "https://openalex.org/I4210122102",
+        "https://openalex.org/I51296178"
+       ]
+      }
+     ],
+     "countries": [
+      "CN"
+     ],
+     "is_corresponding": true,
+     "contributor_roles": [],
+     "raw_author_name": "Hongwei Yu",
+     "raw_affiliation_strings": [
+      "CCAST (World Laboratory), P.O. Box 8730, Beijing 100080, China",
+      "Department of Physics and Institute of Physics, Hunan Normal University, Changsha, Hunan 410081, China",
+      "Institute of Modern Physics, Jianghan University, Wuhan 430056, China"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "CCAST (World Laboratory), P.O. Box 8730, Beijing 100080, China",
+       "institution_ids": [
+        "https://openalex.org/I51296178"
+       ]
+      },
+      {
+       "raw_affiliation_string": "Department of Physics and Institute of Physics, Hunan Normal University, Changsha, Hunan 410081, China",
+       "institution_ids": [
+        "https://openalex.org/I173759888"
+       ]
+      },
+      {
+       "raw_affiliation_string": "Institute of Modern Physics, Jianghan University, Wuhan 430056, China",
+       "institution_ids": [
+        "https://openalex.org/I31590910"
+       ]
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A5001928114",
+      "display_name": "Weixing Shu",
+      "type": null,
+      "orcid": "https://orcid.org/0000-0002-8537-3361",
+      "observed_orcids": [
+       "https://orcid.org/0000-0002-8537-3361"
+      ]
+     },
+     "acted_on_behalf_of": [],
+     "institutions": [
+      {
+       "id": "https://openalex.org/I173759888",
+       "display_name": "Hunan Normal University",
+       "ror": "https://ror.org/053w1zy07",
+       "country_code": "CN",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I173759888"
+       ]
+      },
+      {
+       "id": "https://openalex.org/I31590910",
+       "display_name": "Jianghan University",
+       "ror": "https://ror.org/041c9x778",
+       "country_code": "CN",
+       "type": "education",
+       "lineage": [
+        "https://openalex.org/I31590910"
+       ]
+      },
+      {
+       "id": "https://openalex.org/I51296178",
+       "display_name": "China Center of Advanced Science and Technology",
+       "ror": "https://ror.org/02egfyg20",
+       "country_code": "CN",
+       "type": "facility",
+       "lineage": [
+        "https://openalex.org/I102398690",
+        "https://openalex.org/I4210122102",
+        "https://openalex.org/I51296178"
+       ]
+      }
+     ],
+     "countries": [
+      "CN"
+     ],
+     "is_corresponding": false,
+     "contributor_roles": [],
+     "raw_author_name": "Weixing Shu",
+     "raw_affiliation_strings": [
+      "CCAST (World Laboratory), P.O. Box 8730, Beijing 100080, China",
+      "Department of Physics and Institute of Physics, Hunan Normal University, Changsha, Hunan 410081, China",
+      "Institute of Modern Physics, Jianghan University, Wuhan 430056, China"
+     ],
+     "raw_orcid": null,
+     "affiliations": [
+      {
+       "raw_affiliation_string": "CCAST (World Laboratory), P.O. Box 8730, Beijing 100080, China",
+       "institution_ids": [
+        "https://openalex.org/I51296178"
+       ]
+      },
+      {
+       "raw_affiliation_string": "Department of Physics and Institute of Physics, Hunan Normal University, Changsha, Hunan 410081, China",
+       "institution_ids": [
+        "https://openalex.org/I173759888"
+       ]
+      },
+      {
+       "raw_affiliation_string": "Institute of Modern Physics, Jianghan University, Wuhan 430056, China",
+       "institution_ids": [
+        "https://openalex.org/I31590910"
+       ]
+      }
+     ]
+    }
+   ],
+   "abstract_inverted_index": {
+    "Energy": [
+     0
+    ],
+    "densities": [
+     1,
+     21,
+     109
+    ],
+    "of": [
+     2,
+     9,
+     33,
+     65,
+     93,
+     126,
+     149
+    ],
+    "the": [
+     3,
+     19,
+     30,
+     47,
+     50,
+     61,
+     80,
+     96,
+     106,
+     111,
+     124,
+     135,
+     147
+    ],
+    "quantum": [
+     4,
+     97,
+     112,
+     154,
+     162
+    ],
+    "states": [
+     5,
+     12,
+     28,
+     98
+    ],
+    "that": [
+     6,
+     18,
+     60,
+     64,
+     105,
+     118,
+     132,
+     146
+    ],
+    "are": [
+     7,
+     13,
+     99
+    ],
+    "superposition": [
+     8
+    ],
+    "two": [
+     10,
+     26
+    ],
+    "multi-electron\u2013positron": [
+     11
+    ],
+    "examined.": [
+     14
+    ],
+    "It": [
+     15,
+     102
+    ],
+    "is": [
+     16,
+     63,
+     103,
+     129,
+     140
+    ],
+    "shown": [
+     17
+    ],
+    "energy": [
+     20,
+     55,
+     62,
+     81,
+     108,
+     128,
+     150
+    ],
+    "can": [
+     22,
+     82
+    ],
+    "be": [
+     23,
+     142,
+     157
+    ],
+    "negative": [
+     24,
+     54,
+     85,
+     107,
+     127
+    ],
+    "when": [
+     25,
+     38
+    ],
+    "multi-particle": [
+     27
+    ],
+    "have": [
+     29
+    ],
+    "same": [
+     31
+    ],
+    "number": [
+     32
+    ],
+    "electrons": [
+     34
+    ],
+    "and": [
+     35,
+     77,
+     79
+    ],
+    "positrons": [
+     36
+    ],
+    "or": [
+     37
+    ],
+    "one": [
+     39,
+     42
+    ],
+    "state": [
+     40,
+     155
+    ],
+    "has": [
+     41
+    ],
+    "more": [
+     43
+    ],
+    "electron\u2013positron": [
+     44
+    ],
+    "pair": [
+     45
+    ],
+    "than": [
+     46
+    ],
+    "other.": [
+     48
+    ],
+    "In": [
+     49
+    ],
+    "cases": [
+     51
+    ],
+    "in": [
+     52,
+     161
+    ],
+    "which": [
+     53,
+     73
+    ],
+    "could": [
+     56
+    ],
+    "arise,": [
+     57
+    ],
+    "we": [
+     58
+    ],
+    "find": [
+     59
+    ],
+    "a": [
+     66,
+     70,
+     90,
+     120,
+     153,
+     158
+    ],
+    "positive": [
+     67,
+     76
+    ],
+    "constant": [
+     68
+    ],
+    "plus": [
+     69
+    ],
+    "propagating": [
+     71
+    ],
+    "part": [
+     72
+    ],
+    "oscillates": [
+     74
+    ],
+    "between": [
+     75
+    ],
+    "negative,": [
+     78
+    ],
+    "dip": [
+     83
+    ],
+    "to": [
+     84,
+     141
+    ],
+    "at": [
+     86
+    ],
+    "some": [
+     87
+    ],
+    "places": [
+     88
+    ],
+    "for": [
+     89,
+     119,
+     152
+    ],
+    "certain": [
+     91
+    ],
+    "period": [
+     92
+    ],
+    "time": [
+     94
+    ],
+    "if": [
+     95
+    ],
+    "properly": [
+     100
+    ],
+    "manipulated.": [
+     101
+    ],
+    "demonstrated": [
+     104
+    ],
+    "satisfy": [
+     110
+    ],
+    "inequality.": [
+     113
+    ],
+    "Our": [
+     114
+    ],
+    "results": [
+     115
+    ],
+    "also": [
+     116
+    ],
+    "reveal": [
+     117
+    ],
+    "given": [
+     121
+    ],
+    "particle": [
+     122
+    ],
+    "content,": [
+     123
+    ],
+    "detection": [
+     125
+    ],
+    "an": [
+     130
+    ],
+    "operation": [
+     131
+    ],
+    "depends": [
+     133
+    ],
+    "on": [
+     134
+    ],
+    "frame": [
+     136
+    ],
+    "where": [
+     137
+    ],
+    "any": [
+     138
+    ],
+    "measurement": [
+     139
+    ],
+    "performed.": [
+     143
+    ],
+    "This": [
+     144
+    ],
+    "suggests": [
+     145
+    ],
+    "sign": [
+     148
+    ],
+    "density": [
+     151
+    ],
+    "may": [
+     156
+    ],
+    "coordinate-dependent": [
+     159
+    ],
+    "quantity": [
+     160
+    ],
+    "theory.": [
+     163
+    ]
+   },
+   "best_oa_location": {
+    "id": "doi:10.1016/j.physletb.2003.07.026",
+    "doi": "https://doi.org/10.1016/j.physletb.2003.07.026",
+    "is_oa": true,
+    "landing_page_url": "https://doi.org/10.1016/j.physletb.2003.07.026",
+    "pdf_url": "https://www.sciencedirect.com/science/article/pii/S0370269303010475/pdf",
+    "source": {
+     "id": "https://openalex.org/S173952182",
+     "display_name": "Physics Letters B",
+     "issn_l": "0370-2693",
+     "issn": [
+      "0370-2693",
+      "1873-2445"
+     ],
+     "is_oa": false,
+     "is_in_doaj": true,
+     "is_core": true,
+     "is_suspected_hijacked": false,
+     "listed_in": [
+      "anvur-scientific",
+      "cwts-core",
+      "doaj",
+      "dongbi-b",
+      "jufo-3",
+      "ki-jl-1",
+      "norway-2",
+      "oarl",
+      "poland-140",
+      "russia-white-list-1"
+     ],
+     "host_organization": "https://openalex.org/P4310320990",
+     "host_organization_name": "Elsevier BV",
+     "host_organization_lineage": [
+      "https://openalex.org/P4310320990"
+     ],
+     "host_organization_lineage_names": [
+      "Elsevier BV"
+     ],
+     "type": "journal"
+    },
+    "license": "cc-by",
+    "license_id": "https://openalex.org/licenses/cc-by",
+    "version": "publishedVersion",
+    "is_accepted": true,
+    "is_published": true,
+    "raw_source_name": "Physics Letters B",
+    "raw_type": "journal-article"
+   },
+   "open_access": {
+    "is_oa": true,
+    "oa_status": "hybrid",
+    "oa_url": "https://www.sciencedirect.com/science/article/pii/S0370269303010475/pdf",
+    "any_repository_has_fulltext": true
+   },
+   "ids": {
+    "openalex": "https://openalex.org/W2067578965",
+    "doi": "https://doi.org/10.1016/j.physletb.2003.07.026",
+    "mag": "2067578965",
+    "arxiv": "https://arxiv.org/abs/hep-th/0307102"
+   },
+   "cited_by_count": 14
+  }
+ ],
+ "group_by": []
+}

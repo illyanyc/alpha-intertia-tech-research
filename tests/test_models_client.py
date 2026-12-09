@@ -2,7 +2,7 @@ import pytest
 from pydantic import BaseModel
 
 from agentfakes import client
-from research.models_client import JSONRepairFailed, Routing, parse_json
+from research.models_client import JSONRepairFailed, Routing, build_providers, parse_json
 from research.spend import BudgetExceeded, PriceTable
 
 
@@ -67,3 +67,15 @@ def test_shipped_routing_has_prices():
     table = PriceTable.load()
     for role, route in routing.agents.items():
         assert route.model in table.models, role
+
+
+def test_routing_is_anthropic_only_for_now():
+    routing = Routing.load()
+    table = PriceTable.load()
+    assert {table.models[r.model].provider for r in routing.agents.values()} == {"anthropic"}
+
+
+def test_build_providers_ignores_missing_keys_and_unknown_providers():
+    assert build_providers({"anthropic": None}) == {}
+    assert build_providers({"openai": "x", "gemini": "y"}) == {}
+    assert set(build_providers({"anthropic": "test-key-not-real"})) == {"anthropic"}

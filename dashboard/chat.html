@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Agent conversations</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel-2: #1c2330; --line: #2a3340; --text: #e6edf3; --muted: #8b98a8;
+    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222b38;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f8fa; --panel: #ffffff; --panel-2: #f3f5f8; --line: #d8dee4; --text: #1f2328; --muted: #59636e;
+            --chip: #eef1f4; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+           padding: 12px 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
+          font-size: 12px; white-space: nowrap; display: inline-block; }
+  .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
+  .spacer { flex: 1; }
+  main { display: grid; grid-template-columns: minmax(300px, 400px) 1fr; gap: 16px; padding: 16px 20px 40px; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  input, select, textarea { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+                            border-radius: 8px; padding: 7px 9px; font: inherit; }
+  textarea { min-height: 70px; resize: vertical; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 7px 12px; font: inherit;
+           font-weight: 600; cursor: pointer; }
+  button.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
+  button.danger { background: var(--bad); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > * { flex: 1; }
+  .row.tight > * { flex: 0 0 auto; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .roles { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+  .roles label { display: flex; gap: 6px; align-items: center; margin: 2px 0; color: var(--text); font-size: 13px; }
+  .roles input { width: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover, tbody tr.sel { background: var(--panel-2); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .muted { color: var(--muted); } .small { font-size: 12px; }
+  .empty { color: var(--muted); font-style: italic; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .tabs button.on { background: var(--accent); color: #fff; }
+  .scroll { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+  svg text { fill: var(--text); font-size: 11px; }
+  svg .edge { stroke: var(--muted); fill: none; color: var(--muted); }
+  svg .edge-hit { stroke: transparent; stroke-width: 14; fill: none; cursor: pointer; pointer-events: stroke; }
+  svg .edge-hit:hover { stroke: color-mix(in srgb, var(--accent) 25%, transparent); }
+  svg .node { cursor: pointer; }
+  svg .node.sel circle { stroke: var(--text); stroke-width: 3; }
+  .msg { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 8px 10px;
+         margin: 6px 0; background: var(--panel-2); }
+  .msg.sel { outline: 2px solid var(--accent); }
+  .msg pre, pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; margin: 6px 0;
+                  max-height: 300px; overflow: auto; }
+  details { margin-top: 4px; } summary { cursor: pointer; }
+  #login { max-width: 460px; margin: 12vh auto; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 10px 14px; box-shadow: 0 6px 24px #0006; max-width: 420px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<section id="login" class="hidden" aria-labelledby="login-title">
+  <h2 id="login-title">Connect</h2>
+  <p class="small muted">Paste the dashboard token (<span class="mono">RESEARCH_API_TOKEN</span>). It is kept in this
+    tab's session storage only.</p>
+  <label for="token">Token</label>
+  <input id="token" type="password" autocomplete="off">
+  <div class="row" style="margin-top:10px"><button id="connect">Connect</button></div>
+</section>
+
+<div id="app" class="hidden">
+<header>
+  <h1>Agent conversations</h1>
+  <div class="meta"><a href="/">Epochs</a><span id="running" class="chip">no rooms running</span></div>
+  <div class="spacer"></div>
+  <div class="meta">
+    <button class="secondary" id="export" title="Download the listed conversations as versioned JSON">Export JSON</button>
+    <label class="small" style="margin:0"><span class="hidden">Import JSON</span>
+      <input id="import" type="file" accept="application/json,.json" class="hidden"></label>
+    <button class="secondary" id="import-btn">Import JSON</button>
+    <button class="secondary" id="logout">Disconnect</button>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section aria-labelledby="h-room">
+      <h2 id="h-room">Start a room</h2>
+      <label for="r-title">Title</label>
+      <input id="r-title" placeholder="Casimir pressure: is the fixture value reachable?">
+      <label for="r-topic">Topic</label>
+      <textarea id="r-topic" placeholder="What the agents should discuss"></textarea>
+      <label>Agents</label>
+      <div class="roles" id="r-roles"></div>
+      <label for="r-adhoc">Ad-hoc personas, one per line: <span class="mono">name | route | persona</span></label>
+      <textarea id="r-adhoc" placeholder="skeptic | review | You argue the strongest case against every claim."></textarea>
+      <div class="grid2">
+        <div><label for="r-policy">Turn-taking</label>
+          <select id="r-policy"><option value="round_robin">Round robin</option><option value="addressed">Addressed</option>
+            <option value="moderator">Moderator</option></select></div>
+        <div><label for="r-turns">Max turns</label><input id="r-turns" type="number" min="1" max="60" value="12"></div>
+        <div><label for="r-budget">Room budget $</label><input id="r-budget" type="number" min="0.01" step="0.05" value="0.5"></div>
+        <div><label for="r-epoch">Evidence from epoch</label><input id="r-epoch" placeholder="epoch id (optional)"></div>
+      </div>
+      <label for="r-context">Context</label>
+      <textarea id="r-context" placeholder="Optional background shared with every agent"></textarea>
+      <p class="small muted">The room budget is clamped to the epoch cap and still counts toward the day and month caps.</p>
+      <div class="row"><button id="r-start">Start room</button></div>
+    </section>
+
+    <section aria-labelledby="h-list">
+      <h2 id="h-list">Conversations</h2>
+      <div class="row">
+        <select id="f-kind" aria-label="Kind"><option value="">All</option><option value="room">Rooms</option>
+          <option value="handoff">Handoffs</option></select>
+        <input id="f-epoch" placeholder="epoch id" aria-label="Epoch id">
+      </div>
+      <table style="margin-top:8px">
+        <thead><tr><th>Conversation</th><th>Msgs</th><th>Cost</th><th>Status</th></tr></thead>
+        <tbody id="list"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <div class="col">
+    <section>
+      <div class="tabs">
+        <button class="secondary on" id="tab-graph">Graph</button>
+        <button class="secondary" id="tab-thread">Thread</button>
+      </div>
+      <div id="pane-graph">
+        <div class="small muted" id="g-head">Agents (who talked to whom; click an arrow) and the message flow (time runs
+          down, branches open new lanes; click a dot).</div>
+        <div class="grid2" style="grid-template-columns: minmax(260px, 1fr) 1.4fr; margin-top:8px">
+          <div class="scroll" id="g-net"></div>
+          <div class="scroll" id="g-flow"></div>
+        </div>
+      </div>
+      <div id="pane-thread" class="hidden"><div id="thread" class="empty">Pick a conversation</div></div>
+    </section>
+    <section aria-labelledby="h-reader">
+      <h2 id="h-reader">Messages</h2>
+      <div id="reader" class="empty">Click an arrow, a dot, or a conversation</div>
+    </section>
+  </div>
+</main>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const TOKEN_KEY = "research-token";
+const SVG = "http://www.w3.org/2000/svg";
+const ROLES = ["research", "solver", "formalizer", "lean", "modeling", "engineering", "review"];
+let selected = null, graph = null, listed = [];
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  setAttrs(el, attrs);
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+function s(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  setAttrs(el, attrs);
+  for (const c of children.flat()) if (c !== null && c !== undefined) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+function setAttrs(el, attrs) {
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.setAttribute("class", v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+}
+const money = (x) => "$" + Number(x || 0).toFixed(x >= 1 ? 2 : 4);
+const short = (t, n = 80) => (t && t.length > n ? t.slice(0, n - 1) + "…" : t || "");
+function hue(name) { let x = 0; for (const c of name) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
+const color = (name) => `hsl(${hue(name)} 65% 55%)`;
+
+function toast(msg, bad) {
+  const t = h("div", { class: "toast", role: "status" }, msg);
+  if (bad) t.style.borderColor = "var(--bad)";
+  document.body.append(t); setTimeout(() => t.remove(), 4200);
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { "Authorization": "Bearer " + sessionStorage.getItem(TOKEN_KEY),
+    "Content-Type": "application/json", ...(opts.headers || {}) } });
+  if (res.status === 401) { logout(); throw new Error("token rejected"); }
+  const body = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) throw new Error((body && body.detail) ? JSON.stringify(body.detail) : res.statusText);
+  return body;
+}
+function logout() { sessionStorage.removeItem(TOKEN_KEY); $("app").classList.add("hidden"); $("login").classList.remove("hidden"); }
+
+function filters() {
+  const p = new URLSearchParams();
+  if ($("f-kind").value) p.set("kind", $("f-kind").value);
+  if ($("f-epoch").value.trim()) p.set("epoch_id", $("f-epoch").value.trim());
+  return p;
+}
+
+// ---------------------------------------------------------------- list
+
+async function refreshList() {
+  const p = filters(); p.set("limit", "200");
+  listed = await api("/chat/conversations?" + p);
+  const running = (await api("/chat/rooms/running")).running;
+  $("running").textContent = running.length ? `${running.length} room(s) running` : "no rooms running";
+  $("running").className = "chip " + (running.length ? "ok" : "");
+  $("list").replaceChildren(...(listed.length ? listed.map((x) => {
+    const c = x.conversation;
+    return h("tr", { class: c.id === selected ? "sel" : "", tabindex: 0, onclick: () => openConversation(c.id),
+                     onkeydown: (e) => { if (e.key === "Enter") openConversation(c.id); } },
+      h("td", {}, h("span", { class: "chip" }, c.kind), " ", h("b", {}, short(c.title, 50)),
+        h("div", { class: "small muted mono" }, c.epoch_id ? "epoch " + c.epoch_id : c.id)),
+      h("td", { class: "mono" }, x.messages),
+      h("td", { class: "mono" }, money(x.cost_usd)),
+      h("td", {}, h("span", { class: "chip " + (c.status === "running" ? "ok" : "") , title: c.stop_reason || "" },
+        c.status), c.stop_reason && c.kind === "room" ? h("div", { class: "small muted" }, short(c.stop_reason, 60)) : null));
+  }) : [h("tr", {}, h("td", { colspan: 4, class: "empty" }, "No conversations yet"))]));
+}
+
+// ---------------------------------------------------------------- graph
+
+async function refreshGraph() {
+  const p = filters(); p.set("limit", "200");
+  graph = await api("/chat/graph?" + p);
+  drawNetwork(graph); drawFlow(graph);
+}
+
+function drawNetwork(g) {
+  const n = g.nodes.length, W = 360, H = 360, cx = W / 2, cy = H / 2, R = n > 1 ? 130 : 0;
+  const pos = {};
+  g.nodes.forEach((node, i) => { const a = (2 * Math.PI * i) / Math.max(n, 1) - Math.PI / 2;
+    pos[node.id] = [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
+  const maxCount = Math.max(1, ...g.edges.map((e) => e.count));
+  const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Agent graph" },
+    s("defs", {}, s("marker", { id: "arrow", viewBox: "0 0 10 10", refX: 26, refY: 5, markerWidth: 9, markerHeight: 9,
+      markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" },
+      s("path", { d: "M0,0 L10,5 L0,10 z", style: "fill: var(--muted)" }))));
+  for (const e of g.edges) {
+    const [x1, y1] = pos[e.source], [x2, y2] = pos[e.target];
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+    const mx = (x1 + x2) / 2 - (dy / len) * 18, my = (y1 + y2) / 2 + (dx / len) * 18;
+    const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
+    const open = () => showMessages(e.message_ids, `${e.source} → ${e.target}`);
+    const label = `${e.source} → ${e.target}: ${e.count} message(s)`;
+    svg.append(
+      s("path", { class: "edge", d, "marker-end": "url(#arrow)", "stroke-width": 1 + 4 * (e.count / maxCount) }),
+      s("path", { class: "edge-hit", d, tabindex: 0, onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); } },
+        s("title", {}, label)),
+      s("text", { x: mx, y: my, "text-anchor": "middle" }, String(e.count)));
+  }
+  for (const node of g.nodes) {
+    const [x, y] = pos[node.id];
+    svg.append(s("g", { class: "node", transform: `translate(${x},${y})`,
+      onclick: () => showMessages(g.flow.filter((m) => m.sender === node.id || m.recipients.includes(node.id)).map((m) => m.id), node.id) },
+      s("circle", { r: 16, fill: color(node.id) }),
+      s("text", { y: 30, "text-anchor": "middle" }, node.id),
+      s("title", {}, `${node.id}: sent ${node.sent}, received ${node.received}`)));
+  }
+  $("g-net").replaceChildren(n ? svg : h("div", { class: "empty", style: "padding:10px" }, "No messages yet"));
+}
+
+function drawFlow(g) {
+  const rowH = 26, laneW = 18, left = 14, textX = left + Math.max(1, g.lanes) * laneW + 10;
+  const H = Math.max(60, g.flow.length * rowH + 20), W = textX + 520;
+  const at = {}; g.flow.forEach((m) => { at[m.id] = [left + m.lane * laneW, 16 + m.order * rowH]; });
+  const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Message flow" });
+  for (const m of g.flow) {
+    if (!m.parent_id || !at[m.parent_id]) continue;
+    const [px, py] = at[m.parent_id], [x, y] = at[m.id];
+    svg.append(s("path", { class: "edge", "stroke-width": 1.5, d: px === x ? `M${px},${py} L${x},${y}` : `M${px},${py} L${px},${y - rowH / 2} L${x},${y}` }));
+  }
+  for (const m of g.flow) {
+    const [x, y] = at[m.id];
+    const to = m.recipients.length ? m.recipients.join(", ") : "all";
+    svg.append(s("g", { class: "node" + (m.id === selectedMessage ? " sel" : ""), tabindex: 0,
+      onclick: () => showMessages([m.id], `${m.sender} → ${to}`, m.conversation_id) },
+      s("circle", { cx: x, cy: y, r: m.kind === "handoff" ? 7 : 5, fill: color(m.sender) }),
+      s("text", { x: textX, y: y + 4 }, `${m.sender} → ${short(to, 40)}${m.kind === "message" ? "" : " [" + m.kind + "]"}: ${short(m.preview, 70)}`),
+      s("title", {}, `${m.conversation_kind} ${m.conversation_id}\n${m.created_at}`)));
+  }
+  $("g-flow").replaceChildren(g.flow.length ? svg : h("div", { class: "empty", style: "padding:10px" }, "No messages yet"));
+}
+
+// ---------------------------------------------------------------- reading
+
+let selectedMessage = null;
+const threadCache = {};
+async function loadThread(id, fresh) {
+  if (fresh || !threadCache[id]) threadCache[id] = await api("/chat/conversations/" + encodeURIComponent(id));
+  return threadCache[id];
+}
+
+function messageCard(m, depth = 0) {
+  const to = m.recipients.length ? m.recipients.join(", ") : "all";
+  return h("div", { class: "msg" + (m.id === selectedMessage ? " sel" : ""), id: "msg-" + m.id,
+                    style: `border-left-color:${color(m.sender)};margin-left:${Math.min(depth, 8) * 16}px` },
+    h("div", { class: "small" }, h("b", {}, m.sender), " → ", to, " ", h("span", { class: "chip" }, m.kind),
+      " ", h("span", { class: "muted mono" }, `#${m.seq} · ${new Date(m.created_at).toLocaleString()}`)),
+    h("div", { class: "small muted mono" }, `${m.id}${m.parent_id ? " ↳ " + m.parent_id : ""}`,
+      m.model ? ` · ${m.model}` : "", ` · ${m.input_tokens} in / ${m.output_tokens} out · ${money(m.cost_usd)}`),
+    h("pre", {}, m.content),
+    m.evidence_ids.length ? h("div", { class: "small" }, "evidence: ", m.evidence_ids.map((i) => h("span", { class: "chip mono" }, i))) : null,
+    m.payload ? h("details", {}, h("summary", { class: "small muted" }, "payload (JSON)"), h("pre", {}, JSON.stringify(m.payload, null, 1))) : null);
+}
+
+async function showMessages(ids, label, conversationId) {
+  selectedMessage = ids.length === 1 ? ids[0] : null;
+  const byConv = {};
+  for (const id of ids) { const f = graph.flow.find((m) => m.id === id); if (f) (byConv[f.conversation_id] ||= []).push(id); }
+  const cards = [];
+  for (const [cid, mids] of Object.entries(byConv)) {
+    const t = await loadThread(cid);
+    for (const m of t.messages.filter((x) => mids.includes(x.id))) cards.push(messageCard(m));
+  }
+  $("reader").className = "";
+  $("reader").replaceChildren(h("div", { class: "small muted" }, `${label} · ${cards.length} message(s)`), ...cards);
+  if (conversationId) openConversation(conversationId, false);
+  drawFlow(graph);
+}
+
+async function openConversation(id, switchTab = true) {
+  selected = id;
+  const t = await loadThread(id, true);
+  const c = t.conversation, depth = {};
+  for (const m of t.messages) {
+    const parentDepth = depth[m.parent_id];
+    depth[m.id] = parentDepth === undefined ? 0 : parentDepth + (isLinear(t.messages, m) ? 0 : 1);
+  }
+  const total = t.messages.reduce((a, m) => a + m.cost_usd, 0);
+  $("thread").className = "";
+  $("thread").replaceChildren(
+    h("div", { class: "row tight small" }, h("b", {}, c.title), h("span", { class: "chip" }, c.kind),
+      h("span", { class: "chip " + (c.status === "running" ? "ok" : "") }, c.status), h("span", { class: "chip mono" }, money(total)),
+      c.budget_usd ? h("span", { class: "chip mono" }, "budget " + money(c.budget_usd)) : null,
+      c.status === "running" ? h("button", { class: "danger", onclick: () => stopRoom(c.id) }, "Stop room") : null,
+      h("button", { class: "secondary", onclick: () => exportJson([c.id]) }, "Export")),
+    c.topic ? h("p", { class: "small" }, c.topic) : null,
+    h("div", { class: "small muted" }, "Participants: ", c.participants.join(", "), c.policy ? ` · policy ${c.policy.policy}` : "",
+      c.stop_reason ? ` · stop: ${c.stop_reason}` : ""),
+    ...(t.messages.length ? t.messages.map((m) => messageCard(m, depth[m.id] || 0)) : [h("div", { class: "empty" }, "No messages yet")]));
+  if (switchTab) tab("thread");
+  refreshList();
+}
+// A reply to the message just before it continues the thread; a reply to anything older branches.
+function isLinear(messages, m) {
+  const i = messages.indexOf(m);
+  return i > 0 && messages[i - 1].id === m.parent_id;
+}
+
+async function stopRoom(id) {
+  const r = await api(`/chat/rooms/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  toast(r.stopped ? "Stopping room" : "Room is not running");
+  setTimeout(() => openConversation(id, false), 500);
+}
+
+// ---------------------------------------------------------------- import / export
+
+async function exportJson(ids) {
+  const p = ids ? new URLSearchParams(ids.map((i) => ["conversation_id", i])) : filters();
+  const doc = await api("/chat/export?" + p);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1)], { type: "application/json" }));
+  const a = h("a", { href: url, download: `conversations-${new Date().toISOString().replace(/[:.]/g, "")}.json` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Exported ${doc.conversations.length} conversation(s)`);
+}
+
+async function importJson(file) {
+  try {
+    const doc = JSON.parse(await file.text());
+    const r = await api("/chat/import", { method: "POST", body: JSON.stringify(doc) });
+    toast(`Imported ${r.conversations} conversation(s): ${r.messages_added} new, ${r.messages_skipped} already present`);
+    refreshAll();
+  } catch (e) { toast("Import failed: " + e.message, true); }
+}
+
+// ---------------------------------------------------------------- start a room
+
+function roomSpec() {
+  const participants = ROLES.filter((r) => $("role-" + r).checked).map((r) => ({ name: r, role: r }));
+  for (const line of $("r-adhoc").value.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const [name, role, ...persona] = line.split("|").map((x) => x.trim());
+    participants.push({ name, role: role || "review", persona: persona.join(" | ") || null });
+  }
+  return { title: $("r-title").value.trim() || short($("r-topic").value.trim(), 60), topic: $("r-topic").value.trim(),
+           participants, policy: $("r-policy").value, max_turns: Math.floor(+$("r-turns").value),
+           budget_usd: +$("r-budget").value, context: $("r-context").value.trim(), epoch_id: $("r-epoch").value.trim() || null };
+}
+
+function tab(name) {
+  for (const t of ["graph", "thread"]) { $("pane-" + t).classList.toggle("hidden", t !== name); $("tab-" + t).classList.toggle("on", t === name); }
+}
+
+async function refreshAll() {
+  try { await refreshList(); await refreshGraph(); if (selected && !$("pane-thread").classList.contains("hidden")) {
+    const c = listed.find((x) => x.conversation.id === selected); if (c && c.conversation.status === "running") openConversation(selected, false); } }
+  catch (e) { if (!String(e).includes("token")) toast(e.message, true); }
+}
+
+function wire() {
+  $("r-roles").replaceChildren(...ROLES.map((r) => h("label", {}, h("input", { type: "checkbox", id: "role-" + r,
+    checked: ["research", "solver", "review"].includes(r) }), r)));
+  $("connect").onclick = () => { const t = $("token").value.trim(); if (!t) return;
+    sessionStorage.setItem(TOKEN_KEY, t); $("token").value = ""; boot(); };
+  $("token").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect").click(); });
+  $("logout").onclick = logout;
+  $("tab-graph").onclick = () => tab("graph");
+  $("tab-thread").onclick = () => tab("thread");
+  $("f-kind").onchange = refreshAll;
+  $("f-epoch").addEventListener("change", refreshAll);
+  $("export").onclick = () => exportJson(null).catch((e) => toast(e.message, true));
+  $("import-btn").onclick = () => $("import").click();
+  $("import").onchange = () => { const f = $("import").files[0]; if (f) importJson(f); $("import").value = ""; };
+  $("r-start").onclick = async () => {
+    const spec = roomSpec();
+    if (spec.topic.length < 3) return toast("Write the topic first", true);
+    if (spec.participants.length < 2) return toast("Pick at least two agents", true);
+    try { const c = await api("/chat/rooms", { method: "POST", body: JSON.stringify(spec) });
+      toast("Room started"); refreshAll(); openConversation(c.id); }
+    catch (e) { toast("Not started: " + e.message, true); }
+  };
+}
+
+let timer = null;
+async function boot() {
+  if (!sessionStorage.getItem(TOKEN_KEY)) { logout(); return; }
+  try { await refreshList(); } catch (e) { toast("Could not connect: " + e.message, true); return; }
+  $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  refreshGraph(); clearInterval(timer); timer = setInterval(refreshAll, 4000);
+}
+
+wire();
+boot();
+</script>
+</body>
+</html>

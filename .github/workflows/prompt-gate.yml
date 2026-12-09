@@ -62,8 +62,6 @@ jobs:
           TURBOPUFFER_API_KEY: ${{ secrets.TURBOPUFFER_API_KEY }}
           TURBOPUFFER_REGION: ${{ vars.TURBOPUFFER_REGION }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RESEARCH_STATE_DIR: /tmp/eval-state
         run: |
           uv run python -m research.evals --cases evals/cases.json --heldout evals/heldout.json \

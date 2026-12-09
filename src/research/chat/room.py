@@ -1,0 +1,369 @@
+"""Group chat rooms: several agents discuss one topic under a turn-taking policy.
+
+Policies:
+    round_robin  participants speak in order
+    addressed    the first participant named in the last message's ``to`` speaks next, else round robin
+    moderator    a moderator call picks the next speaker each turn, or stops the room
+
+Stop conditions, whichever comes first: ``max_turns``; the room budget; a full round in which every
+participant passed or said done (``stop_on_consensus``); the moderator stopping; a spend cap; an
+error; or a stop from the dashboard.
+
+Spend: every call goes through the shared ``SpendLedger`` under the ledger key ``room-{id}``, so
+the epoch cap applies per room and the day and month caps apply across rooms and epochs. The room
+budget is clamped to the epoch cap and checked before each call with the same reservation formula,
+so a room stops before a call that could overshoot it. Rooms use their own trace-free
+``ModelClient`` so a room running beside an epoch never lands in that epoch's trace.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Callable
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from research.chat.models import Conversation, Message, new_id
+from research.chat.service import ConversationService
+from research.models import Hit
+from research.models_client import Completion, JSONRepairFailed, ModelClient, parse_json
+from research.prompting import PromptLibrary
+from research.spend import SpendError, estimate_tokens
+
+log = logging.getLogger("research.chat.room")
+
+TurnPolicy = Literal["round_robin", "addressed", "moderator"]
+MODERATOR = "moderator"
+TRANSCRIPT_MESSAGES = 40
+TRANSCRIPT_CHARS = 1500
+MAX_EVIDENCE = 12
+
+ROLE_PERSONAS: dict[str, str] = {
+    "research": "You are the research agent. You speak from retrieved evidence and point out gaps.",
+    "solver": "You are the solver. You look for a physical mechanism or say why none is supported.",
+    "formalizer": "You are the formalizer. You ask which claims are pure mathematics and how they would be stated.",
+    "lean": "You are the Lean prover. You judge whether a stated claim is provable as written.",
+    "modeling": "You are the modeling agent. You ask what can be computed from stated inputs and with which library.",
+    "engineering": "You are the engineering agent. You ask what could be built at the stated scale, and refuse more.",
+    "review": "You are the reviewer. You check the discussion against the rules and name what fails.",
+}
+
+ROOM_RULES = """You are {name}, one participant in a group discussion between research agents.
+{persona}
+
+Participants: {participants}.
+
+Rules for this room:
+- Speak only for yourself, in at most a few short paragraphs.
+- Cite evidence only by the ids listed under Evidence. Never invent a paper, a DOI, a number, or an id.
+  If there is no Evidence section, evidence_ids must be empty.
+- Address other participants by name in "to"; leave "to" empty to address everyone.
+- "reply_to" is the id of the message you answer, or null to continue the thread.
+- If you have nothing to add, set "pass" to true. Set "done" to true when you think the topic is settled.
+
+Return only JSON: {{"content": str, "to": [names], "reply_to": str | null, "evidence_ids": [ids],
+"pass": bool, "done": bool}}"""
+
+MODERATOR_RULES = """You are the moderator of a group discussion between research agents. You do not
+argue the topic. Each turn you pick who speaks next, so that open disagreements get answered and nobody
+dominates. Stop the room when the topic is settled, the discussion is going in circles, or it drifts
+off topic.
+
+Participants: {participants}.
+
+Return only JSON: {{"next": one participant name, "stop": bool, "reason": short str}}"""
+
+
+class Participant(BaseModel):
+    name: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
+    role: str = Field(min_length=1, max_length=40, description="Routing key in config/models.toml")
+    persona: str | None = Field(default=None, max_length=2000)
+
+
+class RoomSpec(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    topic: str = Field(min_length=3, max_length=4000)
+    participants: list[Participant] = Field(min_length=2, max_length=8)
+    policy: TurnPolicy = "round_robin"
+    moderator_role: str = "review"
+    max_turns: int = Field(default=12, ge=1, le=60)
+    budget_usd: float = Field(default=0.5, gt=0)
+    stop_on_consensus: bool = True
+    context: str = Field(default="", max_length=8000)
+    epoch_id: str | None = None
+    evidence: list[Hit] = Field(default_factory=list, max_length=MAX_EVIDENCE)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _names(self) -> RoomSpec:
+        names = [p.name.lower() for p in self.participants]
+        if len(set(names)) != len(names):
+            raise ValueError("participant names must be unique")
+        if MODERATOR in names:
+            raise ValueError(f"{MODERATOR!r} is reserved")
+        return self
+
+    def allowed_evidence(self) -> set[str]:
+        return set(self.evidence_ids) | {h.id for h in self.evidence}
+
+
+class TurnReply(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    content: str = Field(default="", max_length=6000)
+    to: list[str] = Field(default_factory=list)
+    reply_to: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    passed: bool = Field(default=False, alias="pass")
+    done: bool = False
+
+    @field_validator("to", "evidence_ids", mode="before")
+    @classmethod
+    def _none_is_empty(cls, v: object) -> object:
+        return [] if v is None else v
+
+
+class ModeratorReply(BaseModel):
+    next: str
+    stop: bool = False
+    reason: str = Field(default="", max_length=1000)
+
+
+class RoomStopped(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _Spent(BaseModel):
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+
+
+class RoomRunner:
+    def __init__(self, models: ModelClient, prompts: PromptLibrary, conversations: ConversationService) -> None:
+        self.models = models
+        self.prompts = prompts
+        self.conversations = conversations
+
+    def check_routes(self, spec: RoomSpec) -> None:
+        roles = {p.role for p in spec.participants} | ({spec.moderator_role} if spec.policy == "moderator" else set())
+        unknown = sorted(r for r in roles if r not in self.models.routing.agents)
+        if unknown:
+            raise ValueError(f"no route in config/models.toml for {unknown}")
+
+    def room_budget(self, spec: RoomSpec) -> float:
+        return min(spec.budget_usd, self.models.ledger.caps.epoch_usd)
+
+    async def open(self, spec: RoomSpec) -> Conversation:
+        self.check_routes(spec)
+        self.models.ledger.check_confirmed()
+        return await self.conversations.save_conversation(Conversation(
+            id=new_id("r"), kind="room", title=spec.title, topic=spec.topic,
+            participants=[p.name for p in spec.participants], epoch_id=spec.epoch_id, status="running",
+            budget_usd=self.room_budget(spec),
+            policy=spec.model_dump(mode="json", include={"policy", "moderator_role", "max_turns", "stop_on_consensus",
+                                                         "participants", "evidence_ids"}),
+        ))
+
+    # ------------------------------------------------------------------ prompts
+
+    def _participants_line(self, spec: RoomSpec) -> str:
+        return ", ".join(f"{p.name} ({p.role})" for p in spec.participants)
+
+    def _system(self, spec: RoomSpec, who: Participant) -> str:
+        persona = who.persona or ROLE_PERSONAS.get(who.role, f"You speak as the {who.role} agent.")
+        return f"{self.prompts.header}\n\n" + ROOM_RULES.format(
+            name=who.name, persona=persona, participants=self._participants_line(spec))
+
+    def _moderator_system(self, spec: RoomSpec) -> str:
+        return f"{self.prompts.header}\n\n" + MODERATOR_RULES.format(participants=self._participants_line(spec))
+
+    @staticmethod
+    def _transcript(messages: list[Message]) -> str:
+        lines = []
+        for m in messages[-TRANSCRIPT_MESSAGES:]:
+            to = ", ".join(m.recipients) or "all"
+            cites = f" [evidence: {', '.join(m.evidence_ids)}]" if m.evidence_ids else ""
+            lines.append(f"[{m.id}] {m.sender} -> {to}: {m.content[:TRANSCRIPT_CHARS]}{cites}")
+        return "\n".join(lines) or "(no messages yet)"
+
+    def _user(self, spec: RoomSpec, budget: float, spent: float, messages: list[Message], ask: str) -> str:
+        parts = [f"Room spent ${spent:.4f} of ${budget:.2f}. If the next call would exceed it, the room stops.",
+                 f"Topic:\n{spec.topic}"]
+        if spec.context:
+            parts.append(f"Context:\n{spec.context}")
+        if spec.evidence or spec.evidence_ids:
+            lines = [h.model_dump_json(include={"id", "title", "citation", "locator", "quote"}) for h in spec.evidence]
+            lines += [i for i in spec.evidence_ids if i not in {h.id for h in spec.evidence}]
+            parts.append("Evidence (the only ids you may cite):\n" + "\n".join(lines))
+        parts.append(f"Transcript:\n{self._transcript(messages)}")
+        parts.append(ask)
+        return "\n\n".join(parts)
+
+    # ------------------------------------------------------------------ calls
+
+    async def _call[T: BaseModel](
+        self, ledger_key: str, role: str, system: str, user: str, schema: type[T],
+        validate: Callable[[T], None], budget: float, spent: float,
+    ) -> tuple[T, _Spent]:
+        """Reserve-checked call with JSON repair. Returns the reply and what every attempt cost."""
+        route = self.models.routing.agents[role]
+        used = _Spent(model=route.model)
+        prompt = user
+        retries = self.models.routing.retry("json_repair", 2)
+        last_error = ""
+        for attempt in range(1, retries + 2):
+            reserve = self.models.ledger.prices.cost(
+                route.model, estimate_tokens(system) + estimate_tokens(prompt), route.max_tokens)
+            if spent + used.cost_usd + reserve > budget + 1e-12:
+                raise RoomStopped(f"budget: room ${budget:.2f} would be exceeded")
+            completion: Completion = await self.models.complete(ledger_key, role, system, prompt, attempt=attempt)
+            used.input_tokens += completion.input_tokens
+            used.output_tokens += completion.output_tokens
+            used.cost_usd += completion.cost_usd
+            try:
+                obj = schema.model_validate(parse_json(completion.text))
+                validate(obj)
+                return obj, used
+            except (ValueError, ValidationError) as exc:
+                last_error = str(exc)[:1500]
+                prompt = f"{user}\n\nYour previous reply was rejected:\n{last_error}\nReturn only JSON."
+        raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {last_error}")
+
+    @staticmethod
+    def _check_turn(reply: TurnReply, who: Participant, spec: RoomSpec, messages: list[Message]) -> None:
+        names = {p.name for p in spec.participants}
+        bad_to = [n for n in reply.to if n not in names or n == who.name]
+        if bad_to:
+            raise ValueError(f"'to' must name other participants: {bad_to}")
+        if reply.reply_to is not None and reply.reply_to not in {m.id for m in messages}:
+            raise ValueError(f"reply_to {reply.reply_to!r} is not a message id in the transcript")
+        unknown = sorted(set(reply.evidence_ids) - spec.allowed_evidence())
+        if unknown:
+            raise ValueError(f"evidence_ids not in the room's evidence: {unknown[:5]}")
+        if not reply.passed and not reply.content.strip():
+            raise ValueError("content is empty; set pass to true if you have nothing to add")
+
+    @staticmethod
+    def _check_moderator(reply: ModeratorReply, spec: RoomSpec) -> None:
+        names = sorted(p.name for p in spec.participants)
+        if not reply.stop and reply.next not in names:
+            raise ValueError(f"next must be one of {names}")
+
+    # ------------------------------------------------------------------ loop
+
+    def _next_speaker(self, spec: RoomSpec, turn: int, messages: list[Message]) -> Participant:
+        by_name = {p.name: p for p in spec.participants}
+        if spec.policy == "addressed" and messages:
+            last = messages[-1]
+            broadcast = len(last.recipients) >= len(spec.participants) - 1
+            addressed = [n for n in last.recipients if n in by_name and n != last.sender]
+            if addressed and not broadcast:
+                return by_name[addressed[0]]
+        return spec.participants[turn % len(spec.participants)]
+
+    async def run(self, conversation: Conversation, spec: RoomSpec) -> Conversation:
+        ledger_key = f"room-{conversation.id}"
+        budget = conversation.budget_usd or self.room_budget(spec)
+        by_name = {p.name: p for p in spec.participants}
+        messages: list[Message] = []
+        spent = 0.0
+        quiet: set[str] = set()
+        reason = f"max_turns: {spec.max_turns}"
+
+        async def post(msg: Message) -> None:
+            messages.append(await self.conversations.post(msg))
+
+        try:
+            for turn in range(spec.max_turns):
+                who = self._next_speaker(spec, turn, messages)
+                if spec.policy == "moderator":
+                    mod, used = await self._call(
+                        ledger_key, spec.moderator_role, self._moderator_system(spec),
+                        self._user(spec, budget, spent, messages, "Pick who speaks next, or stop."),
+                        ModeratorReply, lambda r: self._check_moderator(r, spec), budget, spent,
+                    )
+                    spent += used.cost_usd
+                    await post(self._message(conversation.id, messages, MODERATOR, [mod.next] if not mod.stop else [],
+                                             mod.reason or f"next: {mod.next}", "moderation", used))
+                    if mod.stop:
+                        reason = f"moderator: {mod.reason or 'stopped'}"
+                        break
+                    who = by_name[mod.next]
+                reply, used = await self._call(
+                    ledger_key, who.role, self._system(spec, who),
+                    self._user(spec, budget, spent, messages, f"It is your turn, {who.name}."),
+                    TurnReply, lambda r, who=who: self._check_turn(r, who, spec, messages), budget, spent,
+                )
+                spent += used.cost_usd
+                recipients = reply.to or [p.name for p in spec.participants if p.name != who.name]
+                await post(self._message(conversation.id, messages, who.name, recipients,
+                                         reply.content.strip() or "(pass)", "message", used,
+                                         parent=reply.reply_to, evidence=reply.evidence_ids))
+                if reply.passed or reply.done:
+                    quiet.add(who.name)
+                else:
+                    quiet.clear()
+                if spec.stop_on_consensus and quiet >= set(by_name):
+                    reason = "consensus: every participant passed or said done"
+                    break
+        except RoomStopped as exc:
+            reason = exc.reason
+        except SpendError as exc:
+            reason = f"budget: {exc}"
+        except asyncio.CancelledError:
+            reason = "stopped from the dashboard"
+        except Exception as exc:  # noqa: BLE001 - the room record must capture any failure
+            log.warning("room %s failed", conversation.id, exc_info=True)
+            reason = f"error: {type(exc).__name__}: {exc}"[:1000]
+        return await self.conversations.finish(conversation.id, "closed", reason)
+
+    @staticmethod
+    def _message(conversation_id: str, messages: list[Message], sender: str, recipients: list[str], content: str,
+                 kind: Literal["message", "moderation"], used: _Spent, *, parent: str | None = None,
+                 evidence: list[str] | None = None) -> Message:
+        return Message(
+            id=new_id("m"), conversation_id=conversation_id,
+            parent_id=parent or (messages[-1].id if messages else None), sender=sender, recipients=recipients,
+            kind=kind, content=content, model=used.model, input_tokens=used.input_tokens,
+            output_tokens=used.output_tokens, cost_usd=round(used.cost_usd, 6), evidence_ids=evidence or [],
+        )
+
+
+class RoomManager:
+    """Runs rooms as asyncio tasks. Stopping a room cancels its task; the record is still closed."""
+
+    def __init__(self, runner: RoomRunner) -> None:
+        self.runner = runner
+        self.tasks: dict[str, asyncio.Task[Conversation]] = {}
+
+    async def start(self, spec: RoomSpec) -> Conversation:
+        conversation = await self.runner.open(spec)
+        task = asyncio.create_task(self.runner.run(conversation, spec), name=f"room-{conversation.id}")
+        self.tasks[conversation.id] = task
+        task.add_done_callback(lambda _t, cid=conversation.id: self.tasks.pop(cid, None))
+        return conversation
+
+    def stop(self, conversation_id: str) -> bool:
+        task = self.tasks.get(conversation_id)
+        if task is None or task.done():
+            return False
+        task.cancel()
+        return True
+
+    def running(self) -> list[str]:
+        return sorted(self.tasks)
+
+    async def stop_all(self) -> None:
+        tasks = list(self.tasks.values())
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task

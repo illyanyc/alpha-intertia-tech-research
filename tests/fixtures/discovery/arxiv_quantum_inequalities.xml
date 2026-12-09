@@ -1,0 +1,81 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/IU2cbBsRz4hpgTxflqwnkqqjosc</id>
+  <title>arXiv Query: search_query=all:"quantum inequalities"&amp;id_list=&amp;start=0&amp;max_results=3</title>
+  <updated>2026-12-09T15:40:11Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22quantum+inequalities%22&amp;start=0&amp;max_results=3&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>92</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/gr-qc/9711030v1</id>
+    <title>Quantum Inequalities and Singular Energy Densities</title>
+    <updated>1997-11-10T00:20:31Z</updated>
+    <link href="https://arxiv.org/abs/gr-qc/9711030v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/gr-qc/9711030v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>  There has been much recent work on quantum inequalities to constrain negative energy. These are uncertainty principle-type restrictions on the magnitude and duration of negative energy densities or fluxes. We consider several examples of apparent failures of the quantum inequalities, which involve passage of an observer through regions where the negative energy density becomes singular. We argue that this type of situation requires one to formulate quantum inequalities using sampling functions with compact support. We discuss such inequalities, and argue that they remain valid even in the presence of singular energy densities.</summary>
+    <category term="gr-qc" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="hep-th" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="quant-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <published>1997-11-10T00:20:31Z</published>
+    <arxiv:comment>18 pages, LaTex, 2 figures, uses epsf</arxiv:comment>
+    <arxiv:primary_category term="gr-qc"/>
+    <arxiv:journal_ref>Phys. Rev. D 57, 4839 (1998)</arxiv:journal_ref>
+    <author>
+      <name>L. H. Ford</name>
+    </author>
+    <author>
+      <name>Michael J. Pfenning</name>
+    </author>
+    <author>
+      <name>Thomas A. Roman</name>
+    </author>
+    <arxiv:doi>10.1103/PhysRevD.57.4839</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1103/PhysRevD.57.4839" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/math-ph/0312046v1</id>
+    <title>Quantum inequalities in quantum mechanics</title>
+    <updated>2003-12-17T17:53:17Z</updated>
+    <link href="https://arxiv.org/abs/math-ph/0312046v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/math-ph/0312046v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>  We study a phenomenon occuring in various areas of quantum physics, in which an observable density (such as an energy density) which is classically pointwise nonnegative may assume arbitrarily negative expectation values after quantisation, even though the spatially integrated density remains nonnegative. Two prominent examples which have previously been studied are the energy density (in quantum field theory) and the probability flux of rightwards-moving particles (in quantum mechanics). However, in the quantum field context, it has been shown that the magnitude and space-time extension of negative energy densities are not arbitrary, but restricted by relations which have come to be known as `quantum inequalities'. In the present work, we explore the extent to which such quantum inequalities hold for typical quantum mechanical systems. We derive quantum inequalities of two types. The first are `kinematical' quantum inequalities where spatially averaged densities are shown to be bounded below. Such quantum inequalities are directly related to Garding inequalities. The second type are `dynamical' quantum inequalities where one obtains bounds from below on temporally averaged densities. We derive such quantum inequalities in the case of the energy density in general quantum mechanical systems having suitable decay properties on the negative spectral axis of the total energy. Furthermore, we obtain explicit numerical values for the quantum inequalities on the one-dimensional current density, using various spatial averaging weight functions. We also improve the numerical value of the related `backflow constant' previously investigated by Bracken and Melloy. In many cases our numerical results are controlled by rigorous error estimates.</summary>
+    <category term="math-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="quant-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2003-12-17T17:53:17Z</published>
+    <arxiv:comment>28 pages, 2 figures</arxiv:comment>
+    <arxiv:primary_category term="math-ph"/>
+    <author>
+      <name>Simon P. Eveson</name>
+    </author>
+    <author>
+      <name>Christopher J. Fewster</name>
+    </author>
+    <author>
+      <name>Rainer Verch</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1404.6541v1</id>
+    <title>Quantum inequality for a scalar field with a background potential</title>
+    <updated>2014-04-25T20:23:20Z</updated>
+    <link href="https://arxiv.org/abs/1404.6541v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1404.6541v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Quantum inequalities are bounds on negative time-averages of the energy density of a quantum field. They can be used to rule out exotic spacetimes in general relativity. We study quantum inequalities for a scalar field with a background potential (i.e., a mass that varies with spacetime position) in Minkowski space. We treat the potential as a perturbation and explicitly calculate the first-order correction to a quantum inequality with an arbitrary sampling function, using general results of Fewster and Smith. For an arbitrary potential, we give bounds on the correction in terms of the maximum values of the potential and its first three derivatives. The techniques we develop here will also be applicable to quantum inequalities in general spacetimes with small curvature, which are necessary to rule out exotic phenomena.</summary>
+    <category term="gr-qc" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="math-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="quant-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2014-04-25T20:23:20Z</published>
+    <arxiv:comment>20 pages</arxiv:comment>
+    <arxiv:primary_category term="gr-qc"/>
+    <arxiv:journal_ref>Phys. Rev. D 90, 024031 (2014)</arxiv:journal_ref>
+    <author>
+      <name>Eleni-Alexandra Kontou</name>
+    </author>
+    <author>
+      <name>Ken D. Olum</name>
+    </author>
+    <arxiv:doi>10.1103/PhysRevD.90.024031</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1103/PhysRevD.90.024031" title="doi"/>
+  </entry>
+</feed>

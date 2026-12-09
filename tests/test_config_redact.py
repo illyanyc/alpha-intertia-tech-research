@@ -33,3 +33,15 @@ def test_logging_filter(caplog):
         logger.info("calling with %s", "s3cr3tvalue")
     assert "s3cr3tvalue" not in caplog.text
     assert "[REDACTED]" in caplog.text
+
+
+def test_modal_tokens_are_optional_secrets(monkeypatch):
+    monkeypatch.delenv("MODAL_TOKEN_ID", raising=False)
+    assert Settings.from_env().modal_token_id is None
+    fake = "placeholder" * 2
+    monkeypatch.setenv("MODAL_TOKEN_ID", fake + "id")
+    monkeypatch.setenv("MODAL_TOKEN_SECRET", fake)
+    s = Settings.from_env()
+    assert "MODAL_TOKEN_SECRET" not in os.environ
+    assert fake in s.secret_values()
+    assert set(s.provider_keys()) == {"anthropic"}

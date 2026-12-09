@@ -14,7 +14,7 @@ src/research/models.py     Pydantic types shared by the API, the store, and the 
 src/research/embedder.py   client for the Python 3.12 query-embedding helper
 embedder/                  the 3.12 helper itself (nomic-embed-text-v1.5, fp32 ONNX)
 src/research/prompting.py  assemble(): header + template + corpus, phenomenon, budget, scratch, hits, lessons, failures
-src/research/models_client.py  Claude / Gemini / OpenAI behind one client; spend reserved before every call
+src/research/models_client.py  one model client (Anthropic for now); spend reserved before every call
 src/research/spend.py      reservation ledger (SQLite) against epoch, day, month caps and epochs/day
 src/research/scratch.py    per-epoch SQLite scratch, exported into the record then wiped
 src/research/memory.py     agent-memory namespace: one Lesson per epoch, read as hints
@@ -31,15 +31,18 @@ src/research/agents/review.py   reviewer: proposal only; cannot mark a failed ch
 src/research/review_worker.py   reviewer process: refuses to run with provider keys or git tokens in its env
 src/research/evals.py      frozen cases x3 (majority), skips are never passes, adoption gate vs previous version
 src/research/promptgate.py path allowlist for bot prompt PRs (prompts/*.md, prompts/VERSION, reviews/*.json)
+src/research/discovery/    literature discovery from free sources into the store (agent tool, CLI, POST /discovery)
 src/research/queue.py      asyncio.Queue, one epoch at a time; pause, resume, cancel; live events for the dashboard
 dashboard/index.html       local dashboard, served by the API at / (reach it through an SSH tunnel or the tailnet)
+src/research/chat/         agent conversations: group chat rooms, recorded epoch handoffs, SQLite/Postgres + JSONL storage
+dashboard/chat.html        conversations dashboard at /chat: rooms, threads, agent graph, message flow, JSON import/export
 deploy/home/                install.sh + launchd agents (macOS) or systemd user units: run on the home machine
 deploy/digitalocean/       cloud-init for the agent and sandbox droplets, hardened systemd units, provision.sh (dry run)
 deploy/modal/              optional Modal backend: network-blocked notebook sandbox, bulk embedding
 deploy/update.sh           auto-update from GitHub: fast-forward, sync, offline tests, restart or roll back
 evals/                     cases.json (visible), heldout.json (CI only), fixtures/ (published numbers, filled by Illya)
 prompts/                   HEADER.md (fixed rules) + one template per agent + VERSION
-config/                    prices.toml, caps.toml (both must be confirmed by Illya), models.toml
+config/                    prices.toml, caps.toml (both must be confirmed by Illya), models.toml, discovery.toml
 ```
 
 Epochs refuse to start until `confirmed = true` is set in both `config/prices.toml` and
@@ -75,6 +78,65 @@ calls with the reasoning each provider returned (labeled summarized or raw), eve
 evidence pack, mechanism card (each English math claim beside its locked Lean statement), model
 run, Lean log, product path, and full agent trace. Controls: queue an epoch on either corpus, pause,
 resume, cancel, lower caps (never raise), search. Same-origin only; no CORS is enabled.
+
+## Discovery
+
+Agents, the CLI, and `POST /discovery` find new papers on free sources and add the ones that pass a
+corpus's admission rule, so every agent can search them.
+
+```bash
+uv run research-discover run --corpus negative-energy "quantum inequalities" --dry-run
+uv run research-discover run --corpus energy-grid "forced oscillation inverter" --max 10
+uv run research-discover recent
+```
+
+Pipeline: search arXiv, OpenAlex, Semantic Scholar, and CORE in parallel, each behind its own
+minimum request interval (`config/discovery.toml [rate]`; arXiv's is its published 3 s). Merge
+records of the same work by arXiv id, DOI, or folded title. Skip anything already in the
+namespace under that key, DOI (any case), arXiv id, or content hash. Admit by the corpus's term
+rule (`[admission.*]`). Full text is fetched (Unpaywall fills in an open PDF by DOI) and chunked
+300/50 words with a page per row only under the licenses in `[license]`; everything else is one
+abstract row. Rows are embedded with the helper's `search_document:` prefix and upserted through
+`Store.upsert`, each with `source`, `url`, `license`, `fetched_at`, `requested_by`, and the run id.
+
+Limits: discovery spends no model dollars, but it refuses to run when the caps are unconfirmed or
+the day, month, or (for an agent) epoch cap is already spent. It also has its own per-epoch and
+per-day call limits and a daily new-document limit, because Turbopuffer writes are not priced in
+`prices.toml`. OpenAlex is dropped for the day before its free allowance runs out. A 429 is
+reported for that source and never retried in a loop. Keys are optional and env-only:
+`DISCOVERY_CONTACT_EMAIL` (needed for Unpaywall and the polite pools), `OPENALEX_API_KEY`,
+`S2_API_KEY`, `CORE_API_KEY`. The dashboard's "Discovered literature" panel lists what was added.
+
+YouTube is not a source. The official API downloads captions only for videos the account owns,
+and the YouTube API Developer Policies limit how long API data may be stored, which a permanent
+corpus cannot honour. Third-party downloaders would break the terms. The video shelf stays empty
+until that changes.
+
+Agents use it as the `discover_literature` tool (`research.discovery.tool.tool_spec()` /
+`run_tool`, or `AgentDeps.discover` in-process). The agent prompts do not call it yet.
+
+## Agent conversations
+
+Rooms (`POST /chat/rooms`) put two to eight agents in one discussion: the built-in roles, or ad-hoc
+personas routed to any model in `config/models.toml`. Turn-taking is `round_robin`, `addressed`
+(whoever the last message named), or `moderator` (a moderator call picks the next speaker or stops).
+A room stops at `max_turns`, at its budget, when a full round passes or says done, when the
+moderator stops it, on a spend cap, or from the dashboard. Every call is reserved on the shared
+ledger under `room-{id}`, so the epoch cap applies per room, the day and month caps apply across
+rooms and epochs, and the room budget is clamped to the epoch cap. Agents may cite only the
+evidence ids the room was given (`epoch_id` loads that epoch's pack); an invented id is repaired.
+
+Every epoch handoff (research → solver → formalizer → lean → modeling → engineering → review, and
+the engineering research callback) is recorded as a 1:1 conversation with the stage JSON, tokens,
+cost, and evidence ids. The modeling handoff omits predictions, as the modeling agent never sees them.
+
+Each message has an id, a parent id (threads branch when a reply targets an older message), the
+room, sender, recipients, timestamps, tokens, cost, and evidence ids. Messages are written to the
+database (`CHAT_DB_URL`: unset for SQLite at `state/chat.sqlite`, or `postgresql://...`) and to
+`state/conversations/{id}.jsonl` (versioned, `schema_version: 1`). `GET /chat/export` and
+`POST /chat/import` move conversations as one versioned JSON document; import is idempotent.
+With `CHAT_MEMORY_INDEX=1`, closed conversations are summarized (no model call) into `agent-memory`
+as `conversation_summary` rows, searchable at `GET /chat/memory/search` and never read as lessons.
 
 ## Self-rewrite and the autonomous loop
 

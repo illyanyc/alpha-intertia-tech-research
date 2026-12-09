@@ -1,0 +1,106 @@
+"""HTTP routes for agent conversations, mounted under ``/chat`` behind the dashboard token.
+
+No ``from __future__ import annotations`` here: FastAPI must resolve the local ``RuntimeDep`` alias.
+"""
+
+from collections.abc import Sequence
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+
+from research.chat.graph import ConversationGraph
+from research.chat.models import ID_PATTERN, Conversation, ConversationExport, ConversationSummary, ConversationThread
+from research.chat.room import MAX_EVIDENCE, RoomSpec
+from research.chat.service import ImportResult
+from research.runtime import Runtime
+from research.spend import SpendError
+
+
+class StopResponse(BaseModel):
+    stopped: bool
+
+
+class RunningRooms(BaseModel):
+    running: list[str]
+
+
+def _runtime(request: Request) -> Runtime:
+    rt = request.app.state.runtime
+    if rt is None:
+        raise HTTPException(503, "conversation runtime is not configured")
+    return rt
+
+
+def _valid_id(value: str) -> str:
+    if not ID_PATTERN.match(value):
+        raise HTTPException(404, "conversation not found")
+    return value
+
+
+def chat_router(auth: Sequence[Any]) -> APIRouter:
+    router = APIRouter(prefix="/chat", dependencies=list(auth))
+    RuntimeDep = Annotated[Runtime, Depends(_runtime)]
+
+    @router.get("/conversations")
+    async def list_conversations(rt: RuntimeDep, kind: str | None = None, epoch_id: str | None = None,
+                                 limit: int = 100) -> list[ConversationSummary]:
+        return await rt.conversations.summaries(kind=kind, epoch_id=epoch_id, limit=min(max(limit, 1), 500))
+
+    @router.get("/conversations/{conversation_id}")
+    async def get_conversation(conversation_id: str, rt: RuntimeDep) -> ConversationThread:
+        thread = await rt.conversations.thread(_valid_id(conversation_id))
+        if thread is None:
+            raise HTTPException(404, "conversation not found")
+        return thread
+
+    @router.get("/graph")
+    async def graph(rt: RuntimeDep, conversation_id: Annotated[list[str], Query()] = [],  # noqa: B006
+                    kind: str | None = None, epoch_id: str | None = None, limit: int = 200) -> ConversationGraph:
+        ids = [_valid_id(i) for i in conversation_id]
+        return await rt.conversations.graph(ids=ids or None, kind=kind, epoch_id=epoch_id,
+                                            limit=min(max(limit, 1), 500))
+
+    @router.post("/rooms")
+    async def start_room(spec: RoomSpec, rt: RuntimeDep) -> Conversation:
+        if spec.epoch_id and not spec.evidence:
+            record = await rt.sink.load(spec.epoch_id) if spec.epoch_id.replace("-", "").isalnum() else None
+            if record is None:
+                raise HTTPException(404, "epoch not found")
+            if record.pack is not None:
+                spec = spec.model_copy(update={"evidence": record.pack.all_hits()[:MAX_EVIDENCE]})
+        try:
+            return await rt.rooms.start(spec)
+        except SpendError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.get("/rooms/running")
+    async def running_rooms(rt: RuntimeDep) -> RunningRooms:
+        return RunningRooms(running=rt.rooms.running())
+
+    @router.post("/rooms/{conversation_id}/stop")
+    async def stop_room(conversation_id: str, rt: RuntimeDep) -> StopResponse:
+        return StopResponse(stopped=rt.rooms.stop(_valid_id(conversation_id)))
+
+    @router.get("/export")
+    async def export(rt: RuntimeDep, conversation_id: Annotated[list[str], Query()] = [],  # noqa: B006
+                     kind: str | None = None, epoch_id: str | None = None) -> ConversationExport:
+        ids = [_valid_id(i) for i in conversation_id]
+        return await rt.conversations.export(ids=ids or None, kind=kind, epoch_id=epoch_id)
+
+    @router.post("/import")
+    async def import_conversations(doc: ConversationExport, rt: RuntimeDep) -> ImportResult:
+        try:
+            return await rt.conversations.import_(doc)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.get("/memory/search")
+    async def memory_search(rt: RuntimeDep, q: str, limit: int = 5) -> list[dict[str, Any]]:
+        if rt.conversations.memory is None:
+            raise HTTPException(503, "conversation memory is off (set CHAT_MEMORY_INDEX=1)")
+        return await rt.conversations.memory.search(q, min(max(limit, 1), 20))
+
+    return router

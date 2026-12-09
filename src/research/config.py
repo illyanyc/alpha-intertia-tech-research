@@ -17,8 +17,12 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "RESEARCH_REVIEWER_TOKEN",
     "RESEARCH_DEVELOPER_TOKEN",
     "ANTHROPIC_API_KEY",
-    "OPENAI_API_KEY",
-    "GEMINI_API_KEY",
+    "MODAL_TOKEN_ID",
+    "MODAL_TOKEN_SECRET",
+    "OPENALEX_API_KEY",
+    "S2_API_KEY",
+    "CORE_API_KEY",
+    "CHAT_DB_URL",
 )
 
 
@@ -35,13 +39,19 @@ class Settings(BaseModel):
     reviewer_token: SecretStr | None = None
     developer_token: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
-    openai_api_key: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None
+    modal_token_id: SecretStr | None = None  # optional; for Modal-hosted models later
+    modal_token_secret: SecretStr | None = None
+    openalex_api_key: SecretStr | None = None
+    s2_api_key: SecretStr | None = None
+    core_api_key: SecretStr | None = None
+    discovery_contact_email: str | None = None
     bind_host: str = "127.0.0.1"
     port: int = 8710
     embedder_url: str | None = None
     state_dir: Path = Path("state")
     repo_dir: Path = Path(".")
+    chat_db_url: SecretStr | None = None
+    chat_memory_index: bool = False
 
     @classmethod
     def from_env(cls, *, pop_secrets: bool = True) -> Settings:
@@ -58,23 +68,36 @@ class Settings(BaseModel):
             reviewer_token=secret("RESEARCH_REVIEWER_TOKEN"),
             developer_token=secret("RESEARCH_DEVELOPER_TOKEN"),
             anthropic_api_key=secret("ANTHROPIC_API_KEY"),
-            openai_api_key=secret("OPENAI_API_KEY"),
-            gemini_api_key=secret("GEMINI_API_KEY"),
+            modal_token_id=secret("MODAL_TOKEN_ID"),
+            modal_token_secret=secret("MODAL_TOKEN_SECRET"),
+            openalex_api_key=secret("OPENALEX_API_KEY"),
+            s2_api_key=secret("S2_API_KEY"),
+            core_api_key=secret("CORE_API_KEY"),
+            discovery_contact_email=os.environ.get("DISCOVERY_CONTACT_EMAIL") or None,
             bind_host=os.environ.get("RESEARCH_BIND_HOST", "127.0.0.1"),
             port=int(os.environ.get("RESEARCH_PORT", "8710")),
             embedder_url=os.environ.get("EMBEDDER_URL") or None,
             state_dir=Path(os.environ.get("RESEARCH_STATE_DIR", "state")),
             repo_dir=Path(os.environ.get("RESEARCH_REPO_DIR", ".")),
+            chat_db_url=secret("CHAT_DB_URL"),
+            chat_memory_index=os.environ.get("CHAT_MEMORY_INDEX", "").lower() in ("1", "true", "yes"),
         )
 
     def provider_keys(self) -> dict[str, str | None]:
         def val(s: SecretStr | None) -> str | None:
             return s.get_secret_value() if s else None
 
+        return {"anthropic": val(self.anthropic_api_key)}
+
+    def discovery_keys(self) -> dict[str, str | None]:
+        def val(s: SecretStr | None) -> str | None:
+            return s.get_secret_value() if s else None
+
         return {
-            "anthropic": val(self.anthropic_api_key),
-            "openai": val(self.openai_api_key),
-            "gemini": val(self.gemini_api_key),
+            "contact_email": self.discovery_contact_email,
+            "openalex_api_key": val(self.openalex_api_key),
+            "s2_api_key": val(self.s2_api_key),
+            "core_api_key": val(self.core_api_key),
         }
 
     def secret_values(self) -> list[str]:

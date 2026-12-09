@@ -11,8 +11,8 @@ dependencies = [
     "httpx>=0.28",
     "aiosqlite>=0.22",
     "anthropic>=2.18,<3",
-    "openai>=3.66,<4",
-    "google-genai>=3.8,<4",
+    "pypdf>=6,<7",
+    "asyncpg>=0.31",
 ]
 
 [project.scripts]
@@ -20,6 +20,7 @@ research-api = "research.api:main"
 research-reviewer = "research.review_worker:main"
 research-sandbox-worker = "research.sandbox_worker:main"
 research-evals = "research.evals:main"
+research-discover = "research.discovery.cli:main"
 research-developer = "research.selfdev.developer:main"
 research-scheduler = "research.selfdev.scheduler:main"
 

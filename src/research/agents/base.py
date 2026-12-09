@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from pydantic import BaseModel
 
+from research.discovery.service import DiscoveryService
+from research.discovery.tool import run_tool
 from research.models import Corpus, Lesson
 from research.models_client import ModelClient
 from research.prompting import PromptContext, PromptLibrary, messages_within
@@ -22,6 +25,7 @@ class AgentDeps:
     prompts: PromptLibrary
     lessons: list[Lesson] = field(default_factory=list)
     prior_failures: list[str] = field(default_factory=list)
+    discovery: DiscoveryService | None = None
 
     async def context(self, corpus: Corpus, phenomenon: str, **extra: object) -> PromptContext:
         return PromptContext(
@@ -33,6 +37,12 @@ class AgentDeps:
             prior_failures=self.prior_failures,
             **extra,
         )
+
+    async def discover(self, role: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The discover_literature tool, charged to this epoch's limits and recorded as requested by ``role``."""
+        if self.discovery is None:
+            return {"refused": "discovery is not configured in this process"}
+        return await run_tool(self.discovery, arguments, agent=role, epoch_id=self.epoch_id)
 
     async def _fits(self, role: str) -> Callable[[str], bool]:
         """A prompt fits if its reservation fits what is left of the epoch cap."""

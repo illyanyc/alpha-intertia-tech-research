@@ -78,7 +78,7 @@ async def test_caps_can_be_lowered_not_raised(tmp_path):
 
 def test_price_schedule_switches_on_date():
     table = PriceTable(confirmed=True, models={"flash": ModelPrice(
-        provider="gemini", input=0.75, output=3.75,
+        provider="anthropic", input=0.75, output=3.75,
         schedule=[PricePoint(effective_from=date(2027, 1, 1), input=1.5, output=7.5)])})
     assert table.cost("flash", 1_000_000, 0, date(2026, 12, 31)) == pytest.approx(0.75)
     assert table.cost("flash", 1_000_000, 0, date(2027, 1, 1)) == pytest.approx(1.5)
@@ -91,4 +91,4 @@ def test_shipped_configs_are_confirmed_and_conservative():
     c = Caps.load()
     assert table.confirmed and c.confirmed
     assert c.day_usd <= 10 and c.month_usd <= 150 and c.epochs_per_day <= 3 and c.epoch_usd <= c.day_usd
-    assert table.models["gemini-3.8-flash"].at(date(2027, 2, 1)) == (1.5, 7.5)
+    assert {m.provider for m in table.models.values()} == {"anthropic"}

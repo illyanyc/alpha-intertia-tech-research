@@ -1,0 +1,29 @@
+{
+ "total": 2,
+ "offset": 0,
+ "next": 2,
+ "data": [
+  {
+   "paperId": "0000000000000000000000000000000000000001",
+   "externalIds": {"ArXiv": "gr-qc/9711030", "DOI": "10.1103/PhysRevD.57.4839"},
+   "url": "https://www.semanticscholar.org/paper/0000000000000000000000000000000000000001",
+   "title": "Synthetic fixture: same work as the arXiv and OpenAlex records",
+   "abstract": null,
+   "year": 1998,
+   "citationCount": 7,
+   "openAccessPdf": {"url": "", "status": null, "license": null},
+   "authors": [{"authorId": "1", "name": "Fixture Author"}]
+  },
+  {
+   "paperId": "0000000000000000000000000000000000000002",
+   "externalIds": {"DOI": "10.0000/fixture.0002"},
+   "url": "https://www.semanticscholar.org/paper/0000000000000000000000000000000000000002",
+   "title": "Synthetic fixture: a negative energy flux bound with an open PDF",
+   "abstract": "A synthetic abstract about quantum inequalities that bound negative energy flux in two dimensions.",
+   "year": 2020,
+   "citationCount": 0,
+   "openAccessPdf": {"url": "https://fixture.example.org/flux.pdf", "status": "GOLD", "license": "CC-BY"},
+   "authors": [{"authorId": "2", "name": "Fixture Author"}]
+  }
+ ]
+}

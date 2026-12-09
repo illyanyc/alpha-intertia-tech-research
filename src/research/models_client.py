@@ -1,4 +1,7 @@
-"""One client for Claude, Gemini, and OpenAI: spend reservation first, then the provider call.
+"""One model client: spend reservation first, then the provider call.
+
+Anthropic is the only provider for now. Modal-hosted open models plug in later as another
+``Provider`` implementation.
 
 API keys are passed into the provider objects at startup and never placed in ``os.environ``
 (``Settings.from_env`` pops them), so no child process can inherit them.
@@ -14,9 +17,6 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from anthropic import AsyncAnthropic
-from google import genai
-from google.genai import types as genai_types
-from openai import AsyncOpenAI
 from pydantic import BaseModel, Field, ValidationError
 
 from research.spend import CONFIG_DIR, SpendLedger, estimate_tokens
@@ -64,65 +64,6 @@ class AnthropicProvider:
             output_tokens=msg.usage.output_tokens,
             reasoning=thinking or None,
             reasoning_kind="summarized" if thinking else "none",
-        )
-
-
-class OpenAIProvider:
-    name = "openai"
-
-    def __init__(self, api_key: str) -> None:
-        self._client = AsyncOpenAI(api_key=api_key)
-
-    async def complete(self, *, model: str, system: str, user: str, max_tokens: int) -> ProviderReply:
-        resp = await self._client.responses.create(
-            model=model,
-            instructions=system,
-            input=user,
-            max_output_tokens=max_tokens,
-            reasoning={"summary": "auto"},
-            text={"format": {"type": "json_object"}},
-        )
-        summaries = [
-            s.text for item in resp.output if item.type == "reasoning" for s in (item.summary or [])
-        ]
-        usage = resp.usage
-        return ProviderReply(
-            text=resp.output_text,
-            input_tokens=usage.input_tokens if usage else 0,
-            output_tokens=usage.output_tokens if usage else 0,
-            reasoning="\n".join(summaries) or None,
-            reasoning_kind="summarized" if summaries else "none",
-        )
-
-
-class GeminiProvider:
-    name = "gemini"
-
-    def __init__(self, api_key: str) -> None:
-        self._client = genai.Client(api_key=api_key)
-
-    async def complete(self, *, model: str, system: str, user: str, max_tokens: int) -> ProviderReply:
-        resp = await self._client.aio.models.generate_content(
-            model=model,
-            contents=user,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=system,
-                max_output_tokens=max_tokens,
-                response_mime_type="application/json",
-                thinking_config=genai_types.ThinkingConfig(include_thoughts=True),
-            ),
-        )
-        parts = resp.candidates[0].content.parts if resp.candidates and resp.candidates[0].content else []
-        text = "".join(p.text or "" for p in parts if not p.thought)
-        thoughts = "\n".join(p.text or "" for p in parts if p.thought)
-        usage = resp.usage_metadata
-        out_tokens = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0) if usage else 0
-        return ProviderReply(
-            text=text,
-            input_tokens=(usage.prompt_token_count or 0) if usage else 0,
-            output_tokens=out_tokens,
-            reasoning=thoughts or None,
-            reasoning_kind="summarized" if thoughts else "none",
         )
 
 
@@ -237,7 +178,5 @@ def build_providers(keys: dict[str, str | None]) -> dict[str, Provider]:
     """Instantiate a provider for every key that is present."""
     factories: dict[str, Callable[[str], Provider]] = {
         "anthropic": AnthropicProvider,
-        "openai": OpenAIProvider,
-        "gemini": GeminiProvider,
     }
-    return {name: factories[name](key) for name, key in keys.items() if key}
+    return {name: factories[name](key) for name, key in keys.items() if key and name in factories}
