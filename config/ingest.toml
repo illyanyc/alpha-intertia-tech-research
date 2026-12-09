@@ -30,6 +30,17 @@ hops = 1                       # raised to 2 with `research-bulk set JOB --hops 
 metadata_source = "snapshot"   # hop metadata from the public OpenAlex snapshot (API only for the core search)
 abstract_tier_hops = [1, 2]    # pruned papers at these hops still get an embedded abstract row, no fetch
 
+[fetch]
+# Tried after OpenAlex's PDF links, in this order; each API has its own minimum interval. On 150 untried hop-1
+# papers these added 8 PDFs to OpenAlex's 14 (9 Dec 2026). Semantic Scholar, arXiv, CORE, HAL, DOAJ, Europe PMC
+# and Crossref preprints found nothing these miss on 310 wanted papers, so they are not used.
+follow_landings = true       # OA landing pages without a PDF link -> citation_pdf_url
+sources = ["unpaywall", "osti"]
+# Exact-title Crossref lookup for papers without a DOI, before Unpaywall. Off: it resolved 0 of 35 (CNKI
+# papers under translated titles, theses, reports), and Crossref's public pool answers bursts with 429.
+crossref_dois = false
+intervals_s = { unpaywall = 0.12, crossref = 1.0, osti = 1.0 }
+
 [batching]
 window_papers = 48          # papers fetched concurrently, then embedded and written together
 fetch_concurrency = 12

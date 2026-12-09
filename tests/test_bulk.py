@@ -3,6 +3,7 @@ import gzip
 import io
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -19,13 +20,21 @@ from fakes import FakeTurbopuffer, unit
 from research.api import create_app
 from research.bulk import cli, snapshot
 from research.bulk.backfill import backfill_registry
-from research.bulk.fetch import LegitFetcher, blocked, candidate_urls
+from research.bulk.fetch import LegitFetcher, blocked, candidate_urls, citation_pdf_url
 from research.bulk.jobs import JobStore
 from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, authorship, keep, to_meta
 from research.bulk.pipeline import BulkIngest, IngestConfig, PilotSpec, core_filter
 from research.bulk.rawstore import LocalRawStore, S3RawStore, content_key
 from research.bulk.registry import DocRegistry, normalize_doi
 from research.bulk.snapshot import read_ids, row_to_meta
+from research.bulk.sources import (
+    ApiLimiter,
+    Candidate,
+    CrossrefDois,
+    OstiSource,
+    UnpaywallSource,
+    open_access_landings,
+)
 from research.config import Settings
 from research.models import AddItemsRequest, ItemRow
 from research.store import Store
@@ -683,3 +692,206 @@ def test_snapshot_authorship_copy_matches_the_api_helper():
     rows = [None, {}, {"author": {"id": "A1", "display_name": "X", "orcid": "O"},
                        "institutions": [None, {"id": "I1", "display_name": "Lab", "ror": "R", "country_code": "US"}]}]
     assert [snapshot.authorship(a) for a in rows] == [authorship(a) for a in rows]
+
+
+# --------------------------------------------------------------------------- extra full-text sources
+
+
+def landing_html(pdf_path: str) -> str:
+    return f'<html><head><meta name="citation_pdf_url" content="{pdf_path}"></head><body>record</body></html>'
+
+
+async def test_oa_landing_page_is_followed_through_citation_pdf_url():
+    pdf = tiny_pdf("inertia " * 5)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host, path = request.url.host, request.url.path
+        if path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /\n" if host == "closed.example" else "")
+        if host == "hdl.example":
+            return httpx.Response(302, headers={"location": "https://repo.example/items/7"})
+        if (host, path) == ("repo.example", "/items/7"):
+            return httpx.Response(200, html=landing_html("/bitstreams/7/download"))
+        if (host, path) == ("repo.example", "/bitstreams/7/download"):
+            return httpx.Response(200, content=pdf, headers={"content-type": "application/octet-stream"})
+        if host == "hdl2.example":
+            return httpx.Response(302, headers={"location": "https://closed.example/items/8"})
+        return httpx.Response(404)
+
+    f = LegitFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), per_host_interval_s=0)
+    meta = {"locations": [{"pdf_url": None, "landing_page_url": "https://hdl.example/1", "license": "cc-by"},
+                          {"pdf_url": None, "landing_page_url": "https://ieeexplore.ieee.org/document/1"}],
+            "landing_url": "https://doi.org/10.1/x"}
+    got = await f.fetch(meta)
+    assert got.data == pdf and got.source == "openalex-landing" and got.license == "cc-by"
+    assert got.url == "https://repo.example/bitstreams/7/download"
+    # robots.txt of the host a redirect lands on is honoured too
+    assert await f.fetch({"locations": [{"pdf_url": None, "landing_page_url": "https://hdl2.example/2"}]}) is None
+    assert citation_pdf_url(landing_html("a.pdf"), "https://r.example/x/") == "https://r.example/x/a.pdf"
+    swapped = '<meta content="/b.pdf" name="citation_pdf_url">'
+    assert citation_pdf_url(swapped, "https://r.example/x/") == "https://r.example/b.pdf"
+
+
+def test_landings_skip_publishers_that_never_serve_bots_a_pdf():
+    meta = {"locations": [{"pdf_url": None, "landing_page_url": "https://www.sciencedirect.com/science/article/1"},
+                          {"pdf_url": "https://repo.example/a.pdf", "landing_page_url": "https://repo.example/a"},
+                          {"pdf_url": None, "landing_page_url": "https://dspace.example/handle/1"}],
+            "landing_url": "https://pure.example/en/publications/x"}
+    assert [c.url for c in open_access_landings(meta)] == ["https://dspace.example/handle/1",
+                                                           "https://pure.example/en/publications/x"]
+    assert open_access_landings({"locations": [], "landing_url": "https://doi.org/10.1/x"}) == []
+
+
+def sources_transport(pdf: bytes, calls: list[str]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.url.host}{request.url.path}")
+        host, path = request.url.host, request.url.path
+        if path == "/robots.txt":
+            return httpx.Response(404)
+        if host == "api.crossref.org":
+            assert request.url.params["mailto"] == "me@example.org"
+            return httpx.Response(200, json={"message": {"items": [
+                {"DOI": "10.9/OTHER", "title": ["Something else entirely"], "issued": {"date-parts": [[2015]]}},
+                {"DOI": "10.9/ABC", "title": ["Inertia Estimation in Low-Inertia Grids"],
+                 "issued": {"date-parts": [[2016]]}},
+            ]}})
+        if host == "api.unpaywall.org":
+            assert path == "/v2/10.9/abc" and request.url.params["email"] == "me@example.org"
+            return httpx.Response(200, json={"oa_locations": [
+                {"url_for_pdf": "https://ieeexplore.ieee.org/ielx7/1.pdf", "host_type": "publisher"},
+                {"url_for_pdf": "https://broken.example/x.pdf", "host_type": "repository", "license": "cc-by"},
+                {"url_for_pdf": None, "url_for_landing_page": "https://eprints.example/12", "host_type": "repository",
+                 "license": "cc-by-nc"},
+            ]})
+        if host == "eprints.example" and path == "/12":
+            return httpx.Response(200, html=landing_html("https://eprints.example/12/1/paper.pdf"))
+        if host == "eprints.example" and path == "/12/1/paper.pdf":
+            return httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"})
+        if host == "www.osti.gov" and path == "/api/v1/records":
+            return httpx.Response(200, json=[
+                {"title": "Unrelated report on turbines", "links": [{"rel": "fulltext", "href": "https://x/1"}]},
+                {"title": "Inertia estimation in low-inertia grids.",
+                 "links": [{"rel": "citation", "href": "https://www.osti.gov/biblio/5"},
+                           {"rel": "fulltext", "href": "https://www.osti.gov/servlets/purl/5"}]},
+            ])
+        if host == "www.osti.gov" and path == "/servlets/purl/5":
+            return httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+async def test_unpaywall_every_location_with_a_crossref_doi_for_a_paper_without_one():
+    pdf, calls = tiny_pdf("estimation " * 5), []
+    http = httpx.AsyncClient(transport=sources_transport(pdf, calls))
+    limiter = ApiLimiter({"unpaywall": 0, "crossref": 0, "osti": 0})
+    unpaywall = UnpaywallSource(http, limiter, "me@example.org", CrossrefDois(http, limiter, "me@example.org"))
+    f = LegitFetcher(client=http, per_host_interval_s=0, sources=[unpaywall])
+    got = await f.fetch({"title": "Inertia estimation in low-inertia grids", "year": 2016, "doi": None,
+                         "locations": [], "landing_url": None})
+    assert got.data == pdf and got.source == "unpaywall:repository" and got.license == "cc-by-nc"
+    assert got.doi == "10.9/abc" and got.url == "https://eprints.example/12/1/paper.pdf"
+    assert not any("ieeexplore" in c for c in calls)  # robots.txt disallows its PDFs for every crawler
+    # a wrong year rejects the Crossref match, so Unpaywall is not asked
+    calls.clear()
+    assert await unpaywall.candidates({"title": "Inertia estimation in low-inertia grids", "year": 2010}) == []
+    assert not any("unpaywall" in c for c in calls)
+
+
+async def test_osti_matches_the_exact_title_only():
+    pdf, calls = tiny_pdf("report " * 5), []
+    http = httpx.AsyncClient(transport=sources_transport(pdf, calls))
+    osti = OstiSource(http, ApiLimiter({"osti": 0}))
+    found = await osti.candidates({"title": "Inertia Estimation in Low-Inertia Grids"})
+    assert [(c.url, c.source) for c in found] == [("https://www.osti.gov/servlets/purl/5", "osti")]
+    assert await osti.candidates({"title": "short"}) == []
+
+
+async def test_a_failing_source_does_not_stop_the_fetch():
+    class Broken:
+        name = "broken"
+
+        async def candidates(self, meta):
+            raise ValueError("bad payload")
+
+    class Good:
+        name = "good"
+
+        async def candidates(self, meta):
+            return [Candidate("https://repo.example/ok.pdf", "cc-by", "good")]
+
+    pdf = tiny_pdf("ok " * 5)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/ok.pdf":
+            return httpx.Response(200, content=pdf)
+        return httpx.Response(404)
+
+    f = LegitFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), per_host_interval_s=0,
+                     sources=[Broken(), Good()])
+    assert (await f.fetch({"locations": []})).source == "good"
+
+
+def test_fetch_sources_follow_the_config():
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(404)))
+    cfg = IngestConfig.load().fetch
+    names = [s.name for s in cli.fetch_sources(cfg, http, "me@example.org")]
+    assert names == list(cfg.sources) and cfg.follow_landings
+    assert cli.fetch_sources(cfg.model_copy(update={"sources": []}), http, "x") == []
+
+
+async def test_wanted_papers_from_an_older_fetcher_are_retried_with_provenance(tmp_path):
+    works = {"W1": work("W1", title="Core inertia estimation", refs=[], doi="10.1/w1"),
+             "W2": work("W2", title="Core damping control", refs=[], doi="10.1/w2")}
+    ingest, job_id, _, reg = make_ingest(tmp_path, works, {})
+    spec = PilotSpec(topics=["T10305"], phrases=["x"], hops=0, max_core=100)
+    ingest.jobs.set(job_id, params=json.dumps({"spec": spec.model_dump()}))
+    assert await ingest.run(job_id) == "done"
+    assert ingest.jobs.summary(job_id).counts["0"].wanted == 2
+    calls = ingest.embedder.calls
+    assert await ingest.run(job_id) == "done" and ingest.embedder.calls == calls  # same revision: no retry
+
+    # W1 was marked wanted by an older fetcher; a new source now finds it
+    ingest.jobs.mark(job_id, "W1", "wanted", error=None)
+    pdf = tiny_pdf("inertia estimation " * 5)
+
+    class Found:
+        name = "unpaywall"
+
+        async def candidates(self, meta):
+            return [Candidate("https://repo2.example/w1.pdf", "cc-by-nc", "unpaywall:repository")]
+
+    def pub(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/w1.pdf":
+            return httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"})
+        return httpx.Response(404)
+
+    ingest.fetcher = LegitFetcher(client=httpx.AsyncClient(transport=httpx.MockTransport(pub)),
+                                  per_host_interval_s=0, sources=[Found()])
+    ingest.jobs.set(job_id, status="queued")
+    assert await ingest.run(job_id) == "done"
+    s = ingest.jobs.summary(job_id)
+    assert s.counts["0"].stored == 1 and s.counts["0"].wanted == 1
+    w1 = reg.get("energy-grid", "openalex:W1")
+    assert w1.status == "indexed" and w1.fulltext_source == "unpaywall:repository"
+    assert w1.source_url == "https://repo2.example/w1.pdf" and w1.license == "cc-by-nc" and w1.raw
+    meta = ingest.jobs.papers(job_id, states=("stored",))[0]["meta"]
+    assert meta["fulltext"]["source"] == "unpaywall:repository" and meta["fulltext"]["fetch_revision"] >= 2
+    assert reg.get("energy-grid", "openalex:W2").status == "wanted"  # W2 had the current revision's note
+
+
+def test_registry_adds_the_fulltext_source_column_to_an_old_database(tmp_path):
+    path = tmp_path / "old.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE documents (corpus TEXT NOT NULL, doc_id TEXT NOT NULL, title TEXT, year INTEGER, "
+               "doi TEXT, url TEXT, authors TEXT, venue TEXT, kind TEXT, hop INTEGER, status TEXT NOT NULL DEFAULT "
+               "'indexed', modality TEXT, rows INTEGER DEFAULT 0, license TEXT, oa_status TEXT, abstract TEXT, "
+               "openalex_id TEXT, cited_by INTEGER, source_url TEXT, raw_key TEXT, raw_sha256 TEXT, raw_size INTEGER, "
+               "raw_content_type TEXT, cited_by_kept INTEGER DEFAULT 0, ingested_at TEXT, "
+               "PRIMARY KEY (corpus, doc_id))")
+    db.execute("INSERT INTO documents (corpus, doc_id, title) VALUES ('c', 'd', 't')")
+    db.commit()
+    db.close()
+    reg = DocRegistry(path)
+    reg.upsert("c", "d", fulltext_source="osti")
+    assert reg.get("c", "d").fulltext_source == "osti"

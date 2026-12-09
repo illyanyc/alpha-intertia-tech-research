@@ -26,12 +26,13 @@ CREATE TABLE IF NOT EXISTS documents (
     kind TEXT, hop INTEGER, status TEXT NOT NULL DEFAULT 'indexed', modality TEXT, rows INTEGER DEFAULT 0,
     license TEXT, oa_status TEXT, abstract TEXT, openalex_id TEXT, cited_by INTEGER, source_url TEXT,
     raw_key TEXT, raw_sha256 TEXT, raw_size INTEGER, raw_content_type TEXT,
-    cited_by_kept INTEGER DEFAULT 0, ingested_at TEXT,
+    cited_by_kept INTEGER DEFAULT 0, ingested_at TEXT, fulltext_source TEXT,
     PRIMARY KEY (corpus, doc_id)
 );
 CREATE INDEX IF NOT EXISTS documents_doi ON documents (corpus, doi);
 CREATE INDEX IF NOT EXISTS documents_status ON documents (corpus, status, hop);
 """
+_ADDED_COLUMNS = {"fulltext_source": "TEXT"}
 
 
 class RawRef(BaseModel):
@@ -66,6 +67,7 @@ class DocumentRecord(DocumentSummary):
     openalex_id: str | None = None
     cited_by: int | None = None
     source_url: str | None = None
+    fulltext_source: str | None = None  # which fetcher source found source_url (openalex, unpaywall:repository, osti)
     cited_by_kept: int = 0
 
 
@@ -117,7 +119,7 @@ def _decode(cursor: str | None) -> str | None:
 FIELDS = [
     "title", "year", "doi", "url", "authors", "venue", "kind", "hop", "status", "modality", "rows", "license",
     "oa_status", "abstract", "openalex_id", "cited_by", "source_url", "raw_key", "raw_sha256", "raw_size",
-    "raw_content_type", "cited_by_kept", "ingested_at",
+    "raw_content_type", "cited_by_kept", "ingested_at", "fulltext_source",
 ]
 
 
@@ -130,6 +132,10 @@ class DocRegistry:
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(_SCHEMA)
+            have = {r[1] for r in self._db.execute("PRAGMA table_info(documents)")}
+            for col, typ in _ADDED_COLUMNS.items():
+                if col not in have:
+                    self._db.execute(f"ALTER TABLE documents ADD COLUMN {col} {typ}")
             self._db.commit()
 
     def close(self) -> None:

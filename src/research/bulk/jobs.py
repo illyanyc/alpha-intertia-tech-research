@@ -185,6 +185,12 @@ class JobStore:
                           [*args, limit])
         return [{**dict(r), "meta": json.loads(r["meta"] or "{}")} for r in rows]
 
+    def stale_wanted(self, job_id: str, note: str, limit: int = 1000) -> list[dict[str, Any]]:
+        """Wanted papers whose error is not ``note``: tried by an older fetcher revision, so worth retrying."""
+        rows = self._exec("SELECT * FROM papers WHERE job_id = ? AND state = 'wanted' AND COALESCE(error, '') != ? "
+                          "ORDER BY openalex_id LIMIT ?", (job_id, note, limit))
+        return [{**dict(r), "meta": json.loads(r["meta"] or "{}")} for r in rows]
+
     def mark(self, job_id: str, openalex_id: str, state: str, **fields: Any) -> None:
         assert state in PAPER_STATES, state
         extra = "".join(f", {k} = ?" for k in fields)
