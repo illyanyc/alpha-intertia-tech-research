@@ -247,7 +247,10 @@ class GraphService:
 
     def status(self) -> GraphStatus:
         spend = self._spend()
-        claims = self.claims.counts()
+        try:
+            claims = self.claims.counts()
+        except duckdb.IOException:  # held by the API process
+            claims = {}
         if not self.built:
             return GraphStatus(built=False, claims=claims, spend=spend)
         g = self._get()
@@ -509,9 +512,12 @@ class GraphService:
             return []
         g = self._get()
         out: list[ViewNode] = []
-        for cid, label in self.concepts_in_text(q, limit=5):
-            out.append(ViewNode(id=f"concept:{cid}", type="concept", label=label,
-                                weight=g.concept_info[cid].n_works))
+        concept_ids = [cid for cid, _ in self.concepts_in_text(q, limit=5)]
+        concept_ids += [r[0] for r in self._rows(
+            "SELECT concept_id FROM concepts WHERE label ILIKE '%' || $1 || '%' OR list_contains(aliases, $1) "
+            "ORDER BY n_works DESC, concept_id LIMIT 5", [q]) if r[0] not in concept_ids]
+        out += [ViewNode(id=f"concept:{cid}", type="concept", label=g.concept_info[cid].label,
+                         weight=g.concept_info[cid].n_works) for cid in concept_ids[:5]]
         rows = self._rows(
             "SELECT work_id, title, year, cluster_id, pagerank, doc_id, in_corpus FROM papers "
             "WHERE work_id = $1 OR doi = lower($1) OR doc_id = $1 OR title ILIKE '%' || $1 || '%' "
@@ -575,7 +581,7 @@ class GraphService:
         nodes = [ViewNode(id=f"concept:{cid}", type="concept", label=g.concept_info[cid].label,
                           weight=g.concept_info[cid].n_works, center=True)]
         edges: list[ViewEdge] = []
-        for other, n, rels in related:
+        for other, _n, rels in related:
             if other not in g.concept_info:
                 continue
             nodes.append(ViewNode(id=f"concept:{other}", type="concept", label=g.concept_info[other].label,

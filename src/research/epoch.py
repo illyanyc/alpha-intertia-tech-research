@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ from research.chat.service import ConversationService
 from research.checks import CheckResult, compute_checks, unmatched_quotes
 from research.citations.models import CitationReport
 from research.discovery.service import DiscoveryService
+from research.graph.service import GraphService
 from research.lab.lean_batch import LeanBatchQueue
 from research.lab.pipeline import run_lab_stages
 from research.ledger import CitationVerdicts, ClaimLedger, build_ledger, check_ledger
@@ -67,6 +69,8 @@ from research.store import Store
 
 if TYPE_CHECKING:
     from research.citations.agent import CitationAgent
+
+log = logging.getLogger("research.epoch")
 
 Outcome = Literal["refused", "matched", "blocked", "budget", "error"]
 Observer = Callable[[str, str, dict], Awaitable[None]]  # (epoch_id, kind, payload)
@@ -284,6 +288,7 @@ class EpochRunner:
     conversations: ConversationService | None = None
     lean_queue: LeanBatchQueue | None = None
     citations: CitationAgent | None = None
+    graph: GraphService | None = None
 
     @property
     def lab_enabled(self) -> bool:
@@ -308,7 +313,7 @@ class EpochRunner:
         lessons = await self.memory.recent_lessons(spec.corpus) if self.memory else []
         prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
         deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
-                         lessons=lessons, prior_failures=prior, discovery=self.discovery)
+                         lessons=lessons, prior_failures=prior, discovery=self.discovery, graph=self.graph)
         handoffs = HandoffLog(self.conversations, epoch_id, spec.phenomenon,
                               listener=self.citations.on_handoff if self.citations else None)
 
@@ -363,6 +368,7 @@ class EpochRunner:
         Scratch(self.scratch_root, epoch_id).wipe()
         await self.after_manifest(record, [c.line() for c in record.checks if not c.passed])
         await self._notify(epoch_id, "finished", {"outcome": record.outcome, "error": record.error})
+        await self.record_claims(record)
         return record
 
     def citation_verdicts(self, record: EpochRecord) -> CitationVerdicts | None:
@@ -381,6 +387,15 @@ class EpochRunner:
         return build_ledger(epoch_id=record.epoch_id, pack=record.pack, card=record.card, lean=record.lean,
                             model=record.model, path=record.path, authors=authors, unmatched=unmatched,
                             citations=self.citation_verdicts(record), context=context)
+
+    async def record_claims(self, record: EpochRecord) -> None:
+        """Claims-as-nodes memory: written by the runner alone, after the manifest and the gates."""
+        if self.graph is None or record.outcome in (None, "error", "budget"):
+            return
+        try:
+            await asyncio.to_thread(self.graph.record_epoch, record)
+        except Exception:  # noqa: BLE001 - claim memory must never fail a finished epoch
+            log.exception("could not record claims for %s", record.epoch_id)
 
     async def after_manifest(self, record: EpochRecord, failed: list[str] | None = None) -> None:
         """Lessons are written only after the manifest is persisted."""

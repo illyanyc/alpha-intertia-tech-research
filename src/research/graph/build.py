@@ -185,9 +185,9 @@ def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore
         _insert(con, "institutions", {"inst_id": list(insts), "name": [v[0] for v in insts.values()],
                                       "ror": [v[1] for v in insts.values()], "country": [v[2] for v in insts.values()]})
         _insert(con, "cites", {"src": [a for a, _ in cites], "dst": [b for _, b in cites]})
-        authored_rows = sorted(authored)
-        _insert(con, "authored_by", {"work_id": [r[0] for r in authored_rows], "author_id": [r[1] for r in authored_rows],
-                                     "position": [r[2] for r in authored_rows]})
+        auth = sorted(authored)
+        _insert(con, "authored_by", {"work_id": [r[0] for r in auth], "author_id": [r[1] for r in auth],
+                                     "position": [r[2] for r in auth]})
         aff = sorted(affiliated)
         _insert(con, "affiliated_with", {"author_id": [r[0] for r in aff], "inst_id": [r[1] for r in aff],
                                          "work_id": [r[2] for r in aff]})

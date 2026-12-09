@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -10,11 +12,14 @@ from pydantic import BaseModel
 
 from research.discovery.service import DiscoveryService
 from research.discovery.tool import run_tool
-from research.models import Corpus, Lesson
+from research.graph.service import GraphService
+from research.models import Corpus, Hit, Lesson, MechanismCard
 from research.models_client import ModelClient
 from research.prompting import PromptContext, PromptLibrary, messages_within
 from research.spend import estimate_tokens
 from research.store import Store
+
+log = logging.getLogger("research.agents")
 
 
 @dataclass(slots=True)
@@ -26,6 +31,7 @@ class AgentDeps:
     lessons: list[Lesson] = field(default_factory=list)
     prior_failures: list[str] = field(default_factory=list)
     discovery: DiscoveryService | None = None
+    graph: GraphService | None = None
 
     async def context(self, corpus: Corpus, phenomenon: str, **extra: object) -> PromptContext:
         return PromptContext(
@@ -43,6 +49,36 @@ class AgentDeps:
         if self.discovery is None:
             return {"refused": "discovery is not configured in this process"}
         return await run_tool(self.discovery, arguments, agent=role, epoch_id=self.epoch_id)
+
+    # Graph helpers: a graph failure falls back to no graph, never to a failed epoch.
+
+    async def graph_rerank(self, hits: list[Hit]) -> list[Hit]:
+        """Reorder store hits by personalized PageRank; the hits and their quotes are unchanged."""
+        if self.graph is None or not hits:
+            return hits
+        try:
+            return await asyncio.to_thread(self.graph.rerank, hits)
+        except Exception:  # noqa: BLE001
+            log.exception("graph rerank failed; keeping search order")
+            return hits
+
+    async def pi_graph_hints(self, corpus: str, phenomenon: str) -> list[str]:
+        if self.graph is None:
+            return []
+        try:
+            return await asyncio.to_thread(self.graph.pi_hints, corpus, phenomenon)
+        except Exception:  # noqa: BLE001
+            log.exception("graph hints for the PI failed")
+            return []
+
+    async def validator_graph_hints(self, corpus: str, card: MechanismCard) -> list[str]:
+        if self.graph is None:
+            return []
+        try:
+            return await self.graph.validator_hints(corpus, card)
+        except Exception:  # noqa: BLE001
+            log.exception("prior-art lookup for the validator failed")
+            return []
 
     async def _fits(self, role: str, model: str) -> Callable[[str], bool]:
         """A prompt fits if its reservation (input plus expected output) fits what is left of the epoch cap."""

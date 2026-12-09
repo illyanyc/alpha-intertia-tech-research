@@ -9,7 +9,8 @@
 5. scratch: the previous stage's Pydantic JSON only (never a transcript)
 6. retrieved hits, at most 12
 7. up to 5 lessons from ``agent-memory``, labeled as hints, not evidence
-8. up to 3 prior-epoch failure lines from committed manifests
+8. up to 8 graph hints (gaps, claim history, prior art), labeled as hints, not evidence
+9. up to 3 prior-epoch failure lines from committed manifests
 
 The research agent gets no scratch and no hits: it must call the store itself.
 """
@@ -25,6 +26,7 @@ from research.models import Budget, EvidencePack, Hit, Lesson
 
 MAX_HITS = 12
 MAX_LESSONS = 5
+MAX_GRAPH_HINTS = 8
 MAX_FAILURES = 3
 WORKER_AGENTS = ("research", "solver", "formalizer", "lean", "modeling", "engineering", "review")
 # Lab prompts (PI, referees, faculty reader) are part of the audit, so the reviewer cannot edit them.
@@ -71,6 +73,7 @@ class PromptContext(BaseModel):
     scratch: BaseModel | None = None
     hits: list[Hit] = Field(default_factory=list)
     lessons: list[Lesson] = Field(default_factory=list)
+    graph_hints: list[str] = Field(default_factory=list)
     prior_failures: list[str] = Field(default_factory=list)
     task: str | None = None
 
@@ -118,6 +121,11 @@ def sections(agent: str, ctx: PromptContext, lib: PromptLibrary, *, drop_context
     if lessons:
         lines = "\n".join(f"- (prompt v{ls.prompt_version}, {ls.epoch_id}) {ls.text}" for ls in lessons)
         out.append(f"Lessons from earlier epochs. These are hints, not evidence. Never cite them:\n{lines}")
+    graph_hints = ctx.graph_hints[:MAX_GRAPH_HINTS]
+    if graph_hints:
+        lines = "\n".join(f"- {g}" for g in graph_hints)
+        out.append("Graph hints from the citation and concept graph. These are hints, not evidence. A graph path "
+                   f"is never a citation: cite only hit ids from the evidence or the store results:\n{lines}")
     failures = ctx.prior_failures[:MAX_FAILURES]
     if failures:
         out.append("Prior epoch failures for this phenomenon:\n" + "\n".join(f"- {f}" for f in failures))
@@ -133,8 +141,8 @@ def assemble(agent: str, ctx: PromptContext, lib: PromptLibrary | None = None) -
 def _fitted_sections(
     agent: str, ctx: PromptContext, fits: Callable[[str], bool], lib: PromptLibrary
 ) -> list[str]:
-    """Drop lessons, then context hits (never support or contradict) until the prompt fits."""
-    no_lessons = ctx.model_copy(update={"lessons": []})
+    """Drop lessons and graph hints, then context hits (never support or contradict) until the prompt fits."""
+    no_lessons = ctx.model_copy(update={"lessons": [], "graph_hints": []})
     for attempt_ctx, drop_context in ((ctx, False), (no_lessons, False), (no_lessons, True)):
         parts = sections(agent, attempt_ctx, lib, drop_context=drop_context)
         if fits("\n\n".join(parts)):

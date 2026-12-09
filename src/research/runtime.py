@@ -24,6 +24,7 @@ from research.discovery import DiscoveryService, build_discovery
 from research.embedder import HttpEmbedder, embedder_from_settings
 from research.epoch import EpochRunner, Gates, LocalRecordSink, UnconfiguredGates
 from research.gates import SandboxGates
+from research.graph import GraphService, open_graph_service
 from research.lab.escalation import check_lab_routing
 from research.lab.lean_batch import LeanBatchQueue
 from research.memory import VectorMemory
@@ -52,6 +53,7 @@ class Runtime:
     discovery: DiscoveryService | None = None
     citations: CitationAgent | None = None
     citation_db: CitationDB | None = None
+    graph: GraphService | None = None
     _sweeper: asyncio.Task[None] | None = None
 
     def start_background(self) -> None:
@@ -76,6 +78,8 @@ class Runtime:
         return await self.citations.sweep(self.sink, self.conversations)
 
     async def close(self) -> None:
+        if self.graph is not None:
+            self.graph.close()
         if self._sweeper is not None:
             self._sweeper.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -178,10 +182,12 @@ async def build_runtime(
     citations, citation_db = await build_citations(settings, store, prompts, sink, models, background,
                                                    citation_fetcher)
     rooms = RoomManager(RoomRunner(background, prompts, conversations, citations))
+    graph = open_graph_service(settings.state_dir, store)
     runner = EpochRunner(store=store, models=models, prompts=prompts, sink=sink,
                          scratch_root=settings.state_dir / "scratch", repo_dir=settings.repo_dir,
                          gates=gates, memory=VectorMemory(store), discovery=discovery, conversations=conversations,
-                         lean_queue=LeanBatchQueue(settings.state_dir / "lean-batch"), citations=citations)
+                         lean_queue=LeanBatchQueue(settings.state_dir / "lean-batch"), citations=citations,
+                         graph=graph)
     return Runtime(settings=settings, store=store, ledger=ledger, models=models, prompts=prompts, sink=sink,
                    runner=runner, sandbox_mode=sandbox_mode, conversations=conversations, rooms=rooms,
-                   discovery=discovery, citations=citations, citation_db=citation_db)
+                   discovery=discovery, citations=citations, citation_db=citation_db, graph=graph)

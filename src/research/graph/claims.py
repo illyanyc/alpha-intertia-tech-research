@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS derived_from (claim_id VARCHAR NOT NULL, parent_id VA
 """
 
 
+_HISTORY_SELECT = (
+    "SELECT c.claim_id, c.epoch_id, c.corpus, c.phenomenon, c.text, c.kind, c.status, c.lean_status, c.outcome, "
+    "c.created_at, list(u.label) FILTER (WHERE u.label IS NOT NULL) "
+    "FROM claims c LEFT JOIN claim_uses u USING (claim_id)"
+)
+
+
 class ClaimView(BaseModel):
     claim_id: str
     epoch_id: str
@@ -82,15 +89,27 @@ ConceptLinker = Callable[[str], list[tuple[str, str]]]
 
 
 class ClaimStore:
+    """Opened on first use: DuckDB allows one writing process per file, and that process is the API."""
+
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._con = duckdb.connect(str(path))
-        self._con.execute(_SCHEMA)
-        self._lock = threading.Lock()
+        self.path = path
+        self._db: duckdb.DuckDBPyConnection | None = None
+        self._lock = threading.RLock()
+
+    @property
+    def _con(self) -> duckdb.DuckDBPyConnection:
+        with self._lock:
+            if self._db is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self._db = duckdb.connect(str(self.path))
+                self._db.execute(_SCHEMA)
+            return self._db
 
     def close(self) -> None:
         with self._lock:
-            self._con.close()
+            if self._db is not None:
+                self._db.close()
+                self._db = None
 
     def record_epoch(self, record: EpochRecord, link: ConceptLinker | None = None) -> list[str]:
         """Write the epoch's claims. Errors and budget stops wrote no gated result, so they add nothing."""
@@ -102,11 +121,12 @@ class ClaimStore:
         lean = None if record.lean is None else ("proved" if record.lean.ok else "failed")
         notebook = _sha(record.model.notebook) if record.model is not None and record.model.notebook else None
         text = card.statement or f"refused: {card.phenomenon}"
+        status = main_status(record)
         rows = [(main, text, "engineering" if record.path is not None and not card.math_claims else "physics",
-                 main_status(record), lean, notebook)]
+                 status, lean, notebook)]
         for i, mc in enumerate(card.math_claims):
-            status = "refused" if card.refused else math_status(mc.status)
-            rows.append((f"{record.epoch_id}:math{i}", mc.english, mc.kind, status, mc.status, None))
+            sub = "refused" if status == "refused" else math_status(mc.status)
+            rows.append((f"{record.epoch_id}:math{i}", mc.english, mc.kind, sub, mc.status, None))
         quotes_ok = any(c.name == "Pack" and c.passed for c in record.checks)
         hits = {h.id: h for h in record.pack.all_hits()} if record.pack is not None else {}
         with self._lock:
@@ -145,12 +165,9 @@ class ClaimStore:
         if corpus:
             clause = f"({clause}) AND c.corpus = ?"
             args.append(corpus)
-        sql = (
-            "SELECT c.claim_id, c.epoch_id, c.corpus, c.phenomenon, c.text, c.kind, c.status, c.lean_status, "
-            "c.outcome, c.created_at, list(u.label) FILTER (WHERE u.label IS NOT NULL) FROM claims c "
-            f"LEFT JOIN claim_uses u USING (claim_id) WHERE {clause} "  # noqa: S608 - clause is built from constants
-            "GROUP BY ALL ORDER BY c.created_at DESC, c.claim_id LIMIT ?"
-        )
+        # The clause is built from constant fragments; every value is a bound parameter.
+        sql = " ".join([_HISTORY_SELECT, "WHERE", clause,
+                        "GROUP BY ALL ORDER BY c.created_at DESC, c.claim_id LIMIT ?"])
         with self._lock:
             rows = self._con.execute(sql, [*args, limit]).fetchall()
         return [ClaimView(claim_id=r[0], epoch_id=r[1], corpus=r[2], phenomenon=r[3], text=r[4], kind=r[5],

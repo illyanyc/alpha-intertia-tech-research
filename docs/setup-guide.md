@@ -253,6 +253,25 @@ awake hour. At 3 epochs a day, each waking it for about 5 minutes including the 
 about 7.5 hours a month, roughly $1.50/month, plus a one-off few cents per seed ingest. The Starter plan's
 $30/month credit covers it. A cold start adds about 10 to 20 seconds to the first query of an epoch.
 
+## 5c. Citation and concept graph (`research-graph`)
+
+The graph is built from the OpenAlex metadata the bulk ingest already stored in `state/ingest.sqlite`, so a
+build makes no API or model calls. It is one immutable DuckDB file per build under `state/graph/builds/`;
+`state/graph/current` names the build the API reads. Graph output is a hint for retrieval, the PI's agenda
+and the validators. It is never evidence, and the citation gates are unchanged.
+
+    research-graph build --backup          # papers, authors, institutions, cites, clusters, PageRank; Parquet copy
+    research-graph concepts --limit 200    # abstract concepts on the undergrad tier; hand-check these 200
+    research-graph concepts --hand-checked # then the rest (runs over 10k abstracts need the flag)
+    research-graph build --backup          # rebuild with concepts: co-occurrence, gaps, bridges
+    research-graph gaps -n 20              # the global list of unexplored concept pairs
+
+Concept extraction has its own caps in `config/graph-caps.toml` ($25 per run, $25/day, $50/month) and its own
+ledger in `state/graph/graph-spend.sqlite`; it never draws on the epoch caps. The pilot (~56k abstracts) is
+about $23 on DeepSeek V4.1 Flash. `--backup` writes `graph/<build_id>/<table>.parquet` and `manifest.json`
+through the raw store (`RAW_STORE=s3` puts them in the private Spaces bucket). The dashboard's graph view is
+at `/graph`. Claims from finished epochs go to `state/graph/claims.duckdb`, written only by the epoch runner.
+
 ## 6. GitHub
 
 `gh` on the laptop is not logged in, so none of this was set automatically.

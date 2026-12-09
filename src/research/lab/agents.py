@@ -37,7 +37,8 @@ def check_agenda(agenda: Agenda, corpus: str, phenomenon: str) -> None:
 
 
 async def run_agenda(deps: AgentDeps, corpus: str, phenomenon: str) -> Agenda:
-    ctx = await deps.context(corpus, phenomenon, task=AGENDA_TASK)
+    ctx = await deps.context(corpus, phenomenon, task=AGENDA_TASK,
+                             graph_hints=await deps.pi_graph_hints(corpus, phenomenon))
     return await deps.call_json("pi", ctx, Agenda, validate=lambda a: check_agenda(a, corpus, phenomenon))
 
 
@@ -79,7 +80,8 @@ async def run_referee(
     body = json.dumps({k: v.model_dump(mode="json") if v else None for k, v in shown.items()}, indent=1)
     task = (f"Artifact under review: {artifact}.\n{body}\n\nRunner checks:\n{_gate_lines(checks)}\n\n"
             "Return only JSON matching RefereeReply.")
-    ctx = await deps.context(pack.corpus, pack.phenomenon, scratch=pack, task=task)
+    ctx = await deps.context(pack.corpus, pack.phenomenon, scratch=pack, task=task,
+                             graph_hints=await deps.validator_graph_hints(pack.corpus, card))
     targets, steps = objection_targets(artifact, pack, card)
     reply = await deps.call_json(role, ctx, RefereeReply, validate=lambda r: check_reply(r, targets, steps),
                                  prompt="validator")
