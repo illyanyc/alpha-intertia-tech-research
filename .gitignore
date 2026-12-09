@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# secrets and local state: never commit
+.env
+.env.*
+!.env.example
+state/
+traces/
+*.sqlite
+*.db
+
+# sandbox and Lean build outputs
+sandbox/lean/.lake/
+sandbox/work/
+
+.DS_Store
