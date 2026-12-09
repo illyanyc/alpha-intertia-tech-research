@@ -135,6 +135,21 @@ class JobStoreSource:
         finally:
             con.close()
 
+    def fingerprint(self) -> str:
+        """Changes whenever the ingest or the crawl adds or re-states a corpus paper (no metadata read)."""
+        con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+        try:
+            states = ", ".join("?" for _ in CORPUS_STATES)
+            sql = f"SELECT COUNT(*), MAX(updated_at) FROM papers WHERE state IN ({states})"  # noqa: S608
+            args: list[str] = list(CORPUS_STATES)
+            if self.job_ids:
+                sql += f" AND job_id IN ({', '.join('?' for _ in self.job_ids)})"
+                args += self.job_ids
+            count, latest = con.execute(sql, args).fetchone()
+        finally:
+            con.close()
+        return f"{count}:{latest or ''}"
+
     def works(self) -> list[Work]:
         best: dict[str, tuple[int, int, Work]] = {}
         for row in self._rows():

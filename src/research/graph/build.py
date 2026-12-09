@@ -94,7 +94,8 @@ def _clusters(works: list[Work], idx: algo.NodeIndex) -> np.ndarray:
 
 
 def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore | None = None,
-                build_id: str | None = None, publish: bool = True, note: str = "") -> BuildSummary:
+                build_id: str | None = None, publish: bool = True, note: str = "",
+                fingerprint: str = "") -> BuildSummary:
     build_id = build_id or new_build_id()
     path = paths.build_file(build_id)
     works = list(source.works())
@@ -229,7 +230,7 @@ def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore
             concept_related=len(related), clusters=len(ks), predicted_links=len(predicted),
         )
         meta = {**{k: str(v) for k, v in summary.model_dump().items()},
-                "created_at": datetime.now(UTC).isoformat(), "note": note}
+                "created_at": datetime.now(UTC).isoformat(), "note": note, "source_fingerprint": fingerprint}
         _insert(con, "build_info", {"key": list(meta), "value": list(meta.values())})
         con.execute("COMMIT")
         con.execute("CHECKPOINT")
@@ -259,10 +260,10 @@ def _predicted_links(info: dict[str, dict], n_works: Counter, cooc: Counter) -> 
 
 
 def build_from_paths(paths: GraphPaths, source: WorkSource, *, with_concepts: bool = True,
-                     note: str = "") -> BuildSummary:
+                     note: str = "", fingerprint: str = "") -> BuildSummary:
     concepts = ConceptStore(paths.concepts) if with_concepts and Path(paths.concepts).exists() else None
     try:
-        return build_graph(source, paths, concepts=concepts, note=note)
+        return build_graph(source, paths, concepts=concepts, note=note, fingerprint=fingerprint)
     finally:
         if concepts is not None:
             concepts.close()

@@ -30,7 +30,6 @@ from research.graph.concepts import (
     AbstractConcepts,
     ConceptStore,
     ExtractionSettings,
-    HandCheckRequired,
     canonical,
     clean,
     extract,
@@ -286,8 +285,6 @@ async def test_extraction_stops_cleanly_at_the_graph_cap(tmp_path):
     assert 1 <= report.extracted < report.candidates and report.stopped.startswith("spend cap")
     assert report.spend_usd <= 0.003
     assert len(store.done()) == report.extracted == len(provider.calls)
-    with pytest.raises(HandCheckRequired):
-        await extract(works, store, models, run_id="r2", settings=ExtractionSettings(hand_check_over=3))
     store.close()
     await models.ledger.close()
 

@@ -16,6 +16,9 @@ Each tick, in order:
 7. Research epoch when due, if the queue is idle and the epoch, day, and month caps leave room.
 8. Scheduled full eval at most once a week (budget permitting); a regression against the previous
    one rolls back the latest change.
+9. Graph job, on hosts that opt in with ``RESEARCH_GRAPH_SCHEDULE=1``: nightly concept extraction, rebuild
+   and backup, and a free rebuild check every ``graph_crawl_check_minutes`` for papers the crawl added. The
+   API runs the job with its own keys under config/graph-caps.toml; the scheduler only triggers it.
 
 The scheduler holds no provider keys and runs no model. Spend goes through the service's ledger.
 
@@ -69,6 +72,9 @@ class AutonomyConfig(BaseModel):
     merge_wait_hours: float = 12
     deploy_timeout_minutes: float = 30
     developer_timeout_minutes: float = 30
+    graph_nightly: bool = False
+    graph_nightly_hour: int = Field(default=2, ge=0, le=23)
+    graph_crawl_check_minutes: float = Field(default=60, gt=0)
 
     @classmethod
     def load(cls, path: Path = CONFIG_DIR / "autonomy.toml") -> AutonomyConfig:
@@ -97,6 +103,9 @@ class SchedulerState(BaseModel):
     consecutive_rollbacks: int = 0
     last_nightly: date | None = None
     eval_spend: dict[str, float] = Field(default_factory=dict)  # "YYYY-MM" -> USD (CI runs at worst case)
+    last_graph_nightly: date | None = None
+    last_graph_check: datetime | None = None
+    graph_digested: str | None = None  # job id of the last graph job written to the digest
     last_error: str | None = None
     notes: list[str] = Field(default_factory=list)
 
@@ -106,6 +115,7 @@ class Service(Protocol):
     async def presets(self) -> list[dict[str, Any]]: ...
     async def submit(self, spec: EpochSpec) -> str: ...
     async def records(self, limit: int = 50) -> list[EpochRecord]: ...
+    async def graph_job(self, *, concepts: bool) -> dict[str, Any]: ...
 
 
 class DevRunner(Protocol):
@@ -140,6 +150,12 @@ class HttpService:
     async def records(self, limit: int = 50) -> list[EpochRecord]:
         summaries = await self._get(f"/epochs?limit={limit}")
         return [EpochRecord.model_validate(await self._get(f"/epochs/{s['epoch_id']}")) for s in summaries]
+
+
+    async def graph_job(self, *, concepts: bool) -> dict[str, Any]:
+        r = await self._client.post("/graph/jobs", headers=self._headers, json={"concepts": concepts})
+        r.raise_for_status()
+        return r.json()
 
 
 class SubprocessDeveloper:
@@ -183,10 +199,11 @@ class SubprocessEvals:
 class Scheduler:
     def __init__(self, config: AutonomyConfig, store: AutonomyStore, service: Service, bot: Bot,
                  developer: DevRunner, evals: EvalRunner | None = None, *, reviews: Path | None = None,
-                 eval_caps: Caps | None = None) -> None:
+                 eval_caps: Caps | None = None, graph_schedule: bool = False) -> None:
         self.config, self.store, self.service, self.bot = config, store, service, bot
         self.developer, self.evals, self.reviews = developer, evals, reviews
         self.eval_caps = eval_caps
+        self.graph_schedule = graph_schedule and config.graph_nightly
         self.state_path = store.root / "scheduler.json"
         self.state = (SchedulerState.model_validate_json(self.state_path.read_text())
                       if self.state_path.exists() else SchedulerState())
@@ -265,6 +282,7 @@ class Scheduler:
             await self._dev_cycle(now, status, records)
             await self._maybe_epoch(now, status, records)
             await self._maybe_nightly(now)
+            await self._maybe_graph(now)
             self.state.last_error = None
         except Exception as exc:  # noqa: BLE001 - keep looping; the error is on the dashboard and in the digest
             self.state.last_error = f"{type(exc).__name__}: {exc}"[:500]
@@ -286,6 +304,11 @@ class Scheduler:
                          "dev_cycle_after_epoch": self.config.dev_cycle_after_epoch,
                          "nightly_eval_hour": self.config.nightly_eval_hour if self.config.nightly_eval else None},
             "last_nightly": self.state.last_nightly.isoformat() if self.state.last_nightly else None,
+            "graph": {"scheduled": self.graph_schedule,
+                      "nightly_hour": self.config.graph_nightly_hour if self.graph_schedule else None,
+                      "last_nightly": self.state.last_graph_nightly.isoformat() if self.state.last_graph_nightly
+                      else None,
+                      "last_check": self.state.last_graph_check.isoformat() if self.state.last_graph_check else None},
             "eval_budget": {"month_usd": self.eval_caps.month_usd if self.eval_caps else 0.0,
                             "spent_usd": self.state.eval_spend.get(now.strftime("%Y-%m"), 0.0),
                             "run_worst_case_usd": self.eval_run_usd},
@@ -540,6 +563,45 @@ class Scheduler:
                          now)
 
 
+    # -- 9. graph job ---------------------------------------------------------------------------------
+
+    async def _maybe_graph(self, now: datetime) -> None:
+        if not self.graph_schedule:
+            return
+        local = now.astimezone()
+        nightly = local.hour == self.config.graph_nightly_hour and self.state.last_graph_nightly != local.date()
+        last = self.state.last_graph_check
+        due = last is None or now - last >= timedelta(minutes=self.config.graph_crawl_check_minutes)
+        if not nightly and not due:
+            return
+        self.state.last_graph_check = now
+        if nightly:
+            self.state.last_graph_nightly = local.date()
+        reply = await self.service.graph_job(concepts=nightly)
+        previous = reply.get("previous") or {}
+        if previous.get("job_id") and previous["job_id"] != self.state.graph_digested \
+                and previous.get("status") in ("done", "failed"):
+            self.state.graph_digested = previous["job_id"]
+            self._digest(_graph_line(previous), now)
+        if nightly:
+            self._digest(f"graph nightly started ({reply.get('started', {}).get('status', '?')})", now)
+
+
+def _graph_line(job: dict[str, Any]) -> str:
+    parts = [f"graph job {job.get('job_id')}: {job.get('status')}"]
+    if job.get("reason"):
+        parts.append(str(job["reason"]))
+    if c := job.get("concepts"):
+        parts.append(f"concepts +{c.get('extracted', 0)} (${c.get('spend_usd', 0):.2f})"
+                     + (f", stopped: {c['stopped']}" if c.get("stopped") else ""))
+        if a := c.get("audit"):
+            parts.append(f"spot-check {a.get('precision', 0):.0%} on {a.get('sample', 0)} "
+                         f"({'pass' if a.get('passed') else 'FAIL'})")
+    if b := job.get("build"):
+        parts.append(f"build {b.get('build_id')}: {b.get('in_corpus')} papers, {b.get('concepts')} concepts")
+    return "; ".join(parts)
+
+
 def assert_clean_environment(env: dict[str, str] | None = None) -> None:
     env = dict(os.environ) if env is None else env
     found = sorted(n for n in SCHEDULER_FORBIDDEN_ENV if env.get(n))
@@ -573,6 +635,7 @@ def main() -> None:
         SubprocessEvals(config.nightly_eval_cmd, repo),
         reviews=repo / "reviews",
         eval_caps=Caps.load(CONFIG_DIR / "eval-caps.toml"),
+        graph_schedule=os.environ.get("RESEARCH_GRAPH_SCHEDULE", "") in ("1", "true", "yes"),
     )
 
     async def loop() -> None:

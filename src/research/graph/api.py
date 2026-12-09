@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from research.graph.claims import ClaimView
+from research.graph.nightly import GraphJobRequest, GraphJobResult, GraphJobs, GraphJobTrigger
 from research.graph.service import (
     NOT_EVIDENCE,
     BridgeResult,
@@ -105,6 +106,23 @@ def graph_router(auth: Sequence[Any]) -> APIRouter:
     @router.post("/expand")
     def expand(svc: Svc, req: ExpandRequest) -> ExpandResult:
         return guarded(svc.expand, req.hits, req.k)
+
+    def jobs(request: Request) -> GraphJobs:
+        jobs_ = getattr(request.app.state, "graph_jobs", None)
+        if jobs_ is None:
+            raise HTTPException(503, "graph jobs are not configured")
+        return jobs_
+
+    Jobs = Annotated[GraphJobs, Depends(jobs)]
+
+    @router.post("/jobs")
+    async def trigger_job(jobs_: Jobs, req: GraphJobRequest) -> GraphJobTrigger:
+        """Start the graph job in the background (the scheduler calls this); returns at once."""
+        return jobs_.trigger(req)
+
+    @router.get("/jobs")
+    def job_status(jobs_: Jobs) -> GraphJobResult | None:
+        return jobs_.running or jobs_.last()
 
     @router.post("/prior-art")
     async def prior_art(svc: Svc, req: PriorArtRequest) -> Listing[WorkRef]:

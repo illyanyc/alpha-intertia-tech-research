@@ -30,13 +30,16 @@ from research.epoch import EpochRecord, EpochSpec, git_revision
 from research.epoch_configs import ConfigPreset, presets
 from research.graph import open_graph_service
 from research.graph.api import graph_router
+from research.graph.nightly import GraphJobs
+from research.graph.store import GraphPaths
 from research.library import LibraryClient, StoreLibraryClient, library_router
 from research.login import CODE_TTL_S, SESSION_TTL_S, LoginBroker
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
+from research.models_client import ModelClient, Routing
 from research.queue import EpochManager, QueueState
 from research.runtime import Runtime, build_runtime
 from research.selfdev.control import AutonomyStore, Checkpoint, Control
-from research.spend import SpendError
+from research.spend import CONFIG_DIR, Caps, PriceTable, SpendError, SpendLedger
 from research.store import CORPUS_NAMESPACES, Store
 
 log = logging.getLogger("research.api")
@@ -141,6 +144,23 @@ def _check_bearer(token: SecretStr | None, authorization: str | None, name: str)
         raise HTTPException(401, "missing or invalid bearer token")
 
 
+def graph_jobs(cfg: Settings, rt: Runtime | None) -> GraphJobs:
+    """The scheduled graph job: concept calls on the graph's own ledger and caps, with this process's keys."""
+    paths = GraphPaths(cfg.state_dir)
+
+    async def models() -> ModelClient:
+        assert rt is not None
+        ledger = await SpendLedger(PriceTable.load(), Caps.load(CONFIG_DIR / "graph-caps.toml"), paths.spend).open()
+        return ModelClient(ledger, Routing.load(), rt.models.providers)
+
+    try:
+        raw = raw_store_from_settings(cfg)
+    except RuntimeError:
+        log.warning("graph backups disabled: raw store is not configured")
+        raw = None
+    return GraphJobs(paths, cfg.state_dir / "ingest.sqlite", models=models if rt is not None else None, raw=raw)
+
+
 def create_app(
     settings: Settings | None = None, store: Store | None = None, runtime: Runtime | None = None,
     library: LibraryClient | None = None,
@@ -165,6 +185,7 @@ def create_app(
             app.state.registry_backfill = asyncio.create_task(backfill_registry(app.state.store, bulk_registry))
         own_graph = rt is None or rt.graph is None
         app.state.graph = open_graph_service(cfg.state_dir, app.state.store) if own_graph else rt.graph
+        app.state.graph_jobs = graph_jobs(cfg, rt)
         app.state.manager = EpochManager(rt.runner) if rt else None
         if app.state.manager is not None:
             app.state.manager.start()
