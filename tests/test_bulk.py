@@ -2,6 +2,10 @@ import fcntl
 import gzip
 import io
 import json
+import shutil
+import subprocess
+import sys
+import textwrap
 from datetime import datetime
 from pathlib import Path
 
@@ -13,11 +17,11 @@ from pydantic import SecretStr
 
 from fakes import FakeTurbopuffer, unit
 from research.api import create_app
-from research.bulk import cli
+from research.bulk import cli, snapshot
 from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import LegitFetcher, blocked, candidate_urls
 from research.bulk.jobs import JobStore
-from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, keep, to_meta
+from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, authorship, keep, to_meta
 from research.bulk.pipeline import BulkIngest, IngestConfig, PilotSpec, core_filter
 from research.bulk.rawstore import LocalRawStore, S3RawStore, content_key
 from research.bulk.registry import DocRegistry, normalize_doi
@@ -639,3 +643,43 @@ async def test_core_is_ingested_while_waiting_for_the_hop1_snapshot(tmp_path):
     assert await ingest.run(job_id) == "paused"
     assert reg.get("energy-grid", "openalex:W1").status == "indexed"  # core stored before the wait
     assert (tmp_path / "snapshots" / job_id / "hop1-ids.txt.gz").exists()
+
+
+ISOLATED = textwrap.dedent("""
+    import importlib.abc, json, runpy, sys
+
+    class NoResearch(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name == "research" or name.startswith("research."):
+                raise ImportError(f"snapshot.py must not import {name}")
+            return None
+
+    sys.meta_path.insert(0, NoResearch())
+    mod = runpy.run_path("snapshot.py")
+    meta = mod["row_to_meta"]({"id": "https://openalex.org/W9", "title": "t",
+                               "authorships": [{"author": {"id": "https://openalex.org/A1", "display_name": "A"},
+                                                "institutions": [{"id": "https://openalex.org/I1"}]}]})
+    print(json.dumps(meta["authorships"]))
+    sys.argv = ["snapshot.py", "--help"]
+    try:
+        runpy.run_path("snapshot.py", run_name="__main__")
+    except SystemExit as exc:
+        assert exc.code in (0, None), exc.code
+""")
+
+
+def test_snapshot_runs_as_a_single_file(tmp_path):
+    """The extractor is copied alone to the snapshot droplet: no imports from the research package."""
+    shutil.copy(Path(snapshot.__file__), tmp_path / "snapshot.py")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    proc = subprocess.run([sys.executable, "-c", ISOLATED], cwd=tmp_path, env=env, capture_output=True,
+                          text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    first = proc.stdout.splitlines()[0]
+    assert json.loads(first)[0]["institutions"][0]["id"] == "https://openalex.org/I1"
+
+
+def test_snapshot_authorship_copy_matches_the_api_helper():
+    rows = [None, {}, {"author": {"id": "A1", "display_name": "X", "orcid": "O"},
+                       "institutions": [None, {"id": "I1", "display_name": "Lab", "ror": "R", "country_code": "US"}]}]
+    assert [snapshot.authorship(a) for a in rows] == [authorship(a) for a in rows]

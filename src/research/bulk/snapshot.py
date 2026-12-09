@@ -25,8 +25,6 @@ import pyarrow.compute as pc
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 
-from research.bulk.openalex import authorship
-
 BUCKET = "openalex"
 PREFIX = "data/parquet/works/"
 COLUMNS = [
@@ -46,6 +44,16 @@ def abstract_text(inverted: str | dict | None) -> str:
     if not isinstance(idx, dict):
         return ""
     return " ".join(w for _, w in sorted((p, w) for w, ps in idx.items() for p in ps))
+
+
+def authorship(a: dict[str, Any] | None) -> dict[str, Any]:
+    """Same as ``research.bulk.openalex.authorship``, copied so this file runs alone on the droplet."""
+    author = (a or {}).get("author") or {}
+    return {
+        "author": {k: author.get(k) for k in ("id", "display_name", "orcid")},
+        "institutions": [{k: i.get(k) for k in ("id", "display_name", "ror", "country_code")}
+                         for i in ((a or {}).get("institutions") or [])[:5] if i],
+    }
 
 
 def row_to_meta(r: dict[str, Any]) -> dict[str, Any]:
