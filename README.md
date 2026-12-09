@@ -14,8 +14,9 @@ src/research/models.py     Pydantic types shared by the API, the store, and the 
 src/research/embedder.py   client for the Python 3.12 query-embedding helper
 embedder/                  the 3.12 helper itself (nomic-embed-text-v1.5, fp32 ONNX)
 src/research/prompting.py  assemble(): header + template + corpus, phenomenon, budget, scratch, hits, lessons, failures
-src/research/models_client.py  one model client (Anthropic for now); spend reserved before every call
-src/research/spend.py      reservation ledger (SQLite) against epoch, day, month caps and epochs/day
+src/research/models_client.py  one model client (Anthropic SDK + Modal Model APIs over httpx); agent -> tier -> model
+src/research/spend.py      reservation ledger (SQLite): input + expected output reserved, max_tokens clamped to the caps
+src/research/lab/          the research lab: PI, referees, faculty verdict, escalation, Leanstral batch
 src/research/scratch.py    per-epoch SQLite scratch, exported into the record then wiped
 src/research/memory.py     agent-memory namespace: one Lesson per epoch, read as hints
 src/research/agents/       research, solver, formalizer + Lean prover, modeling, engineering
@@ -115,6 +116,43 @@ until that changes.
 Agents use it as the `discover_literature` tool (`research.discovery.tool.tool_spec()` /
 `run_tool`, or `AgentDeps.discover` in-process). The agent prompts do not call it yet.
 
+## The research lab
+
+`config/models.toml` maps each agent to a tier and each tier to a model; change a model there, not in
+code. No Gemini or OpenAI anywhere: Claude (including Fable) on the Claude API, and open models on
+Modal's per-token Model APIs (`MODAL_API_KEY`, `MODAL_MODEL_API_URL`).
+
+| Tier | Model | Does |
+|---|---|---|
+| PI | Claude Fable 5.2 (fallback Opus 5.5) | agenda; continue / kill / ship-candidate |
+| Researcher | Claude Opus 5.5 | mechanism card; one revision |
+| Postdoc, formal | Claude Sonnet 5.5 | formalizer, Lean first pass |
+| Postdoc, code | Kimi K3.1 Pro on Modal (fallback Sonnet) | blinded notebook, product path |
+| Undergrads | DeepSeek V4.1 Flash on Modal (fallback Haiku) | search, digests, room moderation |
+| Validator A / B | Kimi on the card / Sonnet on the notebook and path | referee reports |
+| Faculty | Sonnet chair + GLM 5.3 reader + runner checks | `FacultyVerdict` |
+
+Independence: an artifact counts only if the runner checks pass, nobody vetoes it, and a reviewer
+from a family that did not author it approves; the author's own family may veto but never approves
+alone. The GLM reader's approval is required on every epoch; a chair/reader split on a ship candidate
+goes to Illya. Escalation: one per epoch to the PI's model, only with $0.50 left after the
+pre-reserved audit (PI decision and faculty, held before any worker runs): a card rejected after its
+revision when the PI marked the line worth continuing, or a critical Lean claim. A notebook crash
+retries once, then runs on Sonnet; `matched=false` is never escalated; a quote-match failure reruns
+the search on Haiku. The reviewer process writes `reviews/{epoch_id}.faculty.json` beside the
+proposal. `POST /chat/rooms/faculty/{epoch_id}` records a faculty discussion as a room (it decides
+nothing), and `POST /chat/rooms/lab-meeting` puts the PI, researcher, and both validators in one.
+
+Spend: each call reserves input at the input rate plus the agent's expected output at the output
+rate (seeded in `models.toml`, replaced by the measured median after ten epochs), and its
+`max_tokens` is clamped under the same lock so the worst case fits every cap after settled spend and
+every other call in flight.
+
+Leanstral 1.5 (self-hosted on a Modal H200) is an optional nightly batch for Lean statements the
+Sonnet pass could not prove: off (`[lean_batch] enabled = false`) until Illya deploys
+`deploy/modal/leanstral_app.py`. `research-lean-batch` holds `max_minutes` of GPU against the caps,
+and a returned proof counts only after it compiles in the sandbox.
+
 ## Agent conversations
 
 Rooms (`POST /chat/rooms`) put two to eight agents in one discussion: the built-in roles, or ad-hoc
@@ -123,7 +161,7 @@ personas routed to any model in `config/models.toml`. Turn-taking is `round_robi
 A room stops at `max_turns`, at its budget, when a full round passes or says done, when the
 moderator stops it, on a spend cap, or from the dashboard. Every call is reserved on the shared
 ledger under `room-{id}`, so the epoch cap applies per room, the day and month caps apply across
-rooms and epochs, and the room budget is clamped to the epoch cap. Agents may cite only the
+rooms and epochs, and the room budget is clamped to the epoch cap and enforced as this key's cap. Agents may cite only the
 evidence ids the room was given (`epoch_id` loads that epoch's pack); an invented id is repaired.
 
 Every epoch handoff (research → solver → formalizer → lean → modeling → engineering → review, and

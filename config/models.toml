@@ -1,45 +1,161 @@
-# Agent -> model routing. Anthropic only for now (Gemini and OpenAI dropped 2026-12-09);
-# Modal-hosted open models come later from the routing design.
-# Cheap model drafts research; the strongest model solves; mid-tier formalizes, proves, models, and reviews.
-# Every model here must have a row in prices.toml, or the service will not start.
-# max_tokens bounds the output reservation (output price x max_tokens is reserved before the call).
+# The research lab: agent -> tier -> model. Anthropic (Claude, including Fable) and open models on
+# Modal's per-token Model APIs only; no Gemini, no OpenAI. Design: docs model-routing.md (9 Dec 2026).
+# Change the model behind a tier here; no code change is needed. Every model named here (including
+# fallbacks) must have a row in prices.toml, or the service will not start.
+#
+# Spend: each call reserves input x input price + expected_output_tokens x output price, and is sent
+# with max_tokens clamped so its worst case fits every cap. expected_output_tokens is seeded from the
+# per-epoch estimates in model-routing.md; after an agent has ten epochs of settled calls on a model,
+# the measured median replaces it automatically.
+
+# ---------------------------------------------------------------- tiers
+[tiers.pi]
+model = "claude-fable-5-2"
+fallback = "claude-opus-5-5"     # Anthropic outage or blocked request; never an open model
+description = "PI: agenda, continue / kill / ship-candidate"
+
+[tiers.researcher]
+model = "claude-opus-5-5"
+description = "Researcher: hypothesis and MechanismCard"
+
+[tiers.postdoc_formal]
+model = "claude-sonnet-5-5"
+description = "Postdoc, formal: formalizer, Lean first pass"
+
+[tiers.postdoc_code]
+model = "kimi-k3.1-pro"
+fallback = "claude-sonnet-5-5"   # notebook crash: one Kimi retry, then Sonnet
+description = "Postdoc, code: blinded notebook, ProductPath"
+
+[tiers.undergrad]
+model = "deepseek-v4.1-flash-1017"
+fallback = "claude-haiku-5-5"    # quote-match failure or recall drop: rerun on Haiku-class
+description = "Undergrads: search shards, discovery, digests"
+
+[tiers.validator_card]
+model = "kimi-k3.1-pro"
+description = "Validator A: referees the Anthropic-written card"
+
+[tiers.validator_work]
+model = "claude-sonnet-5-5"
+description = "Validator B: referees the Kimi-written notebook and product path"
+
+[tiers.faculty_chair]
+model = "claude-sonnet-5-5"
+description = "Faculty chair: writes the ReviewProposal; veto-only on Anthropic work"
+
+[tiers.developer]
+model = "claude-opus-5-5"
+description = "Self-rewrite developer (selfdev): proposes code PRs; never merges protected core"
+
+[tiers.faculty_reader]
+model = "glm-5.3"
+description = "Faculty reader: independent, authors nothing; approval required"
+
+# Model family, for the independence rule: a reviewer of the author's family may veto but never
+# approve alone. A model missing here is treated as unknown and never counts as independent.
+[families]
+"claude-fable-5-2" = "anthropic"
+"claude-opus-5-5" = "anthropic"
+"claude-sonnet-5-5" = "anthropic"
+"claude-haiku-5-5" = "anthropic"
+"kimi-k3.1-pro" = "moonshot"
+"glm-5.3" = "zai"
+"deepseek-v4.1-flash-1017" = "deepseek"
+"leanstral-1.5" = "mistral"
+
+# ---------------------------------------------------------------- agents
+[agents.pi]
+tier = "pi"
+max_tokens = 6000
+expected_output_tokens = 3000
 
 [agents.research]
-model = "claude-haiku-5-5"
+tier = "undergrad"
 max_tokens = 4096
+expected_output_tokens = 3300
+
+[agents.chat_digest]
+tier = "undergrad"
+max_tokens = 2048
+expected_output_tokens = 800
 
 [agents.solver]
-model = "claude-fable-5-2"
-max_tokens = 8192
+tier = "researcher"
+max_tokens = 12000
+expected_output_tokens = 8000
 
 [agents.formalizer]
-model = "claude-sonnet-5-5"
+tier = "postdoc_formal"
 max_tokens = 4096
+expected_output_tokens = 2500
 
 [agents.lean]
-model = "claude-sonnet-5-5"
+tier = "postdoc_formal"
 max_tokens = 8192
+expected_output_tokens = 3000
 
 [agents.modeling]
-model = "claude-sonnet-5-5"
+tier = "postdoc_code"
 max_tokens = 8192
+expected_output_tokens = 5000
 
 [agents.engineering]
-model = "claude-opus-5-5"
+tier = "postdoc_code"
 max_tokens = 4096
+expected_output_tokens = 3000
+
+[agents.validator_card]
+tier = "validator_card"
+max_tokens = 6000
+expected_output_tokens = 4000
+
+[agents.validator_work]
+tier = "validator_work"
+max_tokens = 4096
+expected_output_tokens = 3000
 
 [agents.review]
-model = "claude-sonnet-5-5"
+tier = "faculty_chair"
 max_tokens = 4096
+expected_output_tokens = 3000
 
-# Self-rewrite developer: returns whole files, so it needs a large output budget.
-# Reservation per call: ~25k input tokens x $4/M + 16k x $20/M = about $0.42, under the epoch cap.
+[agents.faculty_reader]
+tier = "faculty_reader"
+max_tokens = 4096
+expected_output_tokens = 3000
+
+# Self-rewrite developer: returns whole files, so it needs a large output budget. Expected output is
+# a conservative seed until ten epochs of measured calls: ~25k input x $4/M + 12k x $20/M = about $0.34.
 [agents.developer]
-model = "claude-opus-5-5"
+tier = "developer"
 max_tokens = 16000
+expected_output_tokens = 12000
 
 [retries]
 json_repair = 2
 lean_attempts = 2
 notebook_attempts = 2
 research_queries = 3
+
+# ---------------------------------------------------------------- lab
+[lab]
+enabled = true
+# Pre-reserved at epoch start, before any worker runs, so workers cannot spend the audit's money.
+pi_decision_hold_usd = 0.44
+faculty_hold_usd = 0.35
+card_revisions = 1
+
+[escalation]
+tier = "pi"                 # the one model a lower tier may escalate to
+per_epoch = 1
+min_remaining_usd = 0.50    # left after the pre-reservations, or no escalation
+
+# Leanstral 1.5 on one Modal H200: an optional nightly batch for locked Lean statements that the
+# Sonnet first pass could not prove. Off until Illya deploys deploy/modal/leanstral_app.py.
+[lean_batch]
+enabled = false
+model = "leanstral-1.5"
+gpu = "H200"
+usd_per_hour = 4.99
+max_minutes = 10

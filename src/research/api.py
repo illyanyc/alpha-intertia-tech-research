@@ -7,7 +7,7 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -49,6 +49,7 @@ class ReviewCompleteRequest(BaseModel):
     epoch_id: str = Field(min_length=1, max_length=100)
     system: str = Field(max_length=200_000)
     user: str = Field(max_length=400_000)
+    role: Literal["review", "faculty_reader"] = "review"
 
 
 class ReviewCompleteResponse(BaseModel):
@@ -306,9 +307,10 @@ def create_app(
 
     @app.post("/internal/review/complete", dependencies=[Depends(require_reviewer)])
     async def review_complete(req: ReviewCompleteRequest, rt: RuntimeDep) -> ReviewCompleteResponse:
-        """Model proxy for the keyless reviewer process. The role is fixed to `review`, and the call
-        is reserved against the caps like any other; the reviewer cannot choose a model or raise spend."""
-        completion = await rt.models.complete(f"review:{req.epoch_id}", "review", req.system, req.user)
+        """Model proxy for the keyless reviewer process. The role is the faculty chair (`review`) or the
+        faculty reader, never anything else, and the call is reserved against the caps like any other;
+        the reviewer cannot choose a model or raise spend."""
+        completion = await rt.models.complete(f"review:{req.epoch_id}", req.role, req.system, req.user)
         return ReviewCompleteResponse(text=completion.text)
 
     @app.post("/internal/dev/complete", dependencies=[Depends(require_developer)])

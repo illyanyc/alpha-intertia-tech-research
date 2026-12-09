@@ -44,4 +44,14 @@ def test_modal_tokens_are_optional_secrets(monkeypatch):
     s = Settings.from_env()
     assert "MODAL_TOKEN_SECRET" not in os.environ
     assert fake in s.secret_values()
-    assert set(s.provider_keys()) == {"anthropic"}
+    assert s.provider_keys() == {"anthropic": None, "modal": None}  # workspace tokens are not model keys
+
+
+def test_modal_model_api_key_is_a_popped_secret(monkeypatch):
+    fake = "placeholder" * 3
+    monkeypatch.setenv("MODAL_API_KEY", fake)
+    monkeypatch.setenv("MODAL_MODEL_API_URL", "https://example.invalid/v1")
+    s = Settings.from_env()
+    assert "MODAL_API_KEY" not in os.environ
+    assert s.provider_keys()["modal"] == fake and fake in s.secret_values()
+    assert s.modal_model_api_url == "https://example.invalid/v1"

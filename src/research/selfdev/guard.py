@@ -47,6 +47,9 @@ PROTECTED: tuple[tuple[re.Pattern[str], Checkpoint], ...] = tuple((re.compile(p)
     (r"^evals/", "protected_core"),
     (r"^sandbox/", "protected_core"),
     (r"^prompts/HEADER\.md$", "protected_core"),
+    # The lab's referee, PI, and faculty prompts are part of the audit, like the independence rule.
+    (r"^prompts/(pi|validator|faculty)\.md$", "protected_core"),
+    (r"^src/research/lab/", "protected_core"),
     (r"^\.env", "protected_core"),
     (r"^\.gitignore$", "protected_core"),
     (r"^src/research/selfdev/", "protected_core"),
@@ -63,7 +66,8 @@ _PY_FORBIDDEN = tuple((re.compile(p), why) for p, why in (
     (r"(?<![\w.])(eval|exec|compile)\s*\(|__import__|\bimportlib\b|\bbuiltins\b", "dynamic code"),
     (r"\bget_secret_value\b|\bSecretStr\b|\bapi_key\b|\b\w*_TOKEN\b|\b\w*_API_KEY\b", "touches credentials"),
     (r"\._client\b|\.providers\b|\bbuild_providers\b|\bProvider\(", "bypasses the model client"),
-    (r"\bledger\.(reserve|settle|lower_caps|start_epoch|_\w+)|\.caps\s*=(?!=)|\bprices\.models\[", "touches spend"),
+    (r"\bledger\.(reserve|settle|hold|release|lower_caps|start_epoch|_\w+)|\.caps\s*=(?!=)|\bprices\.models\[",
+     "touches spend"),
     (r"\bshutil\b|\.unlink\(|\brmtree\b|\.write_bytes\(|\.chmod\(", "file-system mutation"),
     (r"\bresearch\.(selfdev|config|redact|sandbox|sandbox_worker|gates|evals|api|runtime)\b|"
      r"\bresearch\.spend\b(?!\s+import\s+(estimate_tokens|SpendError|BudgetExceeded)(\s*,\s*"

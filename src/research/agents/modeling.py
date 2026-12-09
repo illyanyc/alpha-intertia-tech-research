@@ -46,8 +46,9 @@ TASK = (
 )
 
 
-async def run_modeling(deps: AgentDeps, task: ModelingTask, feedback: str | None = None) -> NotebookDraft:
+async def run_modeling(deps: AgentDeps, task: ModelingTask, feedback: str | None = None,
+                       *, model: str | None = None) -> NotebookDraft:
     text = TASK.format(keys=", ".join(o.name for o in task.outputs), task=task.model_dump_json(indent=1))
     if feedback:
         text += f"\n\nThe previous notebook was rejected:\n{feedback[:1500]}"
-    return await deps.call_json("modeling", PromptContext(task=text), NotebookDraft)
+    return await deps.call_json("modeling", PromptContext(task=text), NotebookDraft, model=model)

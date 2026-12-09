@@ -265,3 +265,98 @@ class ReviewProposal(BaseModel):
     tool_notes: list[str]
     code_notes: list[str]  # commentary only; not applied in phase one
     adopt: bool
+
+
+# --------------------------------------------------------------------------- lab handoffs
+# None of these types can carry a cap value: caps live only in config/caps.toml.
+
+Verdict = Literal["accept", "minor", "major", "reject"]
+APPROVING_VERDICTS: frozenset[str] = frozenset({"accept", "minor"})
+Artifact = Literal["card", "work"]  # work = the blinded notebook plus the product path
+Decision = Literal["continue", "kill", "ship-candidate"]
+
+
+class Agenda(BaseModel):
+    """The PI's plan for one epoch, inside the phenomenon Illya queued."""
+
+    corpus: Corpus
+    phenomenon: str
+    question: str = Field(min_length=3, max_length=2000)
+    rationale: str = Field(default="", max_length=2000)
+    worth_continuing: bool = False  # spend the Fable escalation on a card rejected after revision
+    critical_claims: list[str] = Field(default_factory=list, max_length=5)
+
+
+class Objection(BaseModel):
+    target: str = Field(min_length=1, max_length=512, description="'step:N' (0-based) or an evidence hit id")
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class RefereeReply(BaseModel):
+    """What a validator model returns. Validators cannot edit the artifact."""
+
+    verdict: Verdict
+    objections: list[Objection] = Field(default_factory=list, max_length=20)
+    summary: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def _blocking_needs_reasons(self) -> RefereeReply:
+        if self.verdict not in APPROVING_VERDICTS and not self.objections:
+            raise ValueError("a major or reject verdict needs at least one objection")
+        return self
+
+
+class RefereeReport(RefereeReply):
+    artifact: Artifact
+    referee: str  # routing role
+    model: str
+    family: str | None
+    author_model: str
+    author_family: str | None
+    round: int = 1
+
+
+class EpochDecision(BaseModel):
+    decision: Decision
+    rationale: str = Field(min_length=1, max_length=3000)
+    critical_claims: list[str] = Field(default_factory=list, max_length=5)
+
+
+class FacultyReading(BaseModel):
+    """The independent reader's audit of the whole epoch."""
+
+    approve: bool
+    findings: list[str] = Field(default_factory=list, max_length=20)
+    rubber_stamps: list[str] = Field(default_factory=list, max_length=10,
+                                     description="referee reports that approved without real checks")
+
+
+class ArtifactJudgement(BaseModel):
+    artifact: Artifact
+    author_family: str | None
+    approved: bool
+    approved_by: list[str]
+    vetoed_by: list[str]
+    reason: str
+
+
+class FacultyVerdict(BaseModel):
+    epoch_id: str
+    counts: bool  # the PI's decision stands only if this is true
+    ships: bool
+    needs_owner: bool = False  # members split on a ship candidate: Illya decides, never Fable
+    decision: Decision | None = None
+    judgements: list[ArtifactJudgement] = Field(default_factory=list)
+    findings: list[str] = Field(default_factory=list)
+
+
+class LabRecord(BaseModel):
+    """What the lab tiers added to one epoch."""
+
+    agenda: Agenda | None = None
+    referees: list[RefereeReport] = Field(default_factory=list)
+    decision: EpochDecision | None = None
+    authors: dict[str, str] = Field(default_factory=dict)  # artifact -> author model
+    escalations: list[str] = Field(default_factory=list)
+    lean_batch_queued: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)

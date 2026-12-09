@@ -7,6 +7,10 @@
     gates.model -> blinded notebook run (skipped when refused)
     engineering -> ProductPath (refused unless the rule allows it)
 
+With ``[lab] enabled = true`` the runner uses the lab pipeline instead (``research.lab.pipeline``):
+a PI agenda and decision, cross-family referees on the card and on the notebook and product path,
+and the escalation rules. The faculty verdict comes later from the reviewer process.
+
 One epoch at a time. Scratch is exported into the record at the end, then wiped. The manifest
 keeps hashes and pointers, never prompt text or raw completions; traces go to the trace sink.
 """
@@ -33,11 +37,14 @@ from research.chat.handoffs import HandoffLog
 from research.chat.service import ConversationService
 from research.checks import CheckResult, compute_checks
 from research.discovery.service import DiscoveryService
+from research.lab.lean_batch import LeanBatchQueue
+from research.lab.pipeline import run_lab_stages
 from research.memory import VectorMemory, make_lesson
 from research.models import (
     Budget,
     Corpus,
     EvidencePack,
+    LabRecord,
     LeanResult,
     MechanismCard,
     ModelRun,
@@ -45,7 +52,7 @@ from research.models import (
     utcnow,
 )
 from research.models_client import Completion, ModelClient
-from research.prompting import PromptLibrary
+from research.prompting import PromptBudgetExceeded, PromptLibrary
 from research.scratch import Scratch, sha256_json
 from research.spend import SpendError
 from research.store import Store
@@ -88,6 +95,7 @@ class EpochRecord(BaseModel):
     checks: list[CheckResult] = Field(default_factory=list)
     trace_key: str | None = None
     scratch_sha256: str | None = None
+    lab: LabRecord | None = None
 
 
 class EpochManifest(BaseModel):
@@ -115,14 +123,16 @@ class EpochManifest(BaseModel):
 
 
 class Gates(Protocol):
-    async def lean(self, deps: AgentDeps, card: MechanismCard) -> tuple[MechanismCard, LeanResult]: ...
+    async def lean(self, deps: AgentDeps, card: MechanismCard,
+                   model: str | None = None) -> tuple[MechanismCard, LeanResult]: ...
     async def model(self, deps: AgentDeps, card: MechanismCard) -> ModelRun: ...
 
 
 class UnconfiguredGates:
     """Used until a sandbox is wired in. Nothing is proved or computed, so nothing ships."""
 
-    async def lean(self, deps: AgentDeps, card: MechanismCard) -> tuple[MechanismCard, LeanResult]:
+    async def lean(self, deps: AgentDeps, card: MechanismCard,
+                   model: str | None = None) -> tuple[MechanismCard, LeanResult]:
         locked = [c for c in card.math_claims if c.kind == "pure_math" and c.lean_statement]
         return card, LeanResult(required=bool(locked), files=[], ok=False,
                                 log_excerpt="sandbox not configured; locked statements stay unverified")
@@ -250,6 +260,11 @@ class EpochRunner:
     observer: Observer | None = None
     discovery: DiscoveryService | None = None
     conversations: ConversationService | None = None
+    lean_queue: LeanBatchQueue | None = None
+
+    @property
+    def lab_enabled(self) -> bool:
+        return self.models.routing.lab.enabled
 
     async def _notify(self, epoch_id: str, kind: str, payload: dict) -> None:
         if self.observer is not None:
@@ -282,9 +297,12 @@ class EpochRunner:
 
             self.models.set_trace(trace)
             try:
-                await self._stages(deps, spec, record, scratch, handoffs)
-            except SpendError as exc:
-                record.outcome, record.error = "budget", str(exc)
+                if self.lab_enabled:
+                    await run_lab_stages(self, deps, spec, record, scratch, handoffs, self.lean_queue)
+                else:
+                    await self._stages(deps, spec, record, scratch, handoffs)
+            except (SpendError, PromptBudgetExceeded) as exc:
+                record.outcome, record.error = "budget", f"{type(exc).__name__}: {exc}"
             except asyncio.CancelledError:
                 record.outcome, record.error = "error", "cancelled from the dashboard"
             except Exception as exc:  # noqa: BLE001 - the record must capture any stage failure

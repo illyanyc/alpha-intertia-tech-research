@@ -24,6 +24,9 @@ def check_card(card: MechanismCard, pack: EvidencePack) -> None:
         raise ValueError("predictions need inputs with source hit ids for the notebook")
 
 
-async def run_solver(deps: AgentDeps, pack: EvidencePack) -> MechanismCard:
-    ctx = await deps.context(pack.corpus, pack.phenomenon, scratch=pack)
-    return await deps.call_json("solver", ctx, MechanismCard, validate=lambda c: check_card(c, pack))
+async def run_solver(deps: AgentDeps, pack: EvidencePack, *, task: str | None = None,
+                     model: str | None = None) -> MechanismCard:
+    """``task`` carries the PI's question or a referee's objections; ``model`` is the escalation model
+    for the one rewrite the PI may buy."""
+    ctx = await deps.context(pack.corpus, pack.phenomenon, scratch=pack, task=task)
+    return await deps.call_json("solver", ctx, MechanismCard, validate=lambda c: check_card(c, pack), model=model)

@@ -20,6 +20,8 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "MODAL_TOKEN_ID",
     "MODAL_TOKEN_SECRET",
+    "MODAL_API_KEY",
+    "LEANSTRAL_URL",
     "OPENALEX_API_KEY",
     "S2_API_KEY",
     "CORE_API_KEY",
@@ -40,8 +42,11 @@ class Settings(BaseModel):
     reviewer_token: SecretStr | None = None
     developer_token: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
-    modal_token_id: SecretStr | None = None  # optional; for Modal-hosted models later
+    modal_token_id: SecretStr | None = None  # Modal workspace token: proxy auth for the Leanstral batch
     modal_token_secret: SecretStr | None = None
+    modal_api_key: SecretStr | None = None  # Modal Model APIs (per-token open models)
+    modal_model_api_url: str | None = None
+    leanstral_url: SecretStr | None = None  # the deployed Leanstral batch endpoint, when there is one
     openalex_api_key: SecretStr | None = None
     s2_api_key: SecretStr | None = None
     core_api_key: SecretStr | None = None
@@ -72,6 +77,9 @@ class Settings(BaseModel):
             anthropic_api_key=secret("ANTHROPIC_API_KEY"),
             modal_token_id=secret("MODAL_TOKEN_ID"),
             modal_token_secret=secret("MODAL_TOKEN_SECRET"),
+            modal_api_key=secret("MODAL_API_KEY"),
+            modal_model_api_url=os.environ.get("MODAL_MODEL_API_URL") or None,
+            leanstral_url=secret("LEANSTRAL_URL"),
             openalex_api_key=secret("OPENALEX_API_KEY"),
             s2_api_key=secret("S2_API_KEY"),
             core_api_key=secret("CORE_API_KEY"),
@@ -90,7 +98,7 @@ class Settings(BaseModel):
         def val(s: SecretStr | None) -> str | None:
             return s.get_secret_value() if s else None
 
-        return {"anthropic": val(self.anthropic_api_key)}
+        return {"anthropic": val(self.anthropic_api_key), "modal": val(self.modal_api_key)}
 
     def discovery_keys(self) -> dict[str, str | None]:
         def val(s: SecretStr | None) -> str | None:

@@ -1,7 +1,15 @@
 """One model client: spend reservation first, then the provider call.
 
-Anthropic is the only provider for now. Modal-hosted open models plug in later as another
-``Provider`` implementation.
+Providers: Anthropic (Claude, including Fable) through its SDK, and open models on Modal's
+per-token Model APIs through a small ``httpx`` client. No Gemini or OpenAI code.
+
+Routing is two-level and lives in ``config/models.toml``: each agent names a tier, each tier names a
+model (and an optional fallback). Changing the model behind a tier is a config edit.
+
+Each call reserves input at the input rate plus the agent's expected output at the output rate, and
+is sent with the ``max_tokens`` the ledger clamped so that its worst case fits every cap. The
+expected output comes from config until the agent has ten epochs of settled calls on that model;
+after that it is the measured median.
 
 API keys are passed into the provider objects at startup and never placed in ``os.environ``
 (``Settings.from_env`` pops them), so no child process can inherit them.
@@ -10,18 +18,24 @@ API keys are passed into the provider objects at startup and never placed in ``o
 from __future__ import annotations
 
 import json
+import logging
 import re
 import tomllib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
+import httpx
 from anthropic import AsyncAnthropic
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from research.lab.settings import EscalationSettings, LabSettings, LeanBatchSettings
 from research.spend import CONFIG_DIR, SpendLedger, estimate_tokens
 
+log = logging.getLogger("research.models_client")
+
 ReasoningKind = Literal["raw", "summarized", "none"]
+MEASURED_AFTER_EPOCHS = 10
 
 
 class ProviderReply(BaseModel):
@@ -38,6 +52,7 @@ class Completion(ProviderReply):
     provider: str
     cost_usd: float
     attempt: int = 1
+    max_tokens: int = 0
 
 
 class Provider(Protocol):
@@ -67,14 +82,78 @@ class AnthropicProvider:
         )
 
 
-class Route(BaseModel):
+class ModalModelProvider:
+    """Open models on Modal's per-token Model APIs (chat-completions wire format) over ``httpx``."""
+
+    name = "modal"
+
+    def __init__(self, api_key: str, base_url: str, *, client: httpx.AsyncClient | None = None) -> None:
+        self._url = base_url.rstrip("/") + "/chat/completions"
+        self._headers = {"Authorization": f"Bearer {api_key}"}
+        self._client = client or httpx.AsyncClient(timeout=600)
+
+    async def complete(self, *, model: str, system: str, user: str, max_tokens: int) -> ProviderReply:
+        resp = await self._client.post(self._url, headers=self._headers, json={
+            "model": model, "max_tokens": max_tokens,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        })
+        resp.raise_for_status()
+        body: dict[str, Any] = resp.json()
+        message = body["choices"][0]["message"]
+        usage = body.get("usage") or {}
+        reasoning = message.get("reasoning_content") or None
+        return ProviderReply(
+            text=message.get("content") or "",
+            input_tokens=int(usage.get("prompt_tokens", 0)),
+            output_tokens=int(usage.get("completion_tokens", 0)),
+            reasoning=reasoning,
+            reasoning_kind="raw" if reasoning else "none",
+        )
+
+
+class Tier(BaseModel):
     model: str
+    fallback: str | None = None
+    description: str = ""
+
+
+class Route(BaseModel):
+    model: str = ""
+    tier: str | None = None
     max_tokens: int = Field(gt=0)
+    expected_output_tokens: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _bounded(self) -> Route:
+        if self.expected_output_tokens is not None and self.expected_output_tokens > self.max_tokens:
+            raise ValueError("expected_output_tokens cannot exceed max_tokens")
+        return self
 
 
 class Routing(BaseModel):
+    tiers: dict[str, Tier] = Field(default_factory=dict)
+    families: dict[str, str] = Field(default_factory=dict)
     agents: dict[str, Route]
     retries: dict[str, int] = Field(default_factory=dict)
+    lab: LabSettings = Field(default_factory=LabSettings)
+    escalation: EscalationSettings = Field(default_factory=EscalationSettings)
+    lean_batch: LeanBatchSettings = Field(default_factory=LeanBatchSettings)
+
+    @model_validator(mode="after")
+    def _resolve_tiers(self) -> Routing:
+        for role, route in self.agents.items():
+            if route.tier is None:
+                if not route.model:
+                    raise ValueError(f"agent {role!r} needs a tier or a model")
+                continue
+            if route.tier not in self.tiers:
+                raise ValueError(f"agent {role!r} names unknown tier {route.tier!r}")
+            if route.model and route.model != self.tiers[route.tier].model:
+                raise ValueError(f"agent {role!r}: set the model on tier {route.tier!r}, not on the agent")
+            route.model = self.tiers[route.tier].model
+        if self.escalation.per_epoch and self.tiers and self.escalation.tier not in self.tiers:
+            raise ValueError(f"escalation tier {self.escalation.tier!r} is not a tier")
+        return self
 
     @classmethod
     def load(cls, path: Path = CONFIG_DIR / "models.toml") -> Routing:
@@ -82,6 +161,30 @@ class Routing(BaseModel):
 
     def retry(self, name: str, default: int) -> int:
         return self.retries.get(name, default)
+
+    def family(self, model: str) -> str | None:
+        """Model family for the independence rule; None (unknown) never counts as independent."""
+        return self.families.get(model)
+
+    def tier_of(self, role: str) -> Tier | None:
+        tier = self.agents[role].tier
+        return self.tiers.get(tier) if tier else None
+
+    def fallback(self, role: str) -> str | None:
+        tier = self.tier_of(role)
+        return tier.fallback if tier else None
+
+    def escalation_model(self) -> str | None:
+        tier = self.tiers.get(self.escalation.tier)
+        return tier.model if tier else None
+
+    def models(self) -> set[str]:
+        out = {r.model for r in self.agents.values()}
+        for tier in self.tiers.values():
+            out.add(tier.model)
+            if tier.fallback:
+                out.add(tier.fallback)
+        return out
 
 
 class JSONRepairFailed(RuntimeError):
@@ -110,35 +213,65 @@ class ModelClient:
         self.routing = routing
         self.providers = providers
         self._trace = trace
-        for role, route in routing.agents.items():
-            price = ledger.prices.models.get(route.model)
-            if price is None:
-                raise ValueError(f"agent {role!r} routes to {route.model!r}, which has no price")
+        for model in sorted(routing.models()):
+            if model not in ledger.prices.models:
+                raise ValueError(f"routing names {model!r}, which has no price in config/prices.toml")
 
-    def provider_for(self, role: str) -> tuple[Route, Provider]:
+    def allowed_models(self, role: str) -> set[str]:
+        """The routed model, its tier fallback, and the escalation tier's model."""
         route = self.routing.agents[role]
-        name = self.ledger.prices.models[route.model].provider
+        return {m for m in (route.model, self.routing.fallback(role), self.routing.escalation_model()) if m}
+
+    def provider_for(self, role: str, model: str | None = None) -> tuple[Route, str, Provider]:
+        route = self.routing.agents[role]
+        chosen = model or route.model
+        if chosen not in self.allowed_models(role):
+            raise ValueError(f"agent {role!r} cannot run on {chosen!r}")
+        name = self.ledger.prices.models[chosen].provider
         if name not in self.providers:
             raise RuntimeError(f"provider {name!r} for agent {role!r} is not configured (missing API key)")
-        return route, self.providers[name]
+        return route, chosen, self.providers[name]
 
     def set_trace(self, trace: TraceSink | None) -> None:
         self._trace = trace
 
-    async def complete(self, epoch_id: str, role: str, system: str, user: str, *, attempt: int = 1) -> Completion:
-        route, provider = self.provider_for(role)
+    async def expected_output(self, role: str, model: str) -> int:
+        route = self.routing.agents[role]
+        measured = await self.ledger.median_output(role, model, min_epochs=MEASURED_AFTER_EPOCHS)
+        if measured is not None:
+            return min(measured, route.max_tokens)
+        return route.expected_output_tokens or route.max_tokens
+
+    async def complete(
+        self,
+        epoch_id: str,
+        role: str,
+        system: str,
+        user: str,
+        *,
+        attempt: int = 1,
+        model: str | None = None,
+        epoch_cap: float | None = None,
+    ) -> Completion:
+        route, chosen, provider = self.provider_for(role, model)
+        input_tokens = estimate_tokens(system) + estimate_tokens(user)
         reservation = await self.ledger.reserve(
-            epoch_id, route.model, estimate_tokens(system) + estimate_tokens(user), route.max_tokens
+            epoch_id, chosen, input_tokens, route.max_tokens,
+            expected_output_tokens=await self.expected_output(role, chosen), role=role, epoch_cap=epoch_cap,
         )
         try:
-            reply = await provider.complete(model=route.model, system=system, user=user, max_tokens=route.max_tokens)
+            reply = await provider.complete(model=chosen, system=system, user=user, max_tokens=reservation.max_tokens)
         except BaseException:
-            # The request may have been billed; keep the full reservation as spent.
-            await self.ledger.settle(reservation, estimate_tokens(system) + estimate_tokens(user), route.max_tokens)
+            # The request may have been billed; keep the worst case as spent.
+            await self.ledger.settle(reservation, input_tokens, reservation.max_tokens)
             raise
+        if reply.output_tokens > reservation.max_tokens:
+            log.warning("%s on %s returned %d output tokens over its limit %d", role, chosen,
+                        reply.output_tokens, reservation.max_tokens)
         cost = await self.ledger.settle(reservation, reply.input_tokens, reply.output_tokens)
         completion = Completion(
-            **reply.model_dump(), role=role, model=route.model, provider=provider.name, cost_usd=cost, attempt=attempt
+            **reply.model_dump(), role=role, model=chosen, provider=provider.name, cost_usd=cost, attempt=attempt,
+            max_tokens=reservation.max_tokens,
         )
         if self._trace is not None:
             await self._trace(completion)
@@ -153,13 +286,14 @@ class ModelClient:
         schema: type[T],
         *,
         validate: Callable[[T], None] | None = None,
+        model: str | None = None,
     ) -> T:
         """Call, parse, validate. On a bad reply, retry with the error appended, up to the repair limit."""
         retries = self.routing.retry("json_repair", 2)
         prompt = user
         last_error = ""
         for attempt in range(1, retries + 2):
-            completion = await self.complete(epoch_id, role, system, prompt, attempt=attempt)
+            completion = await self.complete(epoch_id, role, system, prompt, attempt=attempt, model=model)
             try:
                 obj = schema.model_validate(parse_json(completion.text))
                 if validate is not None:
@@ -174,9 +308,11 @@ class ModelClient:
         raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {last_error}")
 
 
-def build_providers(keys: dict[str, str | None]) -> dict[str, Provider]:
-    """Instantiate a provider for every key that is present."""
-    factories: dict[str, Callable[[str], Provider]] = {
-        "anthropic": AnthropicProvider,
-    }
-    return {name: factories[name](key) for name, key in keys.items() if key and name in factories}
+def build_providers(keys: dict[str, str | None], *, modal_base_url: str | None = None) -> dict[str, Provider]:
+    """Instantiate a provider for every key that is present. Modal also needs its endpoint URL."""
+    out: dict[str, Provider] = {}
+    if keys.get("anthropic"):
+        out["anthropic"] = AnthropicProvider(keys["anthropic"])
+    if keys.get("modal") and modal_base_url:
+        out["modal"] = ModalModelProvider(keys["modal"], modal_base_url)
+    return out

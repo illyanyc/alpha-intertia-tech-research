@@ -7,12 +7,14 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from research.chat.graph import ConversationGraph
 from research.chat.models import ID_PATTERN, Conversation, ConversationExport, ConversationSummary, ConversationThread
 from research.chat.room import MAX_EVIDENCE, RoomSpec
 from research.chat.service import ImportResult
+from research.epoch import EpochRecord
+from research.lab.rooms import faculty_room_spec, lab_meeting_spec
 from research.runtime import Runtime
 from research.spend import SpendError
 
@@ -23,6 +25,12 @@ class StopResponse(BaseModel):
 
 class RunningRooms(BaseModel):
     running: list[str]
+
+
+class LabMeetingRequest(BaseModel):
+    topic: str = Field(min_length=3, max_length=4000)
+    context: str = Field(default="", max_length=8000)
+    budget_usd: float = Field(default=0.5, gt=0)
 
 
 def _runtime(request: Request) -> Runtime:
@@ -61,20 +69,42 @@ def chat_router(auth: Sequence[Any]) -> APIRouter:
         return await rt.conversations.graph(ids=ids or None, kind=kind, epoch_id=epoch_id,
                                             limit=min(max(limit, 1), 500))
 
-    @router.post("/rooms")
-    async def start_room(spec: RoomSpec, rt: RuntimeDep) -> Conversation:
-        if spec.epoch_id and not spec.evidence:
-            record = await rt.sink.load(spec.epoch_id) if spec.epoch_id.replace("-", "").isalnum() else None
-            if record is None:
-                raise HTTPException(404, "epoch not found")
-            if record.pack is not None:
-                spec = spec.model_copy(update={"evidence": record.pack.all_hits()[:MAX_EVIDENCE]})
+    async def load_epoch(rt: Runtime, epoch_id: str) -> EpochRecord:
+        record = await rt.sink.load(epoch_id) if epoch_id.replace("-", "").isalnum() else None
+        if record is None:
+            raise HTTPException(404, "epoch not found")
+        return record
+
+    async def start(rt: Runtime, spec: RoomSpec) -> Conversation:
         try:
             return await rt.rooms.start(spec)
         except SpendError as exc:
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/rooms")
+    async def start_room(spec: RoomSpec, rt: RuntimeDep) -> Conversation:
+        if spec.epoch_id and not spec.evidence:
+            record = await load_epoch(rt, spec.epoch_id)
+            if record.pack is not None:
+                spec = spec.model_copy(update={"evidence": record.pack.all_hits()[:MAX_EVIDENCE]})
+        return await start(rt, spec)
+
+    @router.post("/rooms/faculty/{epoch_id}")
+    async def start_faculty_room(epoch_id: str, rt: RuntimeDep) -> Conversation:
+        """The faculty chair and the independent reader discuss a finished epoch. The room is a record;
+        the verdict comes from the reviewer process and the runner checks."""
+        record = await load_epoch(rt, epoch_id)
+        spec = faculty_room_spec(record, budget_usd=rt.models.routing.lab.faculty_hold_usd)
+        if record.pack is not None:
+            spec = spec.model_copy(update={"evidence": record.pack.all_hits()[:MAX_EVIDENCE]})
+        return await start(rt, spec)
+
+    @router.post("/rooms/lab-meeting")
+    async def start_lab_meeting(req: LabMeetingRequest, rt: RuntimeDep) -> Conversation:
+        """PI, researcher, and both validators on one topic, moderated by the cheap digest role."""
+        return await start(rt, lab_meeting_spec(req.topic, budget_usd=req.budget_usd, context=req.context))
 
     @router.get("/rooms/running")
     async def running_rooms(rt: RuntimeDep) -> RunningRooms:

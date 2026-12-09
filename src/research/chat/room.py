@@ -11,9 +11,10 @@ error; or a stop from the dashboard.
 
 Spend: every call goes through the shared ``SpendLedger`` under the ledger key ``room-{id}``, so
 the epoch cap applies per room and the day and month caps apply across rooms and epochs. The room
-budget is clamped to the epoch cap and checked before each call with the same reservation formula,
-so a room stops before a call that could overshoot it. Rooms use their own trace-free
-``ModelClient`` so a room running beside an epoch never lands in that epoch's trace.
+budget is clamped to the epoch cap and passed to the ledger as this key's cap, so each call's
+``max_tokens`` is clamped to fit it; a room stops before a call whose expected cost would not
+fit. Rooms use their own trace-free ``ModelClient`` so a room running beside an epoch never lands
+in that epoch's trace.
 """
 
 from __future__ import annotations
@@ -48,7 +49,12 @@ ROLE_PERSONAS: dict[str, str] = {
     "lean": "You are the Lean prover. You judge whether a stated claim is provable as written.",
     "modeling": "You are the modeling agent. You ask what can be computed from stated inputs and with which library.",
     "engineering": "You are the engineering agent. You ask what could be built at the stated scale, and refuse more.",
-    "review": "You are the reviewer. You check the discussion against the rules and name what fails.",
+    "review": "You are the faculty chair. You check the discussion against the rules and name what fails.",
+    "pi": "You are the PI. You decide what the lab works on next and whether a line continues or stops.",
+    "validator_card": "You are Validator A. You referee the mechanism card against the evidence.",
+    "validator_work": "You are Validator B. You referee the notebook and the product path against the checks.",
+    "faculty_reader": "You are the independent faculty reader. You author nothing and question every approval.",
+    "chat_digest": "You are an undergraduate. You summarize what was said, briefly, without adding claims.",
 }
 
 ROOM_RULES = """You are {name}, one participant in a group discussion between research agents.
@@ -218,12 +224,14 @@ class RoomRunner:
         prompt = user
         retries = self.models.routing.retry("json_repair", 2)
         last_error = ""
+        expected = await self.models.expected_output(role, route.model)
         for attempt in range(1, retries + 2):
             reserve = self.models.ledger.prices.cost(
-                route.model, estimate_tokens(system) + estimate_tokens(prompt), route.max_tokens)
+                route.model, estimate_tokens(system) + estimate_tokens(prompt), expected)
             if spent + used.cost_usd + reserve > budget + 1e-12:
                 raise RoomStopped(f"budget: room ${budget:.2f} would be exceeded")
-            completion: Completion = await self.models.complete(ledger_key, role, system, prompt, attempt=attempt)
+            completion: Completion = await self.models.complete(ledger_key, role, system, prompt, attempt=attempt,
+                                                                epoch_cap=budget)
             used.input_tokens += completion.input_tokens
             used.output_tokens += completion.output_tokens
             used.cost_usd += completion.cost_usd

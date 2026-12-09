@@ -1,0 +1,134 @@
+"""Lab agent calls: the PI's agenda and decision, and the two validators.
+
+Validators referee one artifact each, blind to the author's trace: they see the artifact, the
+EvidencePack, and the runner checks, and every objection must point at a card step, a hit id,
+``notebook``, or ``path``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from pydantic import BaseModel
+
+from research.agents.base import AgentDeps
+from research.checks import CheckResult
+from research.models import (
+    Agenda,
+    Artifact,
+    EpochDecision,
+    EvidencePack,
+    MechanismCard,
+    ModelRun,
+    ProductPath,
+    RefereeReply,
+    RefereeReport,
+)
+
+AGENDA_TASK = "This is the Agenda call. Return JSON matching Agenda."
+DECISION_TASK = "This is the Decision call. Return JSON matching EpochDecision.\n\n"
+_STEP = re.compile(r"^step:(\d+)$")
+
+
+def check_agenda(agenda: Agenda, corpus: str, phenomenon: str) -> None:
+    if agenda.corpus != corpus or agenda.phenomenon != phenomenon:
+        raise ValueError("agenda corpus and phenomenon must match the queued epoch verbatim")
+
+
+async def run_agenda(deps: AgentDeps, corpus: str, phenomenon: str) -> Agenda:
+    ctx = await deps.context(corpus, phenomenon, task=AGENDA_TASK)
+    return await deps.call_json("pi", ctx, Agenda, validate=lambda a: check_agenda(a, corpus, phenomenon))
+
+
+def objection_targets(artifact: Artifact, pack: EvidencePack, card: MechanismCard) -> tuple[set[str], int]:
+    """Allowed non-step targets, and the number of card steps."""
+    extra = {"notebook", "path"} if artifact == "work" else set()
+    return pack.hit_ids() | extra, len(card.steps)
+
+
+def check_reply(reply: RefereeReply, targets: set[str], steps: int) -> None:
+    bad = []
+    for o in reply.objections:
+        m = _STEP.match(o.target)
+        if (m and int(m.group(1)) >= steps) or (not m and o.target not in targets):
+            bad.append(o.target)
+    if bad:
+        raise ValueError(f"objection targets must be step:N (N < {steps}), a hit id, notebook, or path: {bad[:5]}")
+
+
+def _gate_lines(checks: list[CheckResult]) -> str:
+    return "\n".join(c.line() for c in checks) or "(no runner checks yet)"
+
+
+async def run_referee(
+    deps: AgentDeps,
+    role: str,
+    artifact: Artifact,
+    *,
+    card: MechanismCard,
+    pack: EvidencePack,
+    checks: list[CheckResult],
+    author_model: str,
+    model_run: ModelRun | None = None,
+    path: ProductPath | None = None,
+    round_: int = 1,
+) -> RefereeReport:
+    shown: dict[str, BaseModel | None] = {"card": card} if artifact == "card" else \
+        {"card": card, "model_run": model_run, "product_path": path}
+    body = json.dumps({k: v.model_dump(mode="json") if v else None for k, v in shown.items()}, indent=1)
+    task = (f"Artifact under review: {artifact}.\n{body}\n\nRunner checks:\n{_gate_lines(checks)}\n\n"
+            "Return only JSON matching RefereeReply.")
+    ctx = await deps.context(pack.corpus, pack.phenomenon, scratch=pack, task=task)
+    targets, steps = objection_targets(artifact, pack, card)
+    reply = await deps.call_json(role, ctx, RefereeReply, validate=lambda r: check_reply(r, targets, steps),
+                                 prompt="validator")
+    routing = deps.models.routing
+    model = routing.agents[role].model
+    return RefereeReport(**reply.model_dump(), artifact=artifact, referee=role, model=model,
+                         family=routing.family(model), author_model=author_model,
+                         author_family=routing.family(author_model), round=round_)
+
+
+def latest_reports(referees: list[RefereeReport]) -> list[RefereeReport]:
+    """The last round per artifact; earlier rounds were answered by a revision."""
+    last: dict[str, RefereeReport] = {}
+    for r in referees:
+        if r.artifact not in last or r.round >= last[r.artifact].round:
+            last[r.artifact] = r
+    return list(last.values())
+
+
+def revision_task(agenda: Agenda | None, report: RefereeReport) -> str:
+    lines = "\n".join(f"- {o.target}: {o.text}" for o in report.objections)
+    question = f"PI question: {agenda.question}\n\n" if agenda else ""
+    return (f"{question}A referee returned {report.verdict} on your card. Revise once, answering each "
+            f"objection from the evidence, or refuse if it cannot be answered:\n{lines}")
+
+
+async def run_decision(
+    deps: AgentDeps,
+    *,
+    agenda: Agenda | None,
+    card: MechanismCard | None,
+    referees: list[RefereeReport],
+    checks: list[CheckResult],
+    model_run: ModelRun | None,
+    corpus: str,
+    phenomenon: str,
+) -> EpochDecision:
+    summary = {
+        "agenda": agenda.model_dump(mode="json") if agenda else None,
+        "card": card.model_dump(mode="json") if card else None,
+        "referees": [r.model_dump(mode="json", exclude={"author_model"}) for r in referees],
+        "model_run": model_run.model_dump(mode="json") if model_run else None,
+        "checks": [c.line() for c in checks],
+    }
+    ctx = await deps.context(corpus, phenomenon, task=DECISION_TASK + json.dumps(summary, indent=1))
+
+    def validate(d: EpochDecision) -> None:
+        blocked = any(not c.passed for c in checks) or any(r.verdict == "reject" for r in referees)
+        if d.decision == "ship-candidate" and blocked:
+            raise ValueError("a failed runner check or a referee reject rules out ship-candidate")
+
+    return await deps.call_json("pi", ctx, EpochDecision, validate=validate)

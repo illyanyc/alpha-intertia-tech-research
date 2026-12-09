@@ -69,10 +69,10 @@ def test_shipped_routing_has_prices():
         assert route.model in table.models, role
 
 
-def test_routing_is_anthropic_only_for_now():
+def test_routing_uses_only_anthropic_and_modal():
     routing = Routing.load()
     table = PriceTable.load()
-    assert {table.models[r.model].provider for r in routing.agents.values()} == {"anthropic"}
+    assert {table.models[m].provider for m in routing.models()} == {"anthropic", "modal"}
 
 
 def test_build_providers_ignores_missing_keys_and_unknown_providers():
