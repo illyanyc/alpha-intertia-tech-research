@@ -231,16 +231,16 @@ The service calls it for every search (query vector for the ANN half of hybrid s
 Without it, search falls back to BM25 only and ingest cannot run.
 
 It runs on Modal (`deploy/modal/embedder_app.py`) in the `alphainertia` workspace: CPU only
-(2 cores, 4 GiB), scales to zero after 2 idle minutes, at most 2 containers, weights baked into the image.
+(4 physical cores, 4 GiB), scales to zero after 2 idle minutes, at most 2 containers, weights baked into the image.
 Every `/embed` call needs `Authorization: Bearer $EMBEDDER_TOKEN`; the token is in the Modal Secret
 `research-embedder` and in `service.env`.
 
     modal secret create research-embedder --from-dotenv <file with EMBEDDER_TOKEN=...>   # rotate: --force
     modal deploy deploy/modal/embedder_app.py
 
-Cost at Modal's list price ($0.0000131 per core-second, $0.00000222 per GiB-second) is about $0.13 per
+Cost at Modal's list price ($0.0000131 per core-second, $0.00000222 per GiB-second) is about $0.20 per
 awake hour. At 3 epochs a day, each waking it for about 5 minutes including the idle window, that is
-about 7.5 hours a month, roughly $1/month, plus a one-off few cents per seed ingest. The Starter plan's
+about 7.5 hours a month, roughly $1.50/month, plus a one-off few cents per seed ingest. The Starter plan's
 $30/month credit covers it. A cold start adds about 10 to 20 seconds to the first query of an epoch.
 
 ## 6. GitHub

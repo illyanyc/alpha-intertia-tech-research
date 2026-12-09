@@ -10,8 +10,9 @@ Models: nomic-ai/nomic-embed-text-v1.5 (``search_query:`` / ``search_document:``
 layer norm, L2 normalize) and nomic-ai/nomic-embed-vision-v1.5 (CLS token, L2 normalize). Both share one
 768-d space, so a text query can hit a figure or frame. Weights are baked into the image at build time.
 
-CPU only, scales to zero. Every /embed call needs ``Authorization: Bearer <EMBEDDER_TOKEN>``; the token
-lives in the Modal Secret ``research-embedder`` and in the service's env file, nowhere else.
+CPU only (4 physical cores), scales to zero. Every /embed call needs
+``Authorization: Bearer <EMBEDDER_TOKEN>``; the token lives in the Modal Secret ``research-embedder``
+and in the service's env file, nowhere else.
 
     modal secret create research-embedder --from-dotenv <file with EMBEDDER_TOKEN=...>
     modal deploy deploy/modal/embedder_app.py
@@ -54,7 +55,7 @@ image = (
 
 @app.cls(
     image=image,
-    cpu=2.0,
+    cpu=4.0,
     memory=4096,
     min_containers=0,
     max_containers=2,
@@ -68,7 +69,7 @@ class Embedder:
         import torch  # noqa: PLC0415 - exists only inside the Modal image
         from transformers import AutoImageProcessor, AutoModel, AutoTokenizer  # noqa: PLC0415
 
-        torch.set_num_threads(4)
+        torch.set_num_threads(8)
         self.torch = torch
         self.tokenizer = AutoTokenizer.from_pretrained(TEXT_MODEL)
         self.text_model = AutoModel.from_pretrained(TEXT_MODEL, trust_remote_code=True).eval()

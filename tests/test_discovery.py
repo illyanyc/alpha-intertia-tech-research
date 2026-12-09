@@ -31,7 +31,7 @@ from research.discovery.sources import (
     parse_unpaywall,
 )
 from research.discovery.tool import TOOL_NAME, run_tool, tool_spec
-from research.embedder import HttpEmbedder
+from research.embedder import DOCUMENT_BATCH, HttpEmbedder
 from research.models import VECTOR_DIM, AddItemsRequest, ItemRow
 from research.runtime import build_runtime
 from research.store import Store
@@ -269,7 +269,8 @@ async def test_http_embedder_batches_documents():
     emb = HttpEmbedder("http://embedder", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     vectors = await emb.embed_documents([f"t{i}" for i in range(130)])
     assert len(vectors) == 130 and len(vectors[0]) == VECTOR_DIM
-    assert [len(b["texts"]) for b in seen] == [64, 64, 2] and {b["kind"] for b in seen} == {"document"}
+    sizes = [len(b["texts"]) for b in seen]
+    assert sum(sizes) == 130 and max(sizes) == DOCUMENT_BATCH and {b["kind"] for b in seen} == {"document"}
 
 
 # --------------------------------------------------------------------------- the pipeline

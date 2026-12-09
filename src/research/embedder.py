@@ -14,7 +14,7 @@ import httpx
 from research.config import Settings
 from research.models import VECTOR_DIM
 
-DOCUMENT_BATCH = 64  # the embedder's request limit
+DOCUMENT_BATCH = 16  # well under the embedder's 64-text limit, so one request stays short
 DOCUMENT_TIMEOUT_S = 300.0
 QUERY_TIMEOUT_S = 60.0  # covers a Modal cold start (container boot + model load)
 
@@ -42,7 +42,8 @@ class HttpEmbedder:
     ):
         self._url = base_url.rstrip("/") + "/embed"
         headers = {"Authorization": f"Bearer {token}"} if token else {}
-        self._client = client or httpx.AsyncClient(timeout=timeout, headers=headers)
+        # Modal answers a request that runs past 150 s with a 303 to a same-host result URL; follow it.
+        self._client = client or httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=True)
         if client is not None and token:
             self._client.headers.update(headers)
 

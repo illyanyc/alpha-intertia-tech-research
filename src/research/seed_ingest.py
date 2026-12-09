@@ -33,7 +33,7 @@ from pydantic import BaseModel
 from pypdf import PdfReader
 
 from research.config import Settings
-from research.embedder import DocumentEmbedder
+from research.embedder import DocumentEmbedder, EmbedderError
 from research.epoch_configs import EpochConfig, Source, load_config
 from research.models import AddItemsRequest, Corpus, ItemRow
 from research.runtime import build_embedder, build_store
@@ -196,7 +196,10 @@ async def ingest_source(http: Fetcher, embedder: DocumentEmbedder, store: Store,
     chunks = [(p.page, c) for p in doc.pages for c in chunk_words(p.text)]
     if not chunks:
         return SourceReport(key=src.key, ok=False, detail="gap: fetched but no extractable text")
-    vectors = await embedder.embed_documents([c for _, c in chunks])
+    try:
+        vectors = await embedder.embed_documents([c for _, c in chunks])
+    except (EmbedderError, httpx.HTTPError) as exc:
+        return SourceReport(key=src.key, ok=False, detail=f"gap: embedding failed: {type(exc).__name__}: {exc}"[:300])
     rows = rows_for(src, doc, vectors, chunks)
     await store.upsert(AddItemsRequest(corpus=corpus, source_key=src.key, shelf=src.shelf, rows=rows))
     return SourceReport(key=src.key, ok=True, rows=len(rows), modality=doc.modality,

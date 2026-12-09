@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from fakes import FakeTurbopuffer, unit
-from research.embedder import HttpEmbedder
+from research.embedder import EmbedderError, HttpEmbedder
 from research.epoch_configs import EpochConfig, Source
 from research.models import VECTOR_DIM
 from research.seed_ingest import chunk_words, html_text, ingest_config, openalex_abstract
@@ -87,10 +87,35 @@ async def test_http_embedder_sends_bearer_and_batches_documents():
     assert len(await emb.embed_query("q")) == VECTOR_DIM
     assert len(await emb.embed_documents(["d"] * 130)) == 130
     assert seen[0] == ("Bearer tok-for-test", "query", 1)
-    assert [n for _, _, n in seen[1:]] == [64, 64, 2]
+    assert [n for _, _, n in seen[1:]] == [16] * 8 + [2]
 
 
 async def test_http_embedder_rejects_bad_shape():
     client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"vectors": [[0.0]]})))
     with pytest.raises(Exception, match="unexpected shape"):
         await HttpEmbedder("https://e.example", client=client).embed_query("q")
+
+
+async def test_embedder_failure_on_one_source_is_a_gap_not_an_abort():
+    class Broken:
+        async def embed_documents(self, texts):
+            raise EmbedderError("embedder returned HTTP 503")
+
+    cfg = EpochConfig(name="cfg-test", corpus="energy-grid", title="t", phenomenon="ppp",
+                      sources=[Source(key="page", shelf="s", url="https://example.org/p")])
+    http = FakeHttp({"https://example.org/p": httpx.Response(200, html="<p>" + "word " * 50)})
+    reports = await ingest_config(cfg, http, Broken(), Store(FakeTurbopuffer()))
+    assert not reports[0].ok and "embedding failed" in reports[0].detail
+
+
+async def test_http_embedder_follows_modal_303():
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(303, headers={"location": "https://e.example/result?id=1"})
+        assert request.headers.get("authorization") == "Bearer t-test"
+        return httpx.Response(200, json={"vectors": [[0.0] * VECTOR_DIM]})
+
+    emb = HttpEmbedder("https://e.example", token="t-test")
+    emb._client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True,
+                                    headers={"Authorization": "Bearer t-test"})
+    assert len(await emb.embed_query("q")) == VECTOR_DIM
