@@ -44,15 +44,15 @@ class AgentDeps:
             return {"refused": "discovery is not configured in this process"}
         return await run_tool(self.discovery, arguments, agent=role, epoch_id=self.epoch_id)
 
-    async def _fits(self, role: str) -> Callable[[str], bool]:
-        """A prompt fits if its reservation fits what is left of the epoch cap."""
+    async def _fits(self, role: str, model: str) -> Callable[[str], bool]:
+        """A prompt fits if its reservation (input plus expected output) fits what is left of the epoch cap."""
         budget = await self.models.ledger.budget(self.epoch_id)
         left = budget.epoch_usd_cap - budget.epoch_usd_spent - budget.epoch_usd_reserved
-        route = self.models.routing.agents[role]
+        expected = await self.models.expected_output(role, model)
         prices = self.models.ledger.prices
 
         def fits(prompt: str) -> bool:
-            return prices.cost(route.model, estimate_tokens(prompt), route.max_tokens) <= left
+            return prices.cost(model, estimate_tokens(prompt), expected) <= left
 
         return fits
 
@@ -63,6 +63,12 @@ class AgentDeps:
         schema: type[T],
         *,
         validate: Callable[[T], None] | None = None,
+        prompt: str | None = None,
+        model: str | None = None,
     ) -> T:
-        system, user = messages_within(role, ctx, await self._fits(role), self.prompts)
-        return await self.models.complete_json(self.epoch_id, role, system, user, schema, validate=validate)
+        """``prompt`` picks the template when several roles share one; ``model`` must be the role's
+        tier fallback or the escalation model (the client enforces it)."""
+        chosen = model or self.models.routing.agents[role].model
+        system, user = messages_within(prompt or role, ctx, await self._fits(role, chosen), self.prompts)
+        return await self.models.complete_json(self.epoch_id, role, system, user, schema, validate=validate,
+                                               model=model)

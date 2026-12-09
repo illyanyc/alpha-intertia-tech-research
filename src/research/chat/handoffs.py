@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from research.chat.models import Conversation, Message, new_id
 from research.chat.service import ConversationService
-from research.models import EvidencePack, MechanismCard, ModelRun, ProductPath
+from research.models import Agenda, EpochDecision, EvidencePack, MechanismCard, ModelRun, ProductPath, RefereeReport
 
 log = logging.getLogger("research.chat.handoffs")
 
@@ -49,6 +49,13 @@ def describe(obj: BaseModel | str) -> str:
             return f"ModelRun: {'matched' if obj.matched else 'not matched'}; library {obj.library or '-'}."
         case ProductPath():
             return f"ProductPath: {'refused' if obj.refused else obj.artifact}"
+        case Agenda():
+            return f"Agenda: {obj.question}"
+        case RefereeReport():
+            return (f"RefereeReport on the {obj.artifact} (round {obj.round}): {obj.verdict}, "
+                    f"{len(obj.objections)} objections. {obj.summary}").strip()
+        case EpochDecision():
+            return f"EpochDecision: {obj.decision}. {obj.rationale}"
         case _:
             return type(obj).__name__
 

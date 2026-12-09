@@ -26,7 +26,10 @@ from research.models import Budget, EvidencePack, Hit, Lesson
 MAX_HITS = 12
 MAX_LESSONS = 5
 MAX_FAILURES = 3
-AGENTS = ("research", "solver", "formalizer", "lean", "modeling", "engineering", "review")
+WORKER_AGENTS = ("research", "solver", "formalizer", "lean", "modeling", "engineering", "review")
+# Lab prompts (PI, referees, faculty reader) are part of the audit, so the reviewer cannot edit them.
+LAB_PROMPTS = ("pi", "validator", "faculty")
+AGENTS = WORKER_AGENTS + LAB_PROMPTS
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
 
 

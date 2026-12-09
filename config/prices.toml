@@ -1,6 +1,9 @@
 # USD per million tokens, standard tier. Only Illya edits this file.
-# Anthropic only (Gemini and OpenAI dropped 2026-12-09). Checked 2026-12-09 against
-#   https://docs.claude.com/en/docs/about-claude/pricing
+# Anthropic and open models on Modal's per-token Model APIs; no Gemini or OpenAI (dropped 2026-12-09).
+# Anthropic rows checked 2026-12-09 against https://docs.claude.com/en/docs/about-claude/pricing.
+# Modal rows are the Model API list prices and model ids, checked 2026-12-09 against
+# https://modal.com/pricing and each model's page in https://modal.com/library. Modal Model API tokens
+# are billed from the first request; the Starter plan's included credit does not cover them.
 # Not modeled: prompt caching discounts (reservations stay conservative), the 1.1x US-only
 # inference multiplier (not used), and Claude Haiku 5.5's over-100k-token rate ($0.50 / $2.50).
 # Prompts are trimmed far below 100k tokens.
@@ -26,3 +29,18 @@ output = 10.00
 provider = "anthropic"
 input = 0.10
 output = 0.50
+
+[models."moonshotai/Kimi-K3.1-Pro"]
+provider = "modal"
+input = 2.00
+output = 10.00
+
+[models."deepseek-ai/DeepSeek-V4.1-Flash-1017"]
+provider = "modal"
+input = 0.25
+output = 1.00
+
+[models."zai-org/GLM-5.3"]
+provider = "modal"
+input = 1.40
+output = 4.40

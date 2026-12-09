@@ -21,6 +21,7 @@ from pathlib import Path
 from research.agents.base import AgentDeps
 from research.agents.lean import FORBIDDEN, run_prover
 from research.agents.modeling import blind_task, run_modeling
+from research.lab.escalation import notebook_models
 from research.models import LeanResult, MechanismCard, ModelRun
 from research.sandbox import JobResult, JobSpec, NotebookRun, SandboxClient, notebook_json
 
@@ -141,7 +142,8 @@ class SandboxGates:
         self.lean_timeout_s = lean_timeout_s
         self.notebook_timeout_s = notebook_timeout_s
 
-    async def lean(self, deps: AgentDeps, card: MechanismCard) -> tuple[MechanismCard, LeanResult]:
+    async def lean(self, deps: AgentDeps, card: MechanismCard,
+                   model: str | None = None) -> tuple[MechanismCard, LeanResult]:
         attempts = deps.models.routing.retry("lean_attempts", 2)
         claims = list(card.math_claims)
         files: list[str] = []
@@ -155,7 +157,7 @@ class SandboxGates:
             name = theorem_name(statement)
             ok, feedback = False, None
             for _ in range(attempts):
-                proof = await run_prover(deps, statement, feedback)
+                proof = await run_prover(deps, statement, feedback, model=model)
                 text = build_lean_file(statement, proof)
                 reason = static_lean_check(text, statement)
                 if reason is None:
@@ -179,11 +181,11 @@ class SandboxGates:
                             matched=False, log_excerpt="no predictions to model")
         task = blind_task(card)
         inputs = {p.name: p.value for p in card.inputs}
-        attempts = deps.models.routing.retry("notebook_attempts", 2)
         feedback: str | None = None
         library, nb, observed, log = "", "", {}, ""
-        for _ in range(attempts):
-            draft = await run_modeling(deps, task, feedback)
+        # A crash retries on the routed model, then moves to the tier fallback; a mismatch returns.
+        for model in notebook_models(deps.models.routing):
+            draft = await run_modeling(deps, task, feedback, model=model)
             library, nb = draft.library, notebook_json(draft.cells)
             if literals := predicted_literals("\n".join(draft.cells), predicted):
                 log = f"rejected: notebook contains predicted literals {literals[:3]}"

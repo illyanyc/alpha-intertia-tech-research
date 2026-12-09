@@ -91,4 +91,4 @@ def test_shipped_configs_are_confirmed_and_conservative():
     c = Caps.load()
     assert table.confirmed and c.confirmed
     assert c.day_usd <= 10 and c.month_usd <= 150 and c.epochs_per_day <= 3 and c.epoch_usd <= c.day_usd
-    assert {m.provider for m in table.models.values()} == {"anthropic"}
+    assert {m.provider for m in table.models.values()} == {"anthropic", "modal"}

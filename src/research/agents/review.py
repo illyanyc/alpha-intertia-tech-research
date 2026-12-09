@@ -14,10 +14,10 @@ from typing import Protocol
 from research.epoch import EpochRecord
 from research.models import ReviewProposal
 from research.models_client import parse_json
-from research.prompting import AGENTS, PromptLibrary
+from research.prompting import WORKER_AGENTS, PromptLibrary
 from research.redact import redact
 
-EDITABLE_PROMPTS = frozenset(f"{a}.md" for a in AGENTS)
+EDITABLE_PROMPTS = frozenset(f"{a}.md" for a in WORKER_AGENTS)
 
 
 class ReviewModel(Protocol):

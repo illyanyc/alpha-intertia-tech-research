@@ -85,10 +85,11 @@ def build_pack(corpus: Corpus, phenomenon: str, hits: list[Hit], labels: Researc
     )
 
 
-async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str) -> EvidencePack:
+async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, model: str | None = None) -> EvidencePack:
+    """``model`` reruns the whole search on the undergrad tier's fallback (quote-match failure)."""
     max_queries = deps.models.routing.retry("research_queries", 3)
     plan_ctx = await deps.context(corpus, phenomenon, task=PLAN_TASK.format(n=max_queries))
-    plan = await deps.call_json("research", plan_ctx, ResearchQueries)
+    plan = await deps.call_json("research", plan_ctx, ResearchQueries, model=model)
     queries = [q.strip() for q in plan.queries if q.strip()][:max_queries] or [phenomenon[:500]]
 
     hits = await gather_hits(deps, corpus, queries)
@@ -104,5 +105,5 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str) -> Evid
             raise ValueError(f"ids not in the store results: {unknown[:5]}")
 
     label_ctx = await deps.context(corpus, phenomenon, task=LABEL_TASK + listing)
-    labels = await deps.call_json("research", label_ctx, ResearchLabels, validate=validate)
+    labels = await deps.call_json("research", label_ctx, ResearchLabels, validate=validate, model=model)
     return build_pack(corpus, phenomenon, hits, labels)

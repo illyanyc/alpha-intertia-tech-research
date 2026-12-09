@@ -20,11 +20,25 @@ SECRET_ENV_VARS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "MODAL_TOKEN_ID",
     "MODAL_TOKEN_SECRET",
+    "MODAL_PROXY_TOKEN_ID",
+    "MODAL_PROXY_TOKEN_SECRET",
+    "LEANSTRAL_URL",
     "OPENALEX_API_KEY",
     "S2_API_KEY",
     "CORE_API_KEY",
     "CHAT_DB_URL",
 )
+
+
+def parse_model_urls(value: str) -> dict[str, str]:
+    """``model=url,model=url`` (``MODAL_MODEL_API_URLS``): each Modal Model API has its own service URL."""
+    out: dict[str, str] = {}
+    for item in filter(None, (part.strip() for part in value.split(","))):
+        model, sep, url = item.partition("=")
+        if not sep or not model.strip() or not url.strip().startswith("https://"):
+            raise ValueError(f"MODAL_MODEL_API_URLS entry must be model=https://...: {item!r}")
+        out[model.strip()] = url.strip()
+    return out
 
 
 def _take(name: str, *, pop: bool) -> str | None:
@@ -40,8 +54,13 @@ class Settings(BaseModel):
     reviewer_token: SecretStr | None = None
     developer_token: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
-    modal_token_id: SecretStr | None = None  # optional; for Modal-hosted models later
+    modal_token_id: SecretStr | None = None  # account token (`modal token new`): deploys only, not needed here
     modal_token_secret: SecretStr | None = None
+    # Modal Proxy Token (wk-/ws-): the only credential Model APIs accept, also used for Leanstral.
+    modal_proxy_token_id: SecretStr | None = None
+    modal_proxy_token_secret: SecretStr | None = None
+    modal_model_api_urls: dict[str, str] = {}  # model id -> that Model API's service URL
+    leanstral_url: SecretStr | None = None  # the deployed Leanstral batch endpoint, when there is one
     openalex_api_key: SecretStr | None = None
     s2_api_key: SecretStr | None = None
     core_api_key: SecretStr | None = None
@@ -72,6 +91,10 @@ class Settings(BaseModel):
             anthropic_api_key=secret("ANTHROPIC_API_KEY"),
             modal_token_id=secret("MODAL_TOKEN_ID"),
             modal_token_secret=secret("MODAL_TOKEN_SECRET"),
+            modal_proxy_token_id=secret("MODAL_PROXY_TOKEN_ID"),
+            modal_proxy_token_secret=secret("MODAL_PROXY_TOKEN_SECRET"),
+            modal_model_api_urls=parse_model_urls(os.environ.get("MODAL_MODEL_API_URLS", "")),
+            leanstral_url=secret("LEANSTRAL_URL"),
             openalex_api_key=secret("OPENALEX_API_KEY"),
             s2_api_key=secret("S2_API_KEY"),
             core_api_key=secret("CORE_API_KEY"),
@@ -90,7 +113,10 @@ class Settings(BaseModel):
         def val(s: SecretStr | None) -> str | None:
             return s.get_secret_value() if s else None
 
-        return {"anthropic": val(self.anthropic_api_key)}
+        proxy = None
+        if self.modal_proxy_token_id and self.modal_proxy_token_secret:
+            proxy = f"{val(self.modal_proxy_token_id)}.{val(self.modal_proxy_token_secret)}"
+        return {"anthropic": val(self.anthropic_api_key), "modal": proxy}
 
     def discovery_keys(self) -> dict[str, str | None]:
         def val(s: SecretStr | None) -> str | None:

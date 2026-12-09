@@ -1,8 +1,10 @@
 import logging
 import os
 
+import pytest
+
 from research import redact
-from research.config import Settings
+from research.config import Settings, parse_model_urls
 
 
 def test_secrets_are_popped_from_environment(monkeypatch):
@@ -44,4 +46,25 @@ def test_modal_tokens_are_optional_secrets(monkeypatch):
     s = Settings.from_env()
     assert "MODAL_TOKEN_SECRET" not in os.environ
     assert fake in s.secret_values()
-    assert set(s.provider_keys()) == {"anthropic"}
+    assert s.provider_keys() == {"anthropic": None, "modal": None}  # workspace tokens are not model keys
+
+
+def test_modal_proxy_token_is_a_popped_secret_and_urls_are_per_model(monkeypatch):
+    fake_id, fake_secret = "wk-" + "placeholder" * 2, "ws-" + "placeholder" * 2
+    monkeypatch.setenv("MODAL_PROXY_TOKEN_ID", fake_id)
+    monkeypatch.setenv("MODAL_PROXY_TOKEN_SECRET", fake_secret)
+    monkeypatch.setenv("MODAL_MODEL_API_URLS",
+                       "moonshotai/Kimi-K3.1-Pro=https://kimi.example.invalid, zai-org/GLM-5.3=https://glm.example.invalid")
+    s = Settings.from_env()
+    assert "MODAL_PROXY_TOKEN_SECRET" not in os.environ and "MODAL_PROXY_TOKEN_ID" not in os.environ
+    assert s.provider_keys()["modal"] == f"{fake_id}.{fake_secret}" and fake_secret in s.secret_values()
+    assert s.modal_model_api_urls == {"moonshotai/Kimi-K3.1-Pro": "https://kimi.example.invalid",
+                                      "zai-org/GLM-5.3": "https://glm.example.invalid"}
+
+
+def test_bad_model_url_list_is_refused():
+    with pytest.raises(ValueError):
+        parse_model_urls("moonshotai/Kimi-K3.1-Pro")
+    with pytest.raises(ValueError):
+        parse_model_urls("m=http://plain.invalid")
+    assert parse_model_urls("") == {}

@@ -15,6 +15,8 @@ from research.discovery import DiscoveryService, build_discovery
 from research.embedder import HttpEmbedder, embedder_from_settings
 from research.epoch import EpochRunner, Gates, LocalRecordSink, UnconfiguredGates
 from research.gates import SandboxGates
+from research.lab.escalation import check_lab_routing
+from research.lab.lean_batch import LeanBatchQueue
 from research.memory import VectorMemory
 from research.models_client import ModelClient, Provider, Routing, build_providers
 from research.prompting import PromptLibrary
@@ -89,8 +91,12 @@ async def build_runtime(
     store = store or build_store(settings)
     ledger = await SpendLedger(prices or PriceTable.load(), caps or Caps.load(),
                                settings.state_dir / "spend.sqlite").open()
-    models = ModelClient(ledger, routing or Routing.load(),
-                         providers if providers is not None else build_providers(settings.provider_keys()))
+    routing = routing or Routing.load()
+    if routing.lab.enabled and (problems := check_lab_routing(routing)):
+        raise RuntimeError("config/models.toml breaks the lab rules: " + "; ".join(problems))
+    models = ModelClient(ledger, routing,
+                         providers if providers is not None else build_providers(settings.provider_keys(),
+                                                                         modal_urls=settings.modal_model_api_urls))
     prompts = PromptLibrary()
     sink = LocalRecordSink(settings.state_dir)
     sandbox_mode = "injected"
@@ -104,7 +110,8 @@ async def build_runtime(
     rooms = RoomManager(RoomRunner(ModelClient(ledger, models.routing, models.providers), prompts, conversations))
     runner = EpochRunner(store=store, models=models, prompts=prompts, sink=sink,
                          scratch_root=settings.state_dir / "scratch", repo_dir=settings.repo_dir,
-                         gates=gates, memory=VectorMemory(store), discovery=discovery, conversations=conversations)
+                         gates=gates, memory=VectorMemory(store), discovery=discovery, conversations=conversations,
+                         lean_queue=LeanBatchQueue(settings.state_dir / "lean-batch"))
     return Runtime(settings=settings, store=store, ledger=ledger, models=models, prompts=prompts, sink=sink,
                    runner=runner, sandbox_mode=sandbox_mode, conversations=conversations, rooms=rooms,
                    discovery=discovery)

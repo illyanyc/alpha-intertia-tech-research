@@ -68,7 +68,8 @@ async def run_formalizer(deps: AgentDeps, card: MechanismCard) -> MechanismCard:
     return card.model_copy(update={"math_claims": claims})
 
 
-async def run_prover(deps: AgentDeps, statement: str, feedback: str | None = None) -> str:
+async def run_prover(deps: AgentDeps, statement: str, feedback: str | None = None,
+                     *, model: str | None = None) -> str:
     task = f"Locked statement:\n{statement}\n\nReturn JSON {{\"proof\": string}}: only what follows `:=`."
     if feedback:
         task += f"\n\nThe previous attempt failed the sandbox check:\n{feedback[:1500]}"
@@ -79,5 +80,5 @@ async def run_prover(deps: AgentDeps, statement: str, feedback: str | None = Non
         if re.search(r"^\s*(theorem|lemma|def|axiom|instance|example)\b", p.proof, re.M):
             raise ValueError("do not add declarations; return only the proof of the locked statement")
 
-    out = await deps.call_json("lean", PromptContext(task=task), LeanProof, validate=validate)
+    out = await deps.call_json("lean", PromptContext(task=task), LeanProof, validate=validate, model=model)
     return out.proof

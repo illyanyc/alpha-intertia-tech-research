@@ -1,8 +1,8 @@
 # Spend caps in USD, set 2026-12-09 under Illya's delegation: conservative for phase one.
 # The dashboard and the reviewer can only lower these for the running process.
-# Anthropic-only routing: the largest single reservation is the solver (claude-fable-5-2,
-# 8192 output tokens x $40/M = about $0.33 plus input), so a $2 epoch cap leaves room for
-# research, solver with one JSON repair, formalizer, prover retries, modeling, and engineering.
+# Lab routing (models.toml): a full epoch is estimated at about $1.91, a refused one at about $1.23.
+# Reservations price input at the input rate plus expected output at the output rate; max_tokens is
+# clamped per call so the worst case still fits these caps.
 # The smoke epoch on 2026-12-09 cost $0.16.
 
 confirmed = true

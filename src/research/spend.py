@@ -1,9 +1,19 @@
 """Spend reservation against epoch, day, and month caps.
 
-Before every provider call, under one lock: reserve ``input_tokens x input price + max_tokens x
-output price``. If epoch, day, or month totals (settled + still reserved) would pass a cap, the
-call is refused. When the call returns, the reservation is settled to the actual cost. Parallel
-calls therefore cannot all pass a check and then overshoot together.
+Before every provider call, under one lock:
+
+* reserve ``input_tokens x input price + expected_output_tokens x output price``;
+* clamp ``max_tokens`` so the call's worst case, ``input_tokens x input price + max_tokens x
+  output price``, fits under every cap after settled spend and the worst case of every other call
+  still in flight. A call whose clamped ``max_tokens`` is below its expected output is refused.
+
+When the call returns, the reservation is settled to the actual cost. Because the provider never
+returns more than the clamped ``max_tokens``, a settled call never lands above a cap, and parallel
+calls cannot all pass a check and then overshoot together.
+
+Holds are fixed-dollar reservations with no model call behind them (the epoch's pre-reserved
+audit, a GPU batch). They count at full value as both expected and worst case until released or
+settled.
 
 State lives in SQLite so the day and month caps survive restarts.
 """
@@ -12,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import statistics
 import tomllib
 import uuid
 from dataclasses import dataclass
@@ -24,6 +35,7 @@ from pydantic import BaseModel, Field
 from research.models import Budget
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+HOLD_PREFIX = "hold:"
 
 
 class SpendError(RuntimeError):
@@ -70,13 +82,18 @@ class PriceTable(BaseModel):
     def load(cls, path: Path = CONFIG_DIR / "prices.toml") -> PriceTable:
         return cls.model_validate(tomllib.loads(path.read_text()))
 
-    def cost(self, model: str, input_tokens: int, output_tokens: int, day: date | None = None) -> float:
+    def rates(self, model: str, day: date | None = None) -> tuple[float, float]:
+        """USD per token (input, output)."""
         try:
             price = self.models[model]
         except KeyError as exc:
             raise SpendError(f"no price for model {model!r}; add it to config/prices.toml") from exc
         inp, out = price.at(day or datetime.now(UTC).date())
-        return (input_tokens * inp + output_tokens * out) / 1_000_000
+        return inp / 1_000_000, out / 1_000_000
+
+    def cost(self, model: str, input_tokens: int, output_tokens: int, day: date | None = None) -> float:
+        inp, out = self.rates(model, day)
+        return input_tokens * inp + output_tokens * out
 
 
 class Caps(BaseModel):
@@ -101,7 +118,10 @@ class Reservation:
     id: str
     epoch_id: str
     model: str
-    usd: float
+    usd: float  # expected cost, counted against the caps while in flight
+    worst_usd: float = 0.0  # cost at the clamped max_tokens
+    max_tokens: int = 0  # the clamped output limit the provider must be called with
+    input_tokens: int = 0
 
 
 _SCHEMA = """
@@ -112,6 +132,14 @@ CREATE TABLE IF NOT EXISTS ledger (
 );
 CREATE TABLE IF NOT EXISTS epochs (epoch_id TEXT PRIMARY KEY, day TEXT NOT NULL, started_at TEXT NOT NULL);
 """
+# Columns added after the first release; a ledger file from before gets them on open.
+_MIGRATIONS = {
+    "worst_usd": "ALTER TABLE ledger ADD COLUMN worst_usd REAL",
+    "max_tokens": "ALTER TABLE ledger ADD COLUMN max_tokens INTEGER",
+    "role": "ALTER TABLE ledger ADD COLUMN role TEXT",
+}
+# While reserved, a row counts at its worst case; rows from before the migration count at usd.
+_WORST = "CASE WHEN state = 'reserved' THEN MAX(usd, COALESCE(worst_usd, usd)) ELSE usd END"
 
 
 class SpendLedger:
@@ -128,6 +156,11 @@ class SpendLedger:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._db = await aiosqlite.connect(self._db_path)
         await self._db.executescript(_SCHEMA)
+        cur = await self._db.execute("PRAGMA table_info(ledger)")
+        have = {row[1] for row in await cur.fetchall()}
+        for column, ddl in _MIGRATIONS.items():
+            if column not in have:
+                await self._db.execute(ddl)
         await self._db.commit()
         return self
 
@@ -165,10 +198,19 @@ class SpendLedger:
     def _today() -> date:
         return datetime.now(UTC).date()
 
-    async def _sum(self, where: str, arg: str) -> float:
-        cur = await self.db.execute(f"SELECT COALESCE(SUM(usd), 0) FROM ledger WHERE {where} = ?", (arg,))  # noqa: S608
+    async def _sum(self, where: str, arg: str, expr: str = "usd") -> float:
+        cur = await self.db.execute(f"SELECT COALESCE(SUM({expr}), 0) FROM ledger WHERE {where} = ?", (arg,))  # noqa: S608
         (total,) = await cur.fetchone()
         return float(total)
+
+    async def _scopes(self, epoch_id: str, today: date, epoch_cap: float | None) -> list[tuple[str, float, float]]:
+        """(scope, settled + worst case of everything in flight, cap) for epoch, day, and month."""
+        cap = self.caps.epoch_usd if epoch_cap is None else min(epoch_cap, self.caps.epoch_usd)
+        return [
+            ("epoch", await self._sum("epoch_id", epoch_id, _WORST), cap),
+            ("day", await self._sum("day", today.isoformat(), _WORST), self.caps.day_usd),
+            ("month", await self._sum("month", today.strftime("%Y-%m"), _WORST), self.caps.month_usd),
+        ]
 
     async def epochs_today(self) -> int:
         cur = await self.db.execute("SELECT COUNT(*) FROM epochs WHERE day = ?", (self._today().isoformat(),))
@@ -188,25 +230,48 @@ class SpendLedger:
             )
             await self.db.commit()
 
-    async def reserve(self, epoch_id: str, model: str, input_tokens: int, max_tokens: int) -> Reservation:
+    async def reserve(
+        self,
+        epoch_id: str,
+        model: str,
+        input_tokens: int,
+        max_tokens: int,
+        *,
+        expected_output_tokens: int | None = None,
+        role: str | None = None,
+        epoch_cap: float | None = None,
+    ) -> Reservation:
+        """Reserve the expected cost and clamp ``max_tokens`` so the worst case fits every cap.
+
+        ``expected_output_tokens`` defaults to ``max_tokens`` (fully conservative). ``epoch_cap``
+        may only lower the epoch cap for this ledger key (a room budget, for example).
+        """
         self.check_confirmed()
+        if max_tokens < 1:
+            raise SpendError("max_tokens must be positive")
+        expected = max_tokens if expected_output_tokens is None else min(max(1, expected_output_tokens), max_tokens)
         today = self._today()
-        usd = self.prices.cost(model, input_tokens, max_tokens, today)
+        in_rate, out_rate = self.prices.rates(model, today)
+        input_usd = input_tokens * in_rate
         async with self._lock:
-            checks = (
-                ("epoch", await self._sum("epoch_id", epoch_id), self.caps.epoch_usd),
-                ("day", await self._sum("day", today.isoformat()), self.caps.day_usd),
-                ("month", await self._sum("month", today.strftime("%Y-%m")), self.caps.month_usd),
-            )
-            for name, used, cap in checks:
-                if used + usd > cap + 1e-12:
-                    raise BudgetExceeded(f"{name} cap ${cap:.2f}: used ${used:.4f}, call needs ${usd:.4f}")
-            res = Reservation(id=uuid.uuid4().hex, epoch_id=epoch_id, model=model, usd=usd)
+            limit = max_tokens
+            for name, used, cap in await self._scopes(epoch_id, today, epoch_cap):
+                room = cap - used - input_usd
+                fits = max_tokens if out_rate <= 0 else math.floor((room + 1e-12) / out_rate)
+                if room < -1e-12 or fits < expected:
+                    need = input_usd + expected * out_rate
+                    raise BudgetExceeded(f"{name} cap ${cap:.2f}: settled + in-flight worst case ${used:.4f}, "
+                                         f"call needs ${need:.4f} at its expected output")
+                limit = min(limit, fits)
+            usd = input_usd + expected * out_rate
+            worst = input_usd + limit * out_rate
+            res = Reservation(id=uuid.uuid4().hex, epoch_id=epoch_id, model=model, usd=usd, worst_usd=worst,
+                              max_tokens=limit, input_tokens=input_tokens)
             await self.db.execute(
-                "INSERT INTO ledger (id, epoch_id, model, day, month, usd, state, input_tokens, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
+                "INSERT INTO ledger (id, epoch_id, model, day, month, usd, state, input_tokens, created_at, "
+                "worst_usd, max_tokens, role) VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?)",
                 (res.id, epoch_id, model, today.isoformat(), today.strftime("%Y-%m"), usd, input_tokens,
-                 datetime.now(UTC).isoformat()),
+                 datetime.now(UTC).isoformat(), worst, limit, role),
             )
             await self.db.commit()
             return res
@@ -220,6 +285,52 @@ class SpendLedger:
             )
             await self.db.commit()
         return usd
+
+    async def hold(self, epoch_id: str, label: str, usd: float, *, epoch_cap: float | None = None) -> Reservation:
+        """Reserve a fixed amount with no model call behind it. Refused if it would pass a cap."""
+        self.check_confirmed()
+        if usd < 0:
+            raise SpendError("a hold cannot be negative")
+        today = self._today()
+        async with self._lock:
+            for name, used, cap in await self._scopes(epoch_id, today, epoch_cap):
+                if used + usd > cap + 1e-12:
+                    raise BudgetExceeded(f"{name} cap ${cap:.2f}: in use ${used:.4f}, hold {label} needs ${usd:.4f}")
+            res = Reservation(id=uuid.uuid4().hex, epoch_id=epoch_id, model=HOLD_PREFIX + label, usd=usd,
+                              worst_usd=usd)
+            await self.db.execute(
+                "INSERT INTO ledger (id, epoch_id, model, day, month, usd, state, created_at, worst_usd) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
+                (res.id, epoch_id, res.model, today.isoformat(), today.strftime("%Y-%m"), usd,
+                 datetime.now(UTC).isoformat(), usd),
+            )
+            await self.db.commit()
+            return res
+
+    async def release(self, res: Reservation) -> None:
+        """Drop a hold that is still reserved. Releasing twice, or a settled row, does nothing."""
+        async with self._lock:
+            await self.db.execute("DELETE FROM ledger WHERE id = ? AND state = 'reserved'", (res.id,))
+            await self.db.commit()
+
+    async def settle_hold(self, res: Reservation, usd: float) -> float:
+        """Settle a hold to what was actually spent (a GPU batch billed by the second)."""
+        async with self._lock:
+            await self.db.execute("UPDATE ledger SET usd = ?, state = 'settled' WHERE id = ?", (usd, res.id))
+            await self.db.commit()
+        return usd
+
+    async def median_output(self, role: str, model: str, *, min_epochs: int = 10) -> int | None:
+        """Median settled output tokens for ``role`` on ``model``, once it ran in ``min_epochs`` epochs."""
+        cur = await self.db.execute(
+            "SELECT epoch_id, output_tokens FROM ledger WHERE role = ? AND model = ? AND state = 'settled' "
+            "AND epoch_id IN (SELECT epoch_id FROM epochs) ORDER BY created_at DESC LIMIT 500",
+            (role, model),
+        )
+        rows = await cur.fetchall()
+        if len({epoch for epoch, _ in rows}) < min_epochs:
+            return None
+        return max(1, round(statistics.median(int(tokens) for _, tokens in rows)))
 
     async def budget(self, epoch_id: str) -> Budget:
         cur = await self.db.execute(
