@@ -71,6 +71,8 @@ def test_env_file_parsing_and_loopback_url(tmp_path, monkeypatch):
     monkeypatch.setenv("RESEARCH_BIND_HOST", "0.0.0.0")  # noqa: S104
     monkeypatch.setenv("RESEARCH_PORT", "8799")
     assert base_url() == "http://127.0.0.1:8799"
+    monkeypatch.setenv("RESEARCH_URL", "https://research-agent.example.ts.net/")
+    assert base_url() == "https://research-agent.example.ts.net"
 
 
 @pytest.mark.parametrize("page", ["index.html", "library.html", "chat.html"])

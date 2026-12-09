@@ -33,6 +33,8 @@ def read_env_value(path: Path, name: str) -> str | None:
 
 
 def base_url() -> str:
+    if url := os.environ.get("RESEARCH_URL"):
+        return url.rstrip("/")
     host = os.environ.get("RESEARCH_BIND_HOST", "127.0.0.1")
     if host in ("0.0.0.0", "::", ""):  # noqa: S104 - a bind address, mapped to loopback for the browser
         host = "127.0.0.1"

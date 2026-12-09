@@ -13,7 +13,9 @@ theorems' dependency closure (a whole-Mathlib export is several GB). The compara
 constants on both sides, so both exports share one name list: the solution's closure, a seed of
 kernel built-ins, and any constant the comparator reports missing (bounded rounds). `lake comparator`
 runs with `--inadvisably-no-sandbox` because its sandbox is bwrap (Linux only); the worker's jail
-(sandbox-exec on macOS, bwrap on Linux) is the sandbox. Exit 0 = passed, anything else = failed.
+(sandbox-exec on macOS, bwrap on Linux) is the sandbox. With `--sandboxed` (the DigitalOcean sandbox
+droplet) the comparator also runs its own bwrap sandbox, nested inside the worker's jail.
+Exit 0 = passed, anything else = failed.
 """
 
 from __future__ import annotations
@@ -98,8 +100,9 @@ def decl_names(export_file: Path) -> list[str]:
     return list(dict.fromkeys(n for n in found if n))
 
 
-def comparator(work: Path, cfg: dict) -> int:
+def comparator(work: Path, cfg: dict, *, sandboxed: bool = False) -> int:
     lean = Toolchain(work)
+    no_sandbox = [] if sandboxed else ["--inadvisably-no-sandbox"]
     base = [*cfg["theorem_names"], *cfg["permitted_axioms"]]
     fid = work / ".fidelity"
     fid.mkdir(exist_ok=True)
@@ -115,7 +118,7 @@ def comparator(work: Path, cfg: dict) -> int:
         lean.export("Solution", names, solution)
         out = lean.run("lake", "comparator", f"--config={work / 'fidelity.json'}",
                        f"--challenge-from-export={challenge}", f"--solution-from-export={solution}",
-                       "--inadvisably-no-sandbox")
+                       *no_sandbox)
         log = (out.stdout + out.stderr).replace("WARNING: Sandbox disabled, this run is not trustworthy.\n", "")
         missing = _MISSING.search(log)
         if out.returncode == 0 or missing is None or missing.group(1) in names:
@@ -152,11 +155,15 @@ def nanoda_accepted(returncode: int, log: str) -> bool:
 
 
 def main() -> int:
-    if len(sys.argv) != 3 or sys.argv[1] not in ("comparator", "kernel2"):
-        sys.exit("usage: fidelity.py comparator|kernel2 WORK")
-    work = Path(sys.argv[2])
+    args = sys.argv[1:]
+    sandboxed = args[-1:] == ["--sandboxed"]
+    if sandboxed:
+        args = args[:-1]
+    if len(args) != 2 or args[0] not in ("comparator", "kernel2"):
+        sys.exit("usage: fidelity.py comparator|kernel2 WORK [--sandboxed]")
+    work = Path(args[1])
     cfg = json.loads((work / "fidelity.json").read_text())
-    return comparator(work, cfg) if sys.argv[1] == "comparator" else kernel2(work, cfg)
+    return comparator(work, cfg, sandboxed=sandboxed) if args[0] == "comparator" else kernel2(work, cfg)
 
 
 if __name__ == "__main__":

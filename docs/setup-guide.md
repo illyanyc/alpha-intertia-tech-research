@@ -143,7 +143,10 @@ dependency closure), runs `lake comparator` on the two exports, and runs nanoda 
 nanoda must report a nonzero checked count, because it exits 0 on an empty export. `lake comparator` runs
 with `--inadvisably-no-sandbox`, because its own sandbox is bwrap (Linux only), so the worker's jail is the
 sandbox (no network, writes only to the job's work dir). Cost per claim on the home machine is about 30 s
-(compile + exports + both checks). The DigitalOcean sandbox unit does not set them yet. `config/verification.toml`
+(compile + exports + both checks). The DigitalOcean sandbox unit sets both too, and passes `--sandboxed`
+so `lake comparator` keeps its own bwrap sandbox, nested inside the worker's jail (about 48 s for both
+checks there). Code reaches that droplet only through `deploy/digitalocean/sync-sandbox.sh`, because it
+has no egress. `config/verification.toml`
 sets each check to `off`, `auto` (the default: run it when installed; a failure fails the claim; an
 absent tool leaves the claim `unverified` in the claim ledger), or `required` (an absent tool fails the
 claim).
@@ -169,13 +172,26 @@ Nothing on DigitalOcean was created. `doctl` on the laptop is authenticated as
    `export DO_SSH_KEY_FINGERPRINT=...`. Only one key is on the account today (`viktor-ibkr-gateway`);
    upload Illya's own with `doctl compute ssh-key import`.
 4. Run the plan and read it: `deploy/digitalocean/provision.sh plan` (prints commands and prices only).
-5. Create: `provision.sh droplets --yes`. When the sandbox's first boot finishes (`cloud-init status
-   --wait` on the droplet), lock its egress: `provision.sh firewall-sandbox --yes`.
-6. On the agent droplet: `sudo tailscale up`; generate an SSH key for the `research` user and add its
-   public half to `/srv/sandbox/.ssh/authorized_keys` on the sandbox droplet; write
-   `/etc/research/service.env` and `/etc/research/reviewer.env` (root, mode 600; contents below); then
-   `sudo systemctl enable --now research-api research-reviewer`.
-7. Spaces: `provision.sh spaces --yes` creates a key scoped to one bucket and prints the bucket command.
+5. Create: `provision.sh droplets --yes`. This creates the firewalls first: the agent droplet gets
+   **no public inbound rules** (Tailscale needs only outbound traffic), and the sandbox accepts SSH only
+   from the `research-agent` tag over the private network. Weekly backups are on for the agent droplet.
+   The default region is `nyc2`: on 2026-12-09 `nyc3` offered neither 8 vCPU / 16 GiB size to this
+   account. It's the same metro as the `nyc3` Spaces bucket.
+6. Bootstrap SSH: `provision.sh bootstrap-open <your public IPv4> --yes` allows port 22 from that one
+   address. On the agent droplet run `tailscale up --hostname=research-agent`, approve the login URL,
+   then `tailscale serve --bg 8710` (HTTPS at `https://research-agent.<tailnet>.ts.net`, reachable by
+   every tailnet device) and `ufw delete allow 22/tcp`. Close the bootstrap rule with
+   `provision.sh bootstrap-close <ip> --yes`. From then on SSH goes over Tailscale only; reach the
+   sandbox with `ssh -J root@research-agent root@<sandbox private IP>`.
+7. When the sandbox's first boot finishes (`cloud-init status --wait` on the droplet), lock its egress:
+   `provision.sh firewall-sandbox --yes`.
+8. On the agent droplet: generate an SSH key for the `research` user, add its public half to
+   `/srv/sandbox/.ssh/authorized_keys` on the sandbox droplet, and pin the sandbox host key in
+   `/srv/research/.ssh/known_hosts` (the transport uses `StrictHostKeyChecking=yes`). Write
+   `/etc/research/service.env`, `reviewer.env` and `scheduler.env` (root, mode 600; contents below), then
+   `sudo systemctl enable --now research-api research-reviewer research-scheduler`. Sign in from the
+   laptop with `RESEARCH_URL=https://research-agent.<tailnet>.ts.net research-dashboard library`.
+9. Spaces: `provision.sh spaces --yes` creates a key scoped to one bucket and prints the bucket command.
    The service doesn't upload to Spaces yet. Records and traces stay under `state/` on the droplet
    until a Spaces sink is added, so Spaces can wait.
 

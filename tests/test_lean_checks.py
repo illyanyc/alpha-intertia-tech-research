@@ -5,6 +5,7 @@ import importlib.util
 import json
 import plistlib
 import shlex
+import subprocess
 from pathlib import Path
 
 from research.sandbox_worker import check_argv
@@ -62,3 +63,38 @@ def test_sandbox_units_point_both_checks_at_the_wrapper():
         assert f"{var}={env[var]}" in unit
     assert (ROOT / "sandbox/lean/checks/fidelity.py").is_file()
     assert plist["ProcessType"] == "Standard"  # Background I/O throttling makes Mathlib checks time out
+
+
+def test_droplet_sandbox_unit_keeps_the_comparators_own_sandbox():
+    unit = (ROOT / "deploy/digitalocean/systemd/research-sandbox-worker.service").read_text()
+    env = dict(line.removeprefix('Environment="').rstrip('"').split("=", 1)
+               for line in unit.splitlines() if line.startswith('Environment="SANDBOX_'))
+    py = "/srv/sandbox/venv/bin/python"
+    assert check_argv(shlex.split(env["SANDBOX_COMPARATOR_CMD"]), work="/work", lean="/lean", entry="S.lean") == \
+        [py, "/lean/checks/fidelity.py", "comparator", "/work", "--sandboxed"]
+    assert check_argv(shlex.split(env["SANDBOX_KERNEL2_CMD"]), work="/work", lean="/lean", entry="S.lean") == \
+        [py, "/lean/checks/fidelity.py", "kernel2", "/work"]
+
+
+def test_sandboxed_flag_drops_the_no_sandbox_override(tmp_path, monkeypatch):
+    calls = []
+
+    class FakeToolchain:
+        def __init__(self, work):
+            pass
+
+        def compile(self, module):
+            pass
+
+        def export(self, module, names, dest):
+            dest.write_text("")
+
+        def run(self, tool, *args):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "ok", "")
+
+    monkeypatch.setattr(fidelity, "Toolchain", FakeToolchain)
+    cfg = {"theorem_names": ["t"], "permitted_axioms": []}
+    assert fidelity.comparator(tmp_path, cfg, sandboxed=True) == 0
+    assert fidelity.comparator(tmp_path, cfg) == 0
+    assert "--inadvisably-no-sandbox" not in calls[0] and "--inadvisably-no-sandbox" in calls[1]

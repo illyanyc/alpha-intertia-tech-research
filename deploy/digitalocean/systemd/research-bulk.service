@@ -1,0 +1,25 @@
+[Unit]
+Description=Research bulk ingest worker (crawl, embed, upsert; resumable jobs in state/ingest.sqlite)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=research
+Group=research
+WorkingDirectory=/srv/research/app
+LoadCredential=service.env:/etc/research/service.env
+ExecStart=/bin/bash /srv/research/app/deploy/run-with-env.sh ${CREDENTIALS_DIRECTORY}/service.env -- /srv/research/app/.venv/bin/research-bulk worker
+Restart=always
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/research/app/state
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

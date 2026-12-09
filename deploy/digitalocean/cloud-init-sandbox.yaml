@@ -10,7 +10,7 @@ users:
   - name: sandbox
     system: true
     shell: /bin/bash
-    home: /srv/sandbox
+    homedir: /srv/sandbox
 
 write_files:
   # Ubuntu 24.04 restricts unprivileged user namespaces; allow them for bwrap only.
