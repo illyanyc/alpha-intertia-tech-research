@@ -1,0 +1,37 @@
+# Agent -> model routing. Cheap models draft research; stronger models solve and review.
+# Every model here must have a row in prices.toml, or the service will not start.
+# max_tokens bounds the output reservation (output price x max_tokens is reserved before the call).
+
+[agents.research]
+model = "gemini-3.8-flash"
+max_tokens = 4096
+
+[agents.solver]
+model = "claude-fable-5-2"
+max_tokens = 8192
+
+[agents.formalizer]
+model = "gpt-6.2-sol"
+max_tokens = 4096
+
+[agents.lean]
+model = "gpt-6.2-sol"
+max_tokens = 8192
+
+[agents.modeling]
+model = "gpt-6.2-sol"
+max_tokens = 8192
+
+[agents.engineering]
+model = "gemini-4-carbon"
+max_tokens = 4096
+
+[agents.review]
+model = "claude-sonnet-5-5"
+max_tokens = 4096
+
+[retries]
+json_repair = 2
+lean_attempts = 2
+notebook_attempts = 2
+research_queries = 3

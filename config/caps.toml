@@ -1,0 +1,10 @@
+# Spend caps in USD. The numbers are Illya's decision (open in research-system-scope.md);
+# the values below are conservative placeholders. The service refuses to start an epoch until
+# `confirmed = true`. The dashboard and the reviewer can only lower these for the running process.
+
+confirmed = false
+
+epoch_usd = 5.00
+day_usd = 20.00
+month_usd = 300.00
+epochs_per_day = 4

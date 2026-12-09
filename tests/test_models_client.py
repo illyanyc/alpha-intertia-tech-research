@@ -1,0 +1,69 @@
+import pytest
+from pydantic import BaseModel
+
+from agentfakes import client
+from research.models_client import JSONRepairFailed, Routing, parse_json
+from research.spend import BudgetExceeded, PriceTable
+
+
+class Out(BaseModel):
+    answer: int
+
+
+async def test_json_repair_retries_then_succeeds(tmp_path):
+    replies = iter(["not json", '```json\n{"answer": 42}\n```'])
+    mc, provider = await client(tmp_path, lambda r, s, u: next(replies))
+    out = await mc.complete_json("e1", "solver", "You are the solver", "go", Out)
+    assert out.answer == 42
+    assert len(provider.calls) == 2
+    assert "previous reply was rejected" in provider.calls[1]["user"]
+    b = await mc.ledger.budget("e1")
+    assert b.epoch_usd_reserved == 0 and b.epoch_usd_spent > 0
+
+
+async def test_json_repair_gives_up(tmp_path):
+    mc, provider = await client(tmp_path, lambda r, s, u: "{}")
+    with pytest.raises(JSONRepairFailed):
+        await mc.complete_json("e1", "solver", "You are the solver", "go", Out)
+    assert len(provider.calls) == 3
+
+
+async def test_spend_cap_stops_calls_before_provider(tmp_path):
+    mc, provider = await client(tmp_path, lambda r, s, u: '{"answer": 1}', epoch_usd=0.0001)
+    with pytest.raises(BudgetExceeded):
+        await mc.complete("e1", "solver", "You are the solver", "go")
+    assert provider.calls == []
+
+
+async def test_provider_error_keeps_reservation_as_spent(tmp_path):
+    def boom(r, s, u):
+        raise RuntimeError("provider down")
+
+    mc, _ = await client(tmp_path, boom)
+    with pytest.raises(RuntimeError):
+        await mc.complete("e1", "solver", "You are the solver", "go")
+    b = await mc.ledger.budget("e1")
+    assert b.epoch_usd_reserved == 0 and b.epoch_usd_spent > 0
+
+
+async def test_trace_receives_reasoning(tmp_path):
+    seen = []
+    mc, _ = await client(tmp_path, lambda r, s, u: '{"answer": 1}')
+
+    async def sink(c):
+        seen.append(c)
+
+    mc.set_trace(sink)
+    await mc.complete("e1", "solver", "You are the solver", "go")
+    assert seen[0].reasoning_kind == "summarized" and seen[0].role == "solver"
+
+
+def test_parse_json_fences():
+    assert parse_json('```\n{"a": 1}\n```') == {"a": 1}
+
+
+def test_shipped_routing_has_prices():
+    routing = Routing.load()
+    table = PriceTable.load()
+    for role, route in routing.agents.items():
+        assert route.model in table.models, role

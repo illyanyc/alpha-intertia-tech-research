@@ -77,7 +77,7 @@ def _row_dict(row: Any) -> dict[str, Any]:
     return {**dumped, **extra}
 
 
-def _rows(result: Any) -> list[dict[str, Any]]:
+def rows_of(result: Any) -> list[dict[str, Any]]:
     rows = result.get("rows") if isinstance(result, dict) else getattr(result, "rows", None)
     return [_row_dict(r) for r in rows or []]
 
@@ -238,7 +238,7 @@ class Store:
         resp = await self.ns(corpus).query(
             filters=("id", "Eq", item_id), rank_by=("id", "asc"), top_k=1, include_attributes=True
         )
-        rows = _rows(resp)
+        rows = rows_of(resp)
         if not rows:
             return None
         attrs = {k: v for k, v in rows[0].items() if k not in {"vector", "$dist"}}
@@ -262,8 +262,8 @@ class Store:
             queries.append(sub(("vector", "ANN", vector)))
         resp = await ns.multi_query(queries=queries)
         results = _results(resp)
-        bm25_rows = _rows(results[0])
-        ann_rows = _rows(results[1]) if vector is not None else []
+        bm25_rows = rows_of(results[0])
+        ann_rows = rows_of(results[1]) if vector is not None else []
 
         cands: dict[str, _Candidate] = {}
         for row in bm25_rows + ann_rows:
@@ -317,7 +317,7 @@ class Store:
                 filters=("And", [("modality", "In", sorted(TEXT_MODALITIES)), ("Or", scope)]),
                 include_attributes=["modality", "key", "page", "video_id", "start_s"],
             )
-            text_rows = _rows(resp)
+            text_rows = rows_of(resp)
 
         def text_cos(attrs: dict[str, Any]) -> float:
             best = 0.0

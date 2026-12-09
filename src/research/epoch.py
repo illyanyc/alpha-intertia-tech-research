@@ -1,0 +1,314 @@
+"""The epoch runner: the handoff order and the one failure rule.
+
+    research    -> EvidencePack
+    solver      -> MechanismCard or refused
+    formalizer  -> locks lean_statement on each pure_math claim
+    gates.lean  -> sandboxed Lean check of locked statements
+    gates.model -> blinded notebook run (skipped when refused)
+    engineering -> ProductPath (refused unless the rule allows it)
+
+One epoch at a time. Scratch is exported into the record at the end, then wiped. The manifest
+keeps hashes and pointers, never prompt text or raw completions; traces go to the trace sink.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, Field
+
+from research.agents.base import AgentDeps
+from research.agents.engineering import GateSummary, run_engineering
+from research.agents.lean import run_formalizer
+from research.agents.research import run_research
+from research.agents.solver import run_solver
+from research.memory import VectorMemory, make_lesson
+from research.models import (
+    Budget,
+    Corpus,
+    EvidencePack,
+    LeanResult,
+    MechanismCard,
+    ModelRun,
+    ProductPath,
+    utcnow,
+)
+from research.models_client import Completion, ModelClient
+from research.prompting import PromptLibrary
+from research.scratch import Scratch, sha256_json
+from research.spend import SpendError
+from research.store import Store
+
+Outcome = Literal["refused", "matched", "blocked", "budget", "error"]
+
+
+class EpochSpec(BaseModel):
+    corpus: Corpus
+    phenomenon: str = Field(min_length=3, max_length=4000)
+    epoch_id: str | None = None
+    config_name: str | None = None
+
+
+class UsageLine(BaseModel):
+    role: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+class EpochRecord(BaseModel):
+    epoch_id: str
+    spec: EpochSpec
+    prompt_version: int
+    git_rev: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    outcome: Outcome | None = None
+    error: str | None = None
+    pack: EvidencePack | None = None
+    card: MechanismCard | None = None
+    lean: LeanResult | None = None
+    model: ModelRun | None = None
+    path: ProductPath | None = None
+    budget: Budget | None = None
+    usage: list[UsageLine] = Field(default_factory=list)
+    trace_key: str | None = None
+    scratch_sha256: str | None = None
+
+
+class EpochManifest(BaseModel):
+    """What goes to git or the records store: hashes and outcome lines, no prompt text."""
+
+    epoch_id: str
+    corpus: Corpus
+    phenomenon: str
+    prompt_version: int
+    git_rev: str
+    outcome: Outcome | None
+    evidence_ids: list[str]
+    card_sha256: str | None
+    card_refused: bool | None
+    notebook_sha256: str | None
+    lean_status: list[str]
+    model_ids: list[str]
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    trace_key: str | None
+    scratch_sha256: str | None
+    finished_at: datetime | None
+
+
+class Gates(Protocol):
+    async def lean(self, deps: AgentDeps, card: MechanismCard) -> tuple[MechanismCard, LeanResult]: ...
+    async def model(self, deps: AgentDeps, card: MechanismCard) -> ModelRun: ...
+
+
+class UnconfiguredGates:
+    """Used until a sandbox is wired in. Nothing is proved or computed, so nothing ships."""
+
+    async def lean(self, deps: AgentDeps, card: MechanismCard) -> tuple[MechanismCard, LeanResult]:
+        locked = [c for c in card.math_claims if c.kind == "pure_math" and c.lean_statement]
+        return card, LeanResult(required=bool(locked), files=[], ok=False,
+                                log_excerpt="sandbox not configured; locked statements stay unverified")
+
+    async def model(self, deps: AgentDeps, card: MechanismCard) -> ModelRun:
+        return ModelRun(required=True, notebook="", library="", predicted={}, observed={}, matched=False,
+                        log_excerpt="modeling gate not configured")
+
+
+class RecordSink(Protocol):
+    def trace_key(self, epoch_id: str) -> str: ...
+    async def save(self, record: EpochRecord, manifest: EpochManifest, trace: dict) -> str: ...
+    async def recent_manifests(self, phenomenon: str, limit: int) -> list[EpochManifest]: ...
+
+
+class LocalRecordSink:
+    """Records and manifests under ``state/records``; traces under ``state/traces`` (the local
+    stand-in for the private Spaces ``traces/`` prefix). Nothing here is committed to git."""
+
+    def __init__(self, root: Path) -> None:
+        self.records = root / "records"
+        self.traces = root / "traces"
+
+    def trace_key(self, epoch_id: str) -> str:
+        return f"traces/{epoch_id}.json"
+
+    async def save(self, record: EpochRecord, manifest: EpochManifest, trace: dict) -> str:
+        self.records.mkdir(parents=True, exist_ok=True)
+        self.traces.mkdir(parents=True, exist_ok=True)
+        trace_key = self.trace_key(record.epoch_id)
+        (self.traces / f"{record.epoch_id}.json").write_text(json.dumps(trace, default=str))
+        (self.records / f"{record.epoch_id}.record.json").write_text(record.model_dump_json(indent=1))
+        (self.records / f"{record.epoch_id}.manifest.json").write_text(manifest.model_dump_json(indent=1))
+        return trace_key
+
+    async def load(self, epoch_id: str) -> EpochRecord | None:
+        path = self.records / f"{epoch_id}.record.json"
+        return EpochRecord.model_validate_json(path.read_text()) if path.exists() else None
+
+    async def list_records(self, limit: int = 50) -> list[EpochRecord]:
+        if not self.records.exists():
+            return []
+        files = sorted(self.records.glob("*.record.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        return [EpochRecord.model_validate_json(p.read_text()) for p in files[:limit]]
+
+    async def recent_manifests(self, phenomenon: str, limit: int = 3) -> list[EpochManifest]:
+        if not self.records.exists():
+            return []
+        out = []
+        for p in sorted(self.records.glob("*.manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            m = EpochManifest.model_validate_json(p.read_text())
+            if m.phenomenon == phenomenon:
+                out.append(m)
+            if len(out) >= limit:
+                break
+        return out
+
+
+def git_revision(repo: Path) -> str:
+    """Read HEAD without spawning git."""
+    head = repo / ".git" / "HEAD"
+    if not head.exists():
+        return "unknown"
+    ref = head.read_text().strip()
+    if not ref.startswith("ref: "):
+        return ref[:40]
+    name = ref[5:]
+    loose = repo / ".git" / name
+    if loose.exists():
+        return loose.read_text().strip()[:40]
+    packed = repo / ".git" / "packed-refs"
+    if packed.exists():
+        for line in packed.read_text().splitlines():
+            if line.endswith(" " + name):
+                return line.split()[0][:40]
+    return "unknown"
+
+
+def new_epoch_id() -> str:
+    return f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
+
+
+def failure_lines(manifests: list[EpochManifest]) -> list[str]:
+    return [
+        f"epoch {m.epoch_id} (prompt v{m.prompt_version}): outcome {m.outcome}; "
+        f"card {'refused' if m.card_refused else (m.card_sha256 or 'none')[:12]}; lean {','.join(m.lean_status) or '-'}"
+        for m in manifests
+    ]
+
+
+def build_manifest(record: EpochRecord) -> EpochManifest:
+    return EpochManifest(
+        epoch_id=record.epoch_id,
+        corpus=record.spec.corpus,
+        phenomenon=record.spec.phenomenon,
+        prompt_version=record.prompt_version,
+        git_rev=record.git_rev,
+        outcome=record.outcome,
+        evidence_ids=sorted(record.pack.hit_ids()) if record.pack else [],
+        card_sha256=sha256_json(record.card.model_dump(mode="json")) if record.card else None,
+        card_refused=record.card.refused if record.card else None,
+        notebook_sha256=sha256_json(record.model.notebook) if record.model and record.model.notebook else None,
+        lean_status=[c.status for c in record.card.math_claims] if record.card else [],
+        model_ids=sorted({u.model for u in record.usage}),
+        input_tokens=sum(u.input_tokens for u in record.usage),
+        output_tokens=sum(u.output_tokens for u in record.usage),
+        cost_usd=round(sum(u.cost_usd for u in record.usage), 6),
+        trace_key=record.trace_key,
+        scratch_sha256=record.scratch_sha256,
+        finished_at=record.finished_at,
+    )
+
+
+@dataclass
+class EpochRunner:
+    store: Store
+    models: ModelClient
+    prompts: PromptLibrary
+    sink: RecordSink
+    scratch_root: Path
+    repo_dir: Path = Path(".")
+    gates: Gates = field(default_factory=UnconfiguredGates)
+    memory: VectorMemory | None = None
+
+    async def run(self, spec: EpochSpec) -> EpochRecord:
+        epoch_id = spec.epoch_id or new_epoch_id()
+        record = EpochRecord(
+            epoch_id=epoch_id, spec=spec, prompt_version=self.prompts.version,
+            git_rev=git_revision(self.repo_dir), started_at=utcnow(),
+        )
+        await self.models.ledger.start_epoch(epoch_id)
+        lessons = await self.memory.recent_lessons(spec.corpus) if self.memory else []
+        prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
+        deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
+                         lessons=lessons, prior_failures=prior)
+
+        async with Scratch(self.scratch_root, epoch_id) as scratch:
+            async def trace(c: Completion) -> None:
+                record.usage.append(UsageLine(role=c.role, model=c.model, input_tokens=c.input_tokens,
+                                              output_tokens=c.output_tokens, cost_usd=c.cost_usd))
+                await scratch.add_trace(c.role, "completion", c.model_dump())
+
+            self.models.set_trace(trace)
+            try:
+                await self._stages(deps, spec, record, scratch)
+            except SpendError as exc:
+                record.outcome, record.error = "budget", str(exc)
+            except Exception as exc:  # noqa: BLE001 - the record must capture any stage failure
+                record.outcome, record.error = "error", f"{type(exc).__name__}: {exc}"[:2000]
+            finally:
+                self.models.set_trace(None)
+            record.budget = await self.models.ledger.budget(epoch_id)
+            record.finished_at = utcnow()
+            exported = await scratch.export()
+            record.scratch_sha256 = sha256_json(exported)
+        record.trace_key = self.sink.trace_key(epoch_id)
+        await self.sink.save(record, build_manifest(record), exported)
+        Scratch(self.scratch_root, epoch_id).wipe()
+        await self.after_manifest(record)
+        return record
+
+    async def after_manifest(self, record: EpochRecord, failed: list[str] | None = None) -> None:
+        """Lessons are written only after the manifest is persisted."""
+        if self.memory is None or record.outcome in (None, "error", "budget"):
+            return
+        await self.memory.write_lesson(
+            make_lesson(record.epoch_id, record.spec.corpus, record.outcome, failed or [], record.prompt_version)
+        )
+
+    async def research_callback(self, deps: AgentDeps, corpus: Corpus, question: str) -> EvidencePack:
+        return await run_research(deps, corpus, question)
+
+    async def _stages(self, deps: AgentDeps, spec: EpochSpec, record: EpochRecord, scratch: Scratch) -> None:
+        record.pack = await run_research(deps, spec.corpus, spec.phenomenon)
+        await scratch.put_stage("pack", record.pack)
+
+        card = await run_solver(deps, record.pack)
+        await scratch.put_stage("card", card)
+        if card.refused:
+            record.card = card
+            record.path = await run_engineering(deps, card, record.pack, GateSummary())
+            record.outcome = "refused"
+            return
+
+        card = await run_formalizer(deps, card)
+        card, record.lean = await self.gates.lean(deps, card)
+        record.card = card
+        await scratch.put_stage("card_locked", card)
+
+        record.model = await self.gates.model(deps, card)
+        await scratch.put_stage("model_run", record.model)
+
+        record.path = await run_engineering(
+            deps, card, record.pack, GateSummary(lean=record.lean, model=record.model),
+            research=lambda q: self.research_callback(deps, spec.corpus, q),
+        )
+        await scratch.put_stage("path", record.path)
+        record.outcome = "matched" if (record.model.matched and not record.path.refused) else "blocked"

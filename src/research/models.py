@@ -132,3 +132,128 @@ class ItemRecord(BaseModel):
     id: str
     corpus: Corpus
     attributes: dict[str, object]
+
+
+# --------------------------------------------------------------------------- agent handoffs
+
+
+class Budget(BaseModel):
+    epoch_usd_cap: float
+    day_usd_cap: float
+    month_usd_cap: float
+    epoch_usd_reserved: float
+    epoch_usd_spent: float
+    epochs_today: int
+    epochs_per_day_cap: int
+
+
+class EvidencePack(BaseModel):
+    corpus: Corpus
+    phenomenon: str
+    support: list[Hit]
+    contradict: list[Hit]
+    context: list[Hit]
+    gaps: list[str]
+
+    def all_hits(self) -> list[Hit]:
+        return [*self.support, *self.contradict, *self.context]
+
+    def hit_ids(self) -> set[str]:
+        return {h.id for h in self.all_hits()}
+
+
+class InputParam(BaseModel):
+    name: str
+    unit: str
+    value: float
+    source_hit_ids: list[str]
+
+
+class MathClaim(BaseModel):
+    kind: Literal["pure_math", "physics"]
+    english: str
+    lean_statement: str | None = None  # locked by the formalizer, not the prover
+    status: Literal["unverified", "proved", "failed", "not_required"]
+
+    @model_validator(mode="after")
+    def _kind_status(self) -> MathClaim:
+        if self.kind == "physics":
+            if self.status != "not_required" or self.lean_statement is not None:
+                raise ValueError("physics claims are checked by the notebook: status not_required, no Lean")
+        elif self.status == "not_required":
+            raise ValueError("a pure_math claim cannot be not_required")
+        if self.status in ("proved", "failed") and not self.lean_statement:
+            raise ValueError("proved or failed requires a locked lean_statement")
+        return self
+
+
+class MechanismCard(BaseModel):
+    corpus: Corpus
+    phenomenon: str
+    refused: bool
+    statement: str
+    steps: list[str]
+    constraints: list[str]
+    supported_by: list[str]  # hit ids
+    ruled_out_by: list[str]
+    falsifier: str
+    math_claims: list[MathClaim]
+    inputs: list[InputParam]  # values the notebook is allowed to see
+    predictions: dict[str, float]  # hidden from the modeling agent
+    prediction_units: dict[str, str]
+    confidence: Literal["high", "low", "none"]
+
+    @model_validator(mode="after")
+    def _refusal_shape(self) -> MechanismCard:
+        if self.refused:
+            if self.confidence != "none" or self.predictions or self.math_claims or self.prediction_units:
+                raise ValueError("a refused card has confidence none, no predictions, and no math claims")
+        elif set(self.predictions) != set(self.prediction_units):
+            raise ValueError("every prediction needs a unit, and every unit a prediction")
+        return self
+
+
+class LeanResult(BaseModel):
+    required: bool
+    files: list[str]
+    ok: bool
+    log_excerpt: str = Field(max_length=2000)
+
+
+class ModelRun(BaseModel):
+    required: bool
+    notebook: str
+    library: str
+    predicted: dict[str, float]
+    observed: dict[str, float | None]
+    matched: bool
+    log_excerpt: str = Field(max_length=2000)
+
+
+class ProductPath(BaseModel):
+    refused: bool
+    artifact: str
+    already_exists: list[str]
+    next_experiment: str
+    claims_refused: list[str]
+    who_it_is_for: str
+    risks: list[str]
+
+
+class Lesson(BaseModel):
+    epoch_id: str
+    corpus: Corpus
+    text: str  # one paragraph, stored in agent-memory
+    prompt_version: int
+    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+
+
+class ReviewProposal(BaseModel):
+    epoch_id: str
+    passed: list[str]
+    failed: list[str]
+    prompt_edits: dict[str, str]  # filename -> new body
+    tool_notes: list[str]
+    code_notes: list[str]  # commentary only; not applied in phase one
+    adopt: bool

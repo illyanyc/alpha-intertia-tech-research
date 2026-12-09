@@ -9,6 +9,10 @@ dependencies = [
     "uvicorn[standard]>=0.38",
     "pydantic>=2.14,<3",
     "httpx>=0.28",
+    "aiosqlite>=0.22",
+    "anthropic>=2.18,<3",
+    "openai>=3.66,<4",
+    "google-genai>=3.8,<4",
 ]
 
 [project.scripts]
