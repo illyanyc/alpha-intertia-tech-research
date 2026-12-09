@@ -18,5 +18,11 @@ epochs_per_day = 4  # unused: extraction runs never start an epoch
 concurrency = 8
 max_abstract_chars = 4000
 min_abstract_chars = 200
-# Hand-check 200 extractions before any run over this many abstracts (pass --hand-checked).
-hand_check_over = 10000
+# Automated spot-check (replaces a human hand-check): before extractions pass spot_check_over, the
+# graph_audit model (validator tier, a different family from the extractor) audits spot_check_sample random
+# abstracts against the verbatim-quote rule. Extraction continues only at or above the precision floor;
+# below it, that model's extractions are quarantined. About $1.50 per audit on Sonnet.
+spot_check_over = 10000
+spot_check_sample = 200
+spot_check_min_precision = 0.90
+

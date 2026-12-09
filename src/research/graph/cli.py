@@ -1,12 +1,15 @@
 """``research-graph``: build the citation-and-concept graph, extract concepts, back up, inspect.
 
     research-graph build [--job JOB_ID ...] [--no-concepts] [--backup]   # free: no model or API calls
-    research-graph concepts [--limit N] [--hand-checked] [--job JOB_ID ...] # undergrad tier, graph-caps.toml
+    research-graph concepts [--limit N] [--reaudit] [--job JOB_ID ...]     # undergrad tier, automated spot-check
+    research-graph job [--no-concepts] [--force]                          # the scheduled job, run by hand
     research-graph backup [BUILD_ID]                                      # Parquet to the private bucket
     research-graph status
     research-graph gaps [--concept LABEL] [--cluster N] [-n 20]
 
-Inputs come from the bulk ingest's job store (``state/ingest.sqlite``). Run with the service env file:
+The scheduler triggers the same job through the API (``POST /graph/jobs``) on hosts with
+``RESEARCH_GRAPH_SCHEDULE=1``. Inputs come from the bulk ingest's job store (``state/ingest.sqlite``).
+Run with the service env file:
 ``deploy/run-with-env.sh ~/.config/research/service.env -- research-graph build --backup``.
 """
 
@@ -20,9 +23,11 @@ import sys
 
 from research.bulk.rawstore import raw_store_from_settings
 from research.config import Settings
+from research.graph.audit import extract_checked
 from research.graph.backup import backup_build
 from research.graph.build import build_from_paths
-from research.graph.concepts import ConceptStore, HandCheckRequired, extract, load_settings
+from research.graph.concepts import ConceptStore, load_settings
+from research.graph.nightly import GraphJobRequest, GraphJobs
 from research.graph.service import GraphService
 from research.graph.source import JobStoreSource
 from research.graph.store import GraphPaths, new_build_id
@@ -52,14 +57,20 @@ async def run_concepts(settings: Settings, args: argparse.Namespace) -> None:
     models = await graph_models(settings, paths)
     store = ConceptStore(paths.concepts)
     try:
-        report = await extract(works, store, models, run_id=new_build_id(), settings=load_settings(),
-                               limit=args.limit, hand_checked=args.hand_checked)
-    except HandCheckRequired as exc:
-        raise SystemExit(str(exc)) from exc
+        report = await extract_checked(works, store, models, run_id=new_build_id(), settings=load_settings(),
+                                       limit=args.limit, reaudit=args.reaudit)
     finally:
         store.close()
         await models.ledger.close()
     print(report.model_dump_json(indent=1))
+
+
+async def run_job(settings: Settings, args: argparse.Namespace) -> None:
+    paths = GraphPaths(settings.state_dir)
+    jobs = GraphJobs(paths, settings.state_dir / "ingest.sqlite", models=lambda: graph_models(settings, paths),
+                     raw=raw_store_from_settings(settings))
+    result = await jobs.run(GraphJobRequest(concepts=not args.no_concepts, force=args.force))
+    print(result.model_dump_json(indent=1))
 
 
 async def run_backup(settings: Settings, build_id: str | None) -> None:
@@ -81,8 +92,11 @@ def main() -> None:
     c = sub.add_parser("concepts")
     c.add_argument("--job", action="append")
     c.add_argument("--limit", type=int, default=None)
-    c.add_argument("--hand-checked", action="store_true",
-                   help="200 extractions were checked by hand; allows runs over the hand-check threshold")
+    c.add_argument("--reaudit", action="store_true",
+                   help="run the spot-check again after a failed one (same model and extractor version)")
+    j = sub.add_parser("job")
+    j.add_argument("--no-concepts", action="store_true")
+    j.add_argument("--force", action="store_true")
     bk = sub.add_parser("backup")
     bk.add_argument("build_id", nargs="?")
     sub.add_parser("status")
@@ -102,6 +116,8 @@ def main() -> None:
                 asyncio.run(run_backup(settings, summary.build_id))
         case "concepts":
             asyncio.run(run_concepts(settings, args))
+        case "job":
+            asyncio.run(run_job(settings, args))
         case "backup":
             asyncio.run(run_backup(settings, args.build_id))
         case "status":

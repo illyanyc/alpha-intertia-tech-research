@@ -269,14 +269,29 @@ build makes no API or model calls. It is one immutable DuckDB file per build und
 and the validators. It is never evidence, and the citation gates are unchanged.
 
     research-graph build --backup          # papers, authors, institutions, cites, clusters, PageRank; Parquet copy
-    research-graph concepts --limit 200    # abstract concepts on the undergrad tier; hand-check these 200
-    research-graph concepts --hand-checked # then the rest (runs over 10k abstracts need the flag)
-    research-graph build --backup          # rebuild with concepts: co-occurrence, gaps, bridges
+    research-graph concepts                # abstract concepts on the undergrad tier, behind the spot-check
+    research-graph job [--no-concepts]     # what the schedule runs: concepts, rebuild if changed, backup
     research-graph gaps -n 20              # the global list of unexplored concept pairs
 
 Concept extraction has its own caps in `config/graph-caps.toml` ($25 per run, $25/day, $50/month) and its own
 ledger in `state/graph/graph-spend.sqlite`; it never draws on the epoch caps. The pilot (~56k abstracts) is
-about $23 on DeepSeek V4.1 Flash. `--backup` writes `graph/<build_id>/<table>.parquet` and `manifest.json`
+about $23 on DeepSeek V4.1 Flash.
+
+**Spot-check instead of a hand-check.** Before stored extractions pass 10,000, the `graph_audit` model
+(validator tier, Sonnet; code refuses an auditor from the extractor's family) audits 200 random abstracts
+item by item: each concept must be named in the abstract, each relation's quote must be verbatim and state
+that relation. Extraction continues only at 90% precision or better, and the pass is recorded once per model
+and extractor version (about $1.50). Below 90%, every extraction by that model is quarantined (status
+`rejected`, ignored by builds) and extraction stays stopped until the model or `EXTRACTOR_VER` changes, or
+`research-graph concepts --reaudit`.
+
+**Schedule.** `research-scheduler` triggers the graph job through the API (`POST /graph/jobs`; the API holds
+the keys and the bucket credentials), so it runs wherever the scheduler and API run: at
+`graph_nightly_hour` (config/autonomy.toml, 02:00 local) with incremental concepts, rebuild and backup, and
+every `graph_crawl_check_minutes` a free rebuild and backup if the crawl added papers (job-store fingerprint
+in each build's `build_info`). A host opts in with `RESEARCH_GRAPH_SCHEDULE=1` in the scheduler's environment;
+the DigitalOcean unit sets it, the home launchd plist does not. Results go to the daily digest and
+`GET /graph/jobs`. `--backup` and the job write `graph/<build_id>/<table>.parquet` and `manifest.json`
 through the raw store (`RAW_STORE=s3` puts them in the private Spaces bucket). The dashboard's graph view is
 at `/graph`. Claims from finished epochs go to `state/graph/claims.duckdb`, written only by the epoch runner.
 

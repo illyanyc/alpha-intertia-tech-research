@@ -336,3 +336,37 @@ def test_epoch_regressions():
     assert "outcome fell matched -> blocked" in epoch_regressions(base, rec("b", T0, outcome="blocked"))[-1]
     other = rec("b", T0, outcome="refused", phenomenon="time travel to 1900")
     assert epoch_regressions(base, other) == []
+
+
+class GraphService(FakeService):
+    def __init__(self):
+        super().__init__()
+        self.graph_calls = []
+        self.previous = None
+
+    async def graph_job(self, *, concepts):
+        self.graph_calls.append(concepts)
+        return {"started": {"job_id": f"g{len(self.graph_calls)}", "status": "running"}, "previous": self.previous}
+
+
+async def test_graph_job_runs_nightly_and_checks_the_crawl_only_where_enabled(tmp_path):
+    hour = T0.astimezone().hour
+    s, _, _, _, store = make(tmp_path, graph_nightly=True, graph_nightly_hour=hour, graph_crawl_check_minutes=60)
+    svc = GraphService()
+    s.service = svc
+    await s.tick(T0)
+    assert svc.graph_calls == []  # the host did not opt in (RESEARCH_GRAPH_SCHEDULE unset)
+    s.graph_schedule = True
+    await s.tick(T0)
+    assert svc.graph_calls == [True]  # nightly hour: concepts, rebuild, backup
+    await s.tick(T0 + timedelta(minutes=10))
+    assert svc.graph_calls == [True]
+    svc.previous = {"job_id": "g1", "status": "done", "concepts": {"extracted": 12, "spend_usd": 0.01},
+                    "build": {"build_id": "b2", "in_corpus": 500, "concepts": 900}}
+    await s.tick(T0 + timedelta(minutes=61))
+    assert svc.graph_calls == [True, False]  # crawl check: free rebuild only if papers were added
+    digest = store.digest((T0 + timedelta(minutes=61)).astimezone().date().isoformat())
+    assert "graph job g1: done" in digest and "build b2: 500 papers" in digest
+    await s.tick(T0 + timedelta(days=1))
+    assert svc.graph_calls == [True, False, True]
+    assert store.status()["graph"]["scheduled"] is True

@@ -81,6 +81,13 @@ tier = "undergrad"
 max_tokens = 1200
 expected_output_tokens = 300
 
+# Spot-check of graph concept extraction: a validator-tier model from a different family than the
+# extractor (enforced in code). Charged to config/graph-caps.toml.
+[agents.graph_audit]
+tier = "validator_work"
+max_tokens = 2000
+expected_output_tokens = 500
+
 [agents.chat_digest]
 tier = "undergrad"
 max_tokens = 2048

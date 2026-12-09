@@ -8,6 +8,8 @@ Group=research
 WorkingDirectory=/srv/research/app
 # The API token, the developer token, and the bot's GitHub token. Never provider keys.
 LoadCredential=scheduler.env:/etc/research/scheduler.env
+# This host runs the graph job's schedule (the API does the work with its own keys).
+Environment=RESEARCH_GRAPH_SCHEDULE=1
 ExecStart=/bin/bash /srv/research/app/deploy/run-with-env.sh ${CREDENTIALS_DIRECTORY}/scheduler.env -- /srv/research/app/.venv/bin/research-scheduler --state /srv/research/app/state --repo /srv/research/app
 Restart=on-failure
 RestartSec=30

@@ -35,3 +35,11 @@ nightly_eval_cmd = [
   "--cases", "evals/cases.json", "--heldout", "evals/heldout.json",
   "--caps", "config/eval-caps.toml", "--out", "{out}",
 ]
+
+# Graph job (research-graph's nightly): incremental concept extraction, rebuild, and Parquet backup once a
+# night, plus a free rebuild whenever the crawl adds papers. The scheduler only triggers it; the API runs it
+# with its own keys, under config/graph-caps.toml. Runs only where RESEARCH_GRAPH_SCHEDULE=1 is set for the
+# scheduler (the DigitalOcean unit sets it), so a host opts in explicitly.
+graph_nightly = true
+graph_nightly_hour = 2
+graph_crawl_check_minutes = 60

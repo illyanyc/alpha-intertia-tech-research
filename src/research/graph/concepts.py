@@ -7,13 +7,16 @@ abstract; anything else is dropped, not repaired, so a bad relation never costs 
 Extractions are an ingest cost, charged to ``config/graph-caps.toml`` through a separate ``SpendLedger``
 (``state/graph/graph-spend.sqlite``), never to the epoch caps. One extraction run is one ledger "epoch"
 (``graph:<run_id>``) capped at ``epoch_usd``; the run stops cleanly when the next call would pass a cap.
-Raw output is kept in ``concepts.duckdb`` across builds, keyed by work and ``extractor_ver``.
+Raw output is kept in ``concepts.duckdb`` across builds, keyed by work and ``extractor_ver``. Before the
+corpus passes ``spot_check_over`` extractions, ``research.graph.audit`` spot-checks a sample with a model from
+another family; a failed audit quarantines that model's extractions (status ``rejected``).
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import random
 import re
 import tomllib
 from collections import Counter
@@ -58,6 +61,11 @@ CREATE TABLE IF NOT EXISTS raw_relations (
     work_id VARCHAR NOT NULL, a VARCHAR NOT NULL, b VARCHAR NOT NULL, rel VARCHAR NOT NULL, quote VARCHAR,
     extractor_ver VARCHAR NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audits (
+    run_id VARCHAR NOT NULL, extractor_ver VARCHAR NOT NULL, extractor_model VARCHAR NOT NULL,
+    auditor_model VARCHAR NOT NULL, sample INTEGER, items INTEGER, correct INTEGER, precision DOUBLE,
+    passed BOOLEAN NOT NULL, created_at VARCHAR NOT NULL
+);
 """
 
 
@@ -82,8 +90,11 @@ class ExtractionSettings(BaseModel):
     concurrency: int = 8
     max_abstract_chars: int = 4000
     min_abstract_chars: int = 200
-    # Hand-check 200 abstracts before any run over this many papers (the design note's quality control).
-    hand_check_over: int = 10_000
+    # Before extractions pass this many, a model from another family audits a random sample against the
+    # verbatim-quote rule; extraction continues only at or above the precision floor.
+    spot_check_over: int = 10_000
+    spot_check_sample: int = 200
+    spot_check_min_precision: float = 0.9
 
 
 class ExtractionReport(BaseModel):
@@ -190,9 +201,52 @@ class ConceptStore:
         rows = self._con.execute("SELECT status, COUNT(*) FROM extractions GROUP BY status").fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    def ok_ids(self, model: str, extractor_ver: str = EXTRACTOR_VER) -> list[str]:
+        rows = self._con.execute("SELECT work_id FROM extractions WHERE extractor_ver = ? AND model = ? AND "
+                                 "status = 'ok' ORDER BY work_id", [extractor_ver, model]).fetchall()
+        return [r[0] for r in rows]
 
-class HandCheckRequired(RuntimeError):
-    pass
+    def extraction(self, work_id: str, extractor_ver: str = EXTRACTOR_VER) -> AbstractConcepts:
+        concepts = self._con.execute("SELECT label, type FROM raw_concepts WHERE work_id = ? AND extractor_ver = ?",
+                                     [work_id, extractor_ver]).fetchall()
+        relations = self._con.execute(
+            "SELECT a, b, rel, quote FROM raw_relations WHERE work_id = ? AND extractor_ver = ?",
+            [work_id, extractor_ver]).fetchall()
+        return AbstractConcepts.model_construct(
+            concepts=[ConceptItem.model_construct(label=lab, type=t) for lab, t in concepts],
+            relations=[ConceptRelation.model_construct(a=a, b=b, rel=r, quote=q) for a, b, r, q in relations])
+
+    def save_audit(self, row: dict) -> None:
+        self._con.execute(
+            "INSERT INTO audits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [row["run_id"], row.get("extractor_ver", EXTRACTOR_VER), row["extractor_model"], row["auditor_model"],
+             row["sample"], row["items"], row["correct"], row["precision"], row["passed"],
+             datetime.now(UTC).isoformat()])
+
+    def latest_audit(self, model: str, extractor_ver: str = EXTRACTOR_VER) -> dict | None:
+        row = self._con.execute(
+            "SELECT run_id, auditor_model, sample, items, correct, precision, passed, created_at FROM audits "
+            "WHERE extractor_ver = ? AND extractor_model = ? ORDER BY created_at DESC LIMIT 1",
+            [extractor_ver, model]).fetchone()
+        if row is None:
+            return None
+        keys = ("run_id", "auditor_model", "sample", "items", "correct", "precision", "passed", "created_at")
+        return dict(zip(keys, row, strict=True))
+
+    def quarantine(self, model: str, extractor_ver: str = EXTRACTOR_VER) -> int:
+        """A failed spot-check: builds stop using every extraction this model made."""
+        n = len(self.ok_ids(model, extractor_ver))
+        self._con.execute("UPDATE extractions SET status = 'rejected', detail = 'failed spot-check' "
+                          "WHERE extractor_ver = ? AND model = ? AND status = 'ok'", [extractor_ver, model])
+        return n
+
+
+def candidates(works: Sequence[Work], store: ConceptStore, cfg: ExtractionSettings) -> list[Work]:
+    """In-corpus works with a usable abstract and no extraction yet, core first, then by citations."""
+    done = store.done()
+    todo = [w for w in works if w.in_corpus and len(w.abstract) >= cfg.min_abstract_chars and w.work_id not in done]
+    todo.sort(key=lambda w: (w.hop if w.hop is not None else 99, -w.cited_by, w.work_id))
+    return todo
 
 
 def user_prompt(work: Work, max_chars: int) -> str:
@@ -207,20 +261,20 @@ async def extract(
     run_id: str,
     settings: ExtractionSettings | None = None,
     limit: int | None = None,
-    hand_checked: bool = False,
+    sample_seed: str | None = None,
 ) -> ExtractionReport:
-    """Extract concepts for in-corpus works with an abstract and no extraction yet, until the cap stops it."""
+    """Extract concepts for in-corpus works with an abstract and no extraction yet, until the cap stops it.
+
+    Spot-checking is the caller's job (``research.graph.audit.extract_checked``). ``sample_seed`` picks the
+    works at random instead of core-first, for an audit sample."""
     cfg = settings or ExtractionSettings()
     ledger: SpendLedger = models.ledger
-    done = store.done()
-    todo = [w for w in works if w.in_corpus and len(w.abstract) >= cfg.min_abstract_chars and w.work_id not in done]
-    todo.sort(key=lambda w: (w.hop if w.hop is not None else 99, -w.cited_by, w.work_id))
+    todo = candidates(works, store, cfg)
+    if sample_seed is not None:
+        random.Random(sample_seed).shuffle(todo)  # noqa: S311 - sampling, not security
     if limit is not None:
-        todo = todo[:limit]
+        todo = todo[:max(0, limit)]
     report = ExtractionReport(run_id=run_id, candidates=len(todo))
-    if len(todo) > cfg.hand_check_over and not hand_checked:
-        raise HandCheckRequired(f"{len(todo)} abstracts is over {cfg.hand_check_over}: hand-check 200 extractions "
-                                "first, then rerun with --hand-checked")
     epoch_id = f"graph:{run_id}"
     model = models.routing.agents[ROLE].model
     queue: asyncio.Queue[Work] = asyncio.Queue()
