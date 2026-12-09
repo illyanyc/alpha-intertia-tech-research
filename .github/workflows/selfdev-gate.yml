@@ -1,6 +1,6 @@
 name: selfdev-gate
 
-# Defined on main; gates developer-agent PRs (head branches selfdev/*).
+# Gates developer-agent PRs (head branches selfdev/*).
 #   guard: main's code reads the PR diff as data. Every path must be allowlisted, nothing protected,
 #          no forbidden added line. A human PR passes with a notice: this gate is not its reviewer.
 #   evals: only for an eligible, same-repo, non-revert selfdev PR. Runs the frozen eval cases and
@@ -9,9 +9,12 @@ name: selfdev-gate
 #          against the base. The PR code runs here with the selfdev-evals environment's keys, so use
 #          separate low-cap keys there; the guard rejects env, file, process, and network access.
 # The scheduler on the host merges only when test, guard, and evals all succeed (revert PRs: test
-# and guard). It never checks out PR code anywhere else.
+# and guard), and re-runs the same guard on the PR diff itself before merging, so a PR that edits
+# this workflow (which runs from the PR's merge commit under `pull_request`) still cannot merge.
+# `pull_request`, not `pull_request_target`: GitHub's default event policy blocks the latter on public
+# repositories. Fork PRs get no secrets and are refused below.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
 
 permissions:

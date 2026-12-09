@@ -72,6 +72,13 @@ def test_protected_path_needs_a_human_with_the_right_checkpoint():
     assert verdict.checkpoints == ["cap_increase"]
 
 
+def test_renaming_a_protected_file_away_is_caught():
+    d = ("diff --git a/src/research/spend.py b/src/research/agents/spend.py\nsimilarity index 100%\n"
+         "rename from src/research/spend.py\nrename to src/research/agents/spend.py\n")
+    verdict = evaluate(parse_unified_diff(d), BRANCH)
+    assert not verdict.eligible and verdict.protected == ["src/research/spend.py"]
+
+
 def test_deleting_a_protected_file_is_caught():
     d = "diff --git a/src/research/spend.py b/src/research/spend.py\n--- a/src/research/spend.py\n+++ /dev/null\n-x\n"
     verdict = evaluate(parse_unified_diff(d), BRANCH)

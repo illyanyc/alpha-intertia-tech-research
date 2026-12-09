@@ -34,6 +34,7 @@ class FakeGitHub:
         self.pr = {"number": 7, "html_url": "https://github.com/o/r/pull/7", "title": "selfdev: x", "merged": False,
                    "state": "open", "mergeable": True, "head": {"sha": ""}}
         self.runs = []
+        self.diff = ""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
@@ -42,6 +43,8 @@ class FakeGitHub:
         path = request.url.path.removeprefix("/repos/o/r")
         if request.method == "POST" and path == "/pulls":
             return httpx.Response(201, json={**self.pr, "title": body["title"]})
+        if request.method == "GET" and path == "/pulls/7" and "diff" in request.headers["accept"]:
+            return httpx.Response(200, text=self.diff)
         if request.method == "GET" and path == "/pulls/7":
             return httpx.Response(200, json=self.pr)
         if path.endswith("/check-runs"):
@@ -77,7 +80,13 @@ async def test_open_pr_pushes_a_branch_and_opens_the_pr(repos, tmp_path):
 
     fake.pr["head"]["sha"] = pr.head_sha
     fake.runs = [{"name": n, "status": "completed", "conclusion": "success"} for n in ("test", "guard", "evals")]
+    fake.diff = sh(origin, "diff", "main", "selfdev/e1")
     assert (await b.status(pr)).state == "green"
+    fake.diff += ("diff --git a/.github/workflows/selfdev-gate.yml b/.github/workflows/selfdev-gate.yml\n"
+                  "--- a/.github/workflows/selfdev-gate.yml\n+++ b/.github/workflows/selfdev-gate.yml\n-x\n+y\n")
+    st = await b.status(pr)
+    assert st.state == "failed" and st.guard_failed and "host guard" in st.detail
+    fake.diff = sh(origin, "diff", "main", "selfdev/e1")
     assert await b.merge(pr) == "m" * 40
     fake.pr["head"]["sha"] = "f" * 40
     st = await b.status(pr)

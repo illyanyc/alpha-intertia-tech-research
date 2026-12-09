@@ -21,7 +21,7 @@ from typing import Literal, Protocol
 import httpx
 from pydantic import BaseModel, Field
 
-from research.selfdev.guard import REVERT_PREFIX
+from research.selfdev.guard import REVERT_PREFIX, evaluate, parse_unified_diff
 from research.selfdev.models import CodeProposal, utcnow
 
 PRState = Literal["pending", "green", "failed", "merged", "closed"]
@@ -87,6 +87,13 @@ class GitHubAPI:
 
     async def get_pr(self, number: int) -> dict:
         return await self._req("GET", f"/pulls/{number}")
+
+    async def diff(self, number: int) -> str:
+        resp = await self._client.get(f"/repos/{self.repo}/pulls/{number}",
+                                      headers={**self._headers, "Accept": "application/vnd.github.diff"})
+        if resp.status_code >= 400:
+            raise BotError(f"GitHub diff for #{number}: {resp.status_code}")
+        return resp.text
 
     async def check_runs(self, sha: str) -> list[dict]:
         return (await self._req("GET", f"/commits/{sha}/check-runs", params={"per_page": 100}))["check_runs"]
@@ -213,6 +220,11 @@ class GitBot:
             return PRStatus("failed", "merge conflicts with main")
         state, detail, guard_failed = checks_state(await self.api.check_runs(sha),
                                                    REQUIRED_REVERT if pr.revert else REQUIRED)
+        if state == "green":
+            # The CI guard runs from the PR's own workflow file, so check the diff here too.
+            verdict = evaluate(parse_unified_diff(await self.api.diff(pr.number)), pr.branch)
+            if not verdict.eligible:
+                return PRStatus("failed", "host guard: " + "; ".join(verdict.reasons)[:500], guard_failed=True)
         return PRStatus(state, detail, guard_failed=guard_failed)
 
     async def merge(self, pr: TrackedPR) -> str:

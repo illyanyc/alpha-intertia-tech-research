@@ -73,7 +73,7 @@ def test_scheduler_is_restarted_by_the_updater_and_never_reads_service_env():
 
 def test_selfdev_gate_runs_trusted_code_and_frozen_evals():
     wf = (ROOT / ".github" / "workflows" / "selfdev-gate.yml").read_text()
-    assert "pull_request_target" in wf and "persist-credentials: false" in wf
+    assert "\n  pull_request:\n" in wf and "persist-credentials: false" in wf
     guard_job = wf.split("\n  evals:\n")[0]
     assert "github.event.pull_request.head.sha" not in guard_job  # the guard reads the PR only as data
     assert "python -m research.selfdev.guard" in guard_job
