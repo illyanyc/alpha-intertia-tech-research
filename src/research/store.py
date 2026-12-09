@@ -266,12 +266,12 @@ class Store:
         attrs = {k: v for k, v in rows[0].items() if k not in {"vector", "$dist"}}
         return ItemRecord(id=str(attrs.pop("id")), corpus=corpus, attributes=attrs)
 
-    async def search(self, req: SearchRequest) -> SearchResponse:
+    async def search(self, req: SearchRequest, *, lexical_only: bool = False) -> SearchResponse:
         started = time.perf_counter()
         ns = self.ns(req.corpus)
         flt = build_filters(req.filters)
         fetch = max(req.k * 3, 30)
-        vector = await self._embedder.embed_query(req.query) if self._embedder else None
+        vector = await self._embedder.embed_query(req.query) if self._embedder and not lexical_only else None
 
         def sub(rank_by: Any) -> dict[str, Any]:
             q: dict[str, Any] = {"rank_by": rank_by, "top_k": fetch, "exclude_attributes": RETURN_ALL_BUT_VECTOR}

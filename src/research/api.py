@@ -20,6 +20,7 @@ from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
 from research.epoch_configs import ConfigPreset, presets
+from research.library import LibraryClient, StoreLibraryClient, library_router
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
 from research.queue import EpochManager, QueueState
 from research.runtime import Runtime, build_runtime
@@ -30,10 +31,16 @@ from research.store import CORPUS_NAMESPACES, Store
 log = logging.getLogger("research.api")
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard" / "index.html"
 CHAT_DASHBOARD = DASHBOARD.with_name("chat.html")
+LIBRARY_DASHBOARD = DASHBOARD.with_name("library.html")
 GITHUB_REPO = os.environ.get("RESEARCH_GITHUB_REPO", "illyanyc/alpha-intertia-tech-research")
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
+# Raw previews are fetched with the bearer token and shown from blob: URLs (PDF, images) or a sandboxed srcdoc
+# frame (HTML snapshots); the PDF viewer runs as a plugin inside the blob document, hence object-src blob:.
+LIBRARY_CSP = CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:") + (
+    "; frame-src 'self' blob:; object-src 'self' blob:"
 )
 
 
@@ -109,7 +116,8 @@ def _check_bearer(token: SecretStr | None, authorization: str | None, name: str)
 
 
 def create_app(
-    settings: Settings | None = None, store: Store | None = None, runtime: Runtime | None = None
+    settings: Settings | None = None, store: Store | None = None, runtime: Runtime | None = None,
+    library: LibraryClient | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -121,6 +129,9 @@ def create_app(
             rt = await build_runtime(cfg)
         app.state.runtime = rt
         app.state.store = rt.store if rt else store
+        app.state.library = library or StoreLibraryClient(
+            app.state.store, discovery_log=rt.discovery.log if rt and rt.discovery else None,
+            limits=rt.discovery.config.limits if rt and rt.discovery else None, raw_root=cfg.state_dir / "raw")
         app.state.manager = EpochManager(rt.runner) if rt else None
         if app.state.manager is not None:
             app.state.manager.start()
@@ -190,9 +201,9 @@ def create_app(
     async def warm(req: WarmRequest, store: StoreDep) -> WarmResponse:
         return WarmResponse(namespaces=await store.warm(req.corpora))
 
-    def page(path: Path) -> HTMLResponse:
+    def page(path: Path, csp: str = CSP) -> HTMLResponse:
         return HTMLResponse(path.read_text(), headers={
-            "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
             "Cache-Control": "no-store",
         })
 
@@ -204,7 +215,12 @@ def create_app(
     async def chat_dashboard() -> HTMLResponse:
         return page(CHAT_DASHBOARD)
 
+    @app.get("/library", response_class=HTMLResponse)
+    async def library_dashboard() -> HTMLResponse:
+        return page(LIBRARY_DASHBOARD, LIBRARY_CSP)
+
     app.include_router(chat_router(auth))
+    app.include_router(library_router(auth))
 
     @app.get("/status", dependencies=auth)
     async def status(rt: RuntimeDep, mgr: ManagerDep) -> dict[str, Any]:
