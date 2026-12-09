@@ -27,7 +27,7 @@ from research.models import (
     RefereeReport,
     utcnow,
 )
-from research.models_client import ModalModelProvider, build_providers
+from research.models_client import ModalModelProvider, build_providers, chat_completions_url
 from research.review_worker import review_once
 from research.runtime import build_runtime
 from research.sandbox import JobResult, RunOutput
@@ -53,19 +53,32 @@ async def test_modal_provider_speaks_chat_completions_over_httpx():
         })
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = ModalModelProvider("modal-test-key", "https://models.example.invalid/v1/", client=client)
-    reply = await provider.complete(model="kimi-k3.1-pro", system="sys", user="hi", max_tokens=777)
-    assert seen["url"] == "https://models.example.invalid/v1/chat/completions"
-    assert seen["auth"] == "Bearer modal-test-key"
-    assert seen["body"] == {"model": "kimi-k3.1-pro", "max_tokens": 777,
+    provider = ModalModelProvider("wk-test.ws-test", {"moonshotai/Kimi-K3.1-Pro": "https://kimi.example.invalid/"},
+                                  client=client)
+    reply = await provider.complete(model="moonshotai/Kimi-K3.1-Pro", system="sys", user="hi", max_tokens=777)
+    assert seen["url"] == "https://kimi.example.invalid/v1/chat/completions"
+    assert seen["auth"] == "Bearer wk-test.ws-test"  # Proxy Token id.secret
+    assert seen["body"] == {"model": "moonshotai/Kimi-K3.1-Pro", "max_tokens": 777,
                             "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]}
     assert reply.text == '{"ok": true}' and reply.input_tokens == 120 and reply.output_tokens == 30
     assert reply.reasoning_kind == "raw"
 
 
-def test_build_providers_needs_the_modal_url():
+async def test_modal_provider_refuses_a_model_without_a_url():
+    provider = ModalModelProvider("wk.ws", {}, client=httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda r: httpx.Response(500))))
+    with pytest.raises(RuntimeError, match="MODAL_MODEL_API_URLS"):
+        await provider.complete(model="zai-org/GLM-5.3", system="s", user="u", max_tokens=1)
+
+
+def test_chat_completions_url():
+    assert chat_completions_url("https://a.modal.run") == "https://a.modal.run/v1/chat/completions"
+    assert chat_completions_url("https://a.modal.run/v1/") == "https://a.modal.run/v1/chat/completions"
+
+
+def test_build_providers_needs_the_modal_urls():
     assert set(build_providers({"modal": "k"})) == set()
-    assert set(build_providers({"modal": "k"}, modal_base_url="https://x.invalid")) == {"modal"}
+    assert set(build_providers({"modal": "k"}, modal_urls={"m": "https://x.invalid"})) == {"modal"}
     assert build_providers({"openai": "x", "gemini": "y"}) == {}
 
 

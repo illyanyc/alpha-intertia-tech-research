@@ -28,10 +28,10 @@ def main() -> None:
         print(json.dumps(LeanBatchRun(status="disabled").model_dump()))
         return
     backend = None
-    if settings.leanstral_url and settings.modal_token_id and settings.modal_token_secret:
+    if settings.leanstral_url and settings.modal_proxy_token_id and settings.modal_proxy_token_secret:
         backend = HttpLeanstralBackend(settings.leanstral_url.get_secret_value(),
-                                       settings.modal_token_id.get_secret_value(),
-                                       settings.modal_token_secret.get_secret_value())
+                                       settings.modal_proxy_token_id.get_secret_value(),
+                                       settings.modal_proxy_token_secret.get_secret_value())
     gates, _ = build_gates(settings)
     sandbox = gates.sandbox if isinstance(gates, SandboxGates) else None
 

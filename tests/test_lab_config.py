@@ -20,12 +20,12 @@ def test_shipped_tiers_match_the_routing_design():
     assert model["pi"] == "claude-fable-5-2" and r.tiers["pi"].fallback == "claude-opus-5-5"
     assert model["solver"] == "claude-opus-5-5"
     assert model["formalizer"] == model["lean"] == "claude-sonnet-5-5"
-    assert model["modeling"] == model["engineering"] == "kimi-k3.1-pro"
+    assert model["modeling"] == model["engineering"] == "moonshotai/Kimi-K3.1-Pro"
     assert r.tiers["postdoc_code"].fallback == "claude-sonnet-5-5"
-    assert model["research"] == model["chat_digest"] == "deepseek-v4.1-flash-1017"
+    assert model["research"] == model["chat_digest"] == "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     assert r.tiers["undergrad"].fallback == "claude-haiku-5-5"
-    assert model["validator_card"] == "kimi-k3.1-pro" and model["validator_work"] == "claude-sonnet-5-5"
-    assert model["review"] == "claude-sonnet-5-5" and model["faculty_reader"] == "glm-5.3"
+    assert model["validator_card"] == "moonshotai/Kimi-K3.1-Pro" and model["validator_work"] == "claude-sonnet-5-5"
+    assert model["review"] == "claude-sonnet-5-5" and model["faculty_reader"] == "zai-org/GLM-5.3"
     assert r.lab.enabled and not r.lean_batch.enabled
     assert r.escalation.per_epoch == 1 and r.escalation.min_remaining_usd == 0.50
     assert r.lean_batch.hold_usd() == pytest.approx(0.8317, abs=1e-3)

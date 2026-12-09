@@ -23,17 +23,17 @@ model = "claude-sonnet-5-5"
 description = "Postdoc, formal: formalizer, Lean first pass"
 
 [tiers.postdoc_code]
-model = "kimi-k3.1-pro"
+model = "moonshotai/Kimi-K3.1-Pro"
 fallback = "claude-sonnet-5-5"   # notebook crash: one Kimi retry, then Sonnet
 description = "Postdoc, code: blinded notebook, ProductPath"
 
 [tiers.undergrad]
-model = "deepseek-v4.1-flash-1017"
+model = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 fallback = "claude-haiku-5-5"    # quote-match failure or recall drop: rerun on Haiku-class
 description = "Undergrads: search shards, discovery, digests"
 
 [tiers.validator_card]
-model = "kimi-k3.1-pro"
+model = "moonshotai/Kimi-K3.1-Pro"
 description = "Validator A: referees the Anthropic-written card"
 
 [tiers.validator_work]
@@ -49,7 +49,7 @@ model = "claude-opus-5-5"
 description = "Self-rewrite developer (selfdev): proposes code PRs; never merges protected core"
 
 [tiers.faculty_reader]
-model = "glm-5.3"
+model = "zai-org/GLM-5.3"
 description = "Faculty reader: independent, authors nothing; approval required"
 
 # Model family, for the independence rule: a reviewer of the author's family may veto but never
@@ -59,9 +59,9 @@ description = "Faculty reader: independent, authors nothing; approval required"
 "claude-opus-5-5" = "anthropic"
 "claude-sonnet-5-5" = "anthropic"
 "claude-haiku-5-5" = "anthropic"
-"kimi-k3.1-pro" = "moonshot"
-"glm-5.3" = "zai"
-"deepseek-v4.1-flash-1017" = "deepseek"
+"moonshotai/Kimi-K3.1-Pro" = "moonshot"
+"zai-org/GLM-5.3" = "zai"
+"deepseek-ai/DeepSeek-V4.1-Flash-1017" = "deepseek"
 "leanstral-1.5" = "mistral"
 
 # ---------------------------------------------------------------- agents

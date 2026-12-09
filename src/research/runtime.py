@@ -96,7 +96,7 @@ async def build_runtime(
         raise RuntimeError("config/models.toml breaks the lab rules: " + "; ".join(problems))
     models = ModelClient(ledger, routing,
                          providers if providers is not None else build_providers(settings.provider_keys(),
-                                                                         modal_base_url=settings.modal_model_api_url))
+                                                                         modal_urls=settings.modal_model_api_urls))
     prompts = PromptLibrary()
     sink = LocalRecordSink(settings.state_dir)
     sandbox_mode = "injected"

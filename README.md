@@ -120,7 +120,8 @@ Agents use it as the `discover_literature` tool (`research.discovery.tool.tool_s
 
 `config/models.toml` maps each agent to a tier and each tier to a model; change a model there, not in
 code. No Gemini or OpenAI anywhere: Claude (including Fable) on the Claude API, and open models on
-Modal's per-token Model APIs (`MODAL_API_KEY`, `MODAL_MODEL_API_URL`).
+Modal's per-token Model APIs (a Modal Proxy Token in `MODAL_PROXY_TOKEN_ID` / `MODAL_PROXY_TOKEN_SECRET`,
+and one service URL per model in `MODAL_MODEL_API_URLS`).
 
 | Tier | Model | Does |
 |---|---|---|

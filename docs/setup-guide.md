@@ -53,11 +53,17 @@ environment so no child process can inherit them.
 
 1. Create an Anthropic API key (`ANTHROPIC_API_KEY`) and put it in the same `service.env`. Never put it
    in the reviewer's env file. Gemini and OpenAI were dropped on 2026-12-09.
-   Create a Modal Model API key (`MODAL_API_KEY`) and set `MODAL_MODEL_API_URL` to the Model API base
-   URL; the Kimi, DeepSeek, and GLM tiers in `config/models.toml` run there. Confirm the model ids in
-   `config/prices.toml` match Modal's catalogue names, and confirm Modal's data-retention terms before
-   corpus text flows there. `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` are only for the optional Leanstral
-   batch (section 5).
+   The Kimi, DeepSeek, and GLM tiers run on Modal Model APIs (per token, zero data retention: Modal
+   does not store prompts or responses and does not train on them). In Modal:
+   - Create a Proxy Token (Settings -> Proxy Tokens, or `modal workspace proxy-tokens create`). Model
+     APIs accept only a Proxy Token (`wk-...` / `ws-...`); the account token from `modal token new` does
+     not work. Put it in `MODAL_PROXY_TOKEN_ID` / `MODAL_PROXY_TOKEN_SECRET`.
+   - Create one Model API per model (dashboard, or
+     `modal endpoint create --shared --model moonshotai/Kimi-K3.1-Pro`, then the same for
+     `deepseek-ai/DeepSeek-V4.1-Flash-1017` and `zai-org/GLM-5.3`), and copy each service URL into
+     `MODAL_MODEL_API_URLS` as `model=url` pairs.
+   - Set a workspace budget: Model API tokens are billed from the first request and the Starter plan's
+     $30 credit does not cover them.
 2. Check `config/prices.toml`. Each model id comes from the installed SDKs' model lists, and each
    price comes from the scope doc's rate card, which names price lines rather than model ids. Confirm
    each pairing against the provider's price page, then set `confirmed = true`.
@@ -174,10 +180,9 @@ Nothing on DigitalOcean was created. `doctl` on the laptop is authenticated as
 TURBOPUFFER_API_KEY=
 TURBOPUFFER_REGION=
 ANTHROPIC_API_KEY=
-MODAL_API_KEY=               # Modal Model APIs (Kimi, DeepSeek, GLM tiers)
-MODAL_MODEL_API_URL=         # Model API base URL; requests go to <url>/chat/completions
-MODAL_TOKEN_ID=              # optional: Leanstral batch proxy auth
-MODAL_TOKEN_SECRET=          # optional: Leanstral batch proxy auth
+MODAL_PROXY_TOKEN_ID=        # Modal Proxy Token (wk-...): Model APIs and the Leanstral batch
+MODAL_PROXY_TOKEN_SECRET=    # (ws-...)
+MODAL_MODEL_API_URLS=        # moonshotai/Kimi-K3.1-Pro=https://...,deepseek-ai/DeepSeek-V4.1-Flash-1017=https://...,zai-org/GLM-5.3=https://...
 LEANSTRAL_URL=               # optional: the deployed Leanstral prove endpoint
 RESEARCH_API_TOKEN=          # openssl rand -hex 24
 RESEARCH_REVIEWER_TOKEN=     # openssl rand -hex 24, same value as reviewer.env
@@ -212,8 +217,8 @@ EMBEDDER_URL=http://127.0.0.1:8711
 - The agent service, its keys, the reviewer, and the dashboard never run on Modal.
 
 **Leanstral 1.5 nightly batch (optional, off)**: `modal deploy deploy/modal/leanstral_app.py` puts
-Leanstral on one H200 ($4.99/hour, 10-minute hard limit, scales to zero). Then set `LEANSTRAL_URL`,
-`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` in `service.env`, set `[lean_batch] enabled = true` in
+Leanstral on one H200 ($4.99/hour, 10-minute hard limit, scales to zero). Then set `LEANSTRAL_URL`
+in `service.env` (it uses the same Proxy Token), set `[lean_batch] enabled = true` in
 `config/models.toml`, and run `research-lean-batch` nightly. It sees only locked statements, and its
 proofs count only after they compile on the sandbox droplet.
 
@@ -317,10 +322,11 @@ the running epoch).
 | `TURBOPUFFER_REGION` | no | Illya | service.env, Actions var | Turbopuffer region (default `gcp-us-central1`) |
 | `TPUF_NAMESPACE_PREFIX` | no | optional | service.env | Prefix for every namespace (staging) |
 | `ANTHROPIC_API_KEY` | yes | Illya | service.env, Actions | Claude |
-| `MODAL_API_KEY` | yes | Illya | service.env | Modal Model APIs: the Kimi, DeepSeek, and GLM tiers |
-| `MODAL_MODEL_API_URL` | no | Illya | service.env | Modal Model API base URL |
-| `MODAL_TOKEN_ID` | yes | optional (Illya) | service.env | Proxy auth for the optional Leanstral batch |
-| `MODAL_TOKEN_SECRET` | yes | optional (Illya) | service.env | Proxy auth for the optional Leanstral batch |
+| `MODAL_PROXY_TOKEN_ID` | yes | Illya | service.env | Modal Proxy Token id: Model APIs and the Leanstral batch |
+| `MODAL_PROXY_TOKEN_SECRET` | yes | Illya | service.env | Modal Proxy Token secret |
+| `MODAL_MODEL_API_URLS` | no | Illya | service.env | `model=url` pairs, one Model API service URL per model |
+| `MODAL_TOKEN_ID` | yes | optional (Illya) | laptop only | Account token from `modal token new`, for deploys; not used by the service |
+| `MODAL_TOKEN_SECRET` | yes | optional (Illya) | laptop only | Account token secret, for deploys |
 | `LEANSTRAL_URL` | yes | optional (Illya) | service.env | The deployed Leanstral prove endpoint |
 | `RESEARCH_API_TOKEN` | yes | install.sh generates (home); Illya (droplet) | service.env | Dashboard and HTTP API bearer token |
 | `RESEARCH_REVIEWER_TOKEN` | yes | install.sh generates | service.env and reviewer.env | Reviewer-only model proxy token |

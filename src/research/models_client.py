@@ -82,18 +82,30 @@ class AnthropicProvider:
         )
 
 
+def chat_completions_url(service_url: str) -> str:
+    base = service_url.rstrip("/")
+    return base + ("/chat/completions" if base.endswith("/v1") else "/v1/chat/completions")
+
+
 class ModalModelProvider:
-    """Open models on Modal's per-token Model APIs (chat-completions wire format) over ``httpx``."""
+    """Open models on Modal's per-token Model APIs (Chat Completions) over ``httpx``.
+
+    Each Model API (one per model, ``modal endpoint create --shared --model <id>``) has its own service
+    URL. Requests authenticate with a Modal Proxy Token sent as ``Bearer <token id>.<token secret>``."""
 
     name = "modal"
 
-    def __init__(self, api_key: str, base_url: str, *, client: httpx.AsyncClient | None = None) -> None:
-        self._url = base_url.rstrip("/") + "/chat/completions"
-        self._headers = {"Authorization": f"Bearer {api_key}"}
+    def __init__(self, proxy_token: str, service_urls: dict[str, str], *,
+                 client: httpx.AsyncClient | None = None) -> None:
+        self._urls = {model: chat_completions_url(url) for model, url in service_urls.items()}
+        self._headers = {"Authorization": f"Bearer {proxy_token}"}
         self._client = client or httpx.AsyncClient(timeout=600)
 
     async def complete(self, *, model: str, system: str, user: str, max_tokens: int) -> ProviderReply:
-        resp = await self._client.post(self._url, headers=self._headers, json={
+        url = self._urls.get(model)
+        if url is None:
+            raise RuntimeError(f"no Modal Model API URL for {model!r}; add it to MODAL_MODEL_API_URLS")
+        resp = await self._client.post(url, headers=self._headers, json={
             "model": model, "max_tokens": max_tokens,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         })
@@ -308,11 +320,12 @@ class ModelClient:
         raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {last_error}")
 
 
-def build_providers(keys: dict[str, str | None], *, modal_base_url: str | None = None) -> dict[str, Provider]:
-    """Instantiate a provider for every key that is present. Modal also needs its endpoint URL."""
+def build_providers(keys: dict[str, str | None], *,
+                    modal_urls: dict[str, str] | None = None) -> dict[str, Provider]:
+    """Instantiate a provider for every key that is present. Modal also needs its Model API URLs."""
     out: dict[str, Provider] = {}
     if keys.get("anthropic"):
         out["anthropic"] = AnthropicProvider(keys["anthropic"])
-    if keys.get("modal") and modal_base_url:
-        out["modal"] = ModalModelProvider(keys["modal"], modal_base_url)
+    if keys.get("modal") and modal_urls:
+        out["modal"] = ModalModelProvider(keys["modal"], modal_urls)
     return out
