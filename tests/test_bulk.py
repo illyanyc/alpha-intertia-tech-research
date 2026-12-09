@@ -1,5 +1,4 @@
 import io
-import json
 from datetime import datetime
 from pathlib import Path
 
@@ -390,38 +389,36 @@ def test_core_filter_quotes_phrases():
 # --------------------------------------------------------------------------- API
 
 
-async def test_library_and_ingest_endpoints(tmp_path):
-    works = {"W1": work("W1", title="Core A", refs=[], pdf="https://repo.example/W1.pdf")}
+async def test_library_page_api_is_served_by_the_bulk_backend(tmp_path):
+    works = {
+        "W1": work("W1", title="Core A", refs=[], pdf="https://repo.example/W1.pdf"),
+        "W2": work("W2", title="Core B paywalled", refs=[]),
+    }
     ingest, job_id, tp, reg = make_ingest(tmp_path, works, {"https://repo.example/W1.pdf": tiny_pdf("grid " * 20)})
     await ingest.run(job_id)
     settings = Settings(api_token=SecretStr("tok-lib-test"), state_dir=tmp_path)
     app = create_app(settings, store=ingest.store)
     h = {"Authorization": "Bearer tok-lib-test"}
     with TestClient(app) as c:
+        assert type(app.state.library).__name__ == "BulkLibraryClient"
         assert c.get("/library/documents").status_code == 401
         page = c.get("/library/documents", params={"corpus": "energy-grid"}, headers=h).json()
-        assert page["total"] == 1 and page["items"][0]["doc_id"] == "openalex:W1" and page["next_cursor"] is None
-        assert page["items"][0]["raw"]["content_type"] == "application/pdf"
-        assert c.get("/library/documents", params={"has_raw": "false"}, headers=h).json()["total"] == 0
+        assert page["total"] == 2 and page["next_cursor"] is None
+        w1 = next(d for d in page["items"] if d["doc_id"] == "openalex:W1")
+        assert w1["kind"] == "bulk" and w1["hop"] == 0 and w1["raw"]["content_type"] == "application/pdf"
+        assert c.get("/library/documents", params={"has_raw": "false"}, headers=h).json()["total"] == 1
         doc = c.get("/library/documents/openalex%3AW1", params={"corpus": "energy-grid"}, headers=h).json()
         assert doc["abstract"] and doc["chunks"] and doc["chunks"][0]["vector"] is None
-        assert doc["chunks"][0]["vector_dim"] == 768
+        assert doc["chunks"][0]["vector_dim"] == 768 and doc["openalex_id"] == "W1"
         withv = c.get("/library/documents/openalex%3AW1", params={"include_vectors": "true"}, headers=h).json()
         assert len(withv["chunks"][0]["vector"]) == 768
         raw = c.get("/library/documents/openalex%3AW1/raw", headers=h)
-        assert (
-            raw.status_code == 200
-            and raw.content.startswith(b"%PDF-")
-            and raw.headers["content-type"] == "application/pdf"
-        )
-        assert (
-            c.get("/library/documents/openalex%3AW1/raw", params={"mode": "url"}, headers=h).json()["expires_at"]
-            is None
-        )
-        assert c.get("/library/documents/nope/raw", headers=h).status_code == 404
+        assert raw.status_code == 200 and raw.content.startswith(b"%PDF-")
+        assert raw.headers["content-type"] == "application/pdf"
+        assert c.get("/library/documents/openalex%3AW1/raw", params={"mode": "url"}, headers=h).status_code == 400
+        assert c.get("/library/documents/openalex%3AW2/raw", headers=h).status_code == 404
         jobs = c.get("/ingest/jobs", headers=h).json()
-        assert jobs[0]["job_id"] == job_id and jobs[0]["status"] == "done" and "0" in jobs[0]["counts"]
-        assert c.post(f"/ingest/jobs/{job_id}/pause", headers=h).json()["status"] == "paused"
-        assert c.post(f"/ingest/jobs/{job_id}/resume", headers=h).json()["status"] == "queued"
-        assert c.get("/ingest/wanted", headers=h).json() == {"items": [], "next_cursor": None, "total": 0}
-    json.dumps(page)
+        assert jobs[0]["job_id"] == job_id and jobs[0]["status"] == "done" and jobs[0]["counts"]["0"]["stored"] == 1
+        assert c.post(f"/ingest/jobs/{job_id}/pause", headers=h).status_code == 409  # finished jobs stay finished
+        wanted = c.get("/ingest/wanted", headers=h).json()
+        assert [w["doc_id"] for w in wanted["items"]] == ["openalex:W2"]

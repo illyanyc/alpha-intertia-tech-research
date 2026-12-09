@@ -15,7 +15,9 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
-from research.bulk.api import library_router
+from research.bulk.jobs import JobStore
+from research.bulk.library_client import BulkLibraryClient
+from research.bulk.rawstore import raw_store_from_settings
 from research.chat.api import chat_router
 from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
@@ -130,7 +132,10 @@ def create_app(
             rt = await build_runtime(cfg)
         app.state.runtime = rt
         app.state.store = rt.store if rt else store
-        app.state.library = library or StoreLibraryClient(
+        bulk_registry = getattr(app.state.store, "registry", None)
+        app.state.library = library or (BulkLibraryClient(
+            app.state.store, bulk_registry, raw_store_from_settings(cfg), JobStore(cfg.state_dir / "ingest.sqlite"),
+        ) if bulk_registry is not None else None) or StoreLibraryClient(
             app.state.store, discovery_log=rt.discovery.log if rt and rt.discovery else None,
             limits=rt.discovery.config.limits if rt and rt.discovery else None, raw_root=cfg.state_dir / "raw")
         app.state.manager = EpochManager(rt.runner) if rt else None
