@@ -12,6 +12,7 @@ from research.selfdev.guard import evaluate, parse_unified_diff
 from research.selfdev.models import CheckpointRequest, CodeChange, CodeProposal
 from research.selfdev.regression import epoch_regressions
 from research.selfdev.scheduler import AutonomyConfig, Scheduler
+from research.spend import Caps
 
 T0 = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 PHENOMENON = "grid resonance near the damping limit"
@@ -55,6 +56,7 @@ class FakeBot:
         self.states = {}
         self.deployed_shas = set()
         self.revert_fails = False
+        self.eval_requests = []
 
     @property
     def can_push(self):
@@ -76,6 +78,9 @@ class FakeBot:
 
     async def close(self, pr, reason):
         self.closed.append((pr.number, reason))
+
+    async def request_evals(self, pr, baseline):
+        self.eval_requests.append((pr.number, baseline))
 
     async def revert(self, merge_sha, epoch_id, reason):
         if self.revert_fails:
@@ -115,12 +120,15 @@ class FakeEvals:
         return report
 
 
-def make(tmp_path, *, automerge=True, can_push=True, developer=None, evals=None, **cfg):
+EVAL_CAPS = Caps(confirmed=True, epoch_usd=0.5, day_usd=10, month_usd=40, epochs_per_day=18)
+
+
+def make(tmp_path, *, automerge=True, can_push=True, developer=None, evals=None, eval_caps=EVAL_CAPS, **cfg):
     store = AutonomyStore(tmp_path)
     config = AutonomyConfig(automerge=automerge, research_every_hours=8, review_wait_minutes=0, nightly_eval=False,
                             **cfg)
     svc, bot, dev = FakeService(), FakeBot(can_push), developer or FakeDeveloper()
-    return Scheduler(config, store, svc, bot, dev, evals), svc, bot, dev, store
+    return Scheduler(config, store, svc, bot, dev, evals, eval_caps=eval_caps), svc, bot, dev, store
 
 
 async def test_epoch_is_submitted_when_due_and_caps_allow(tmp_path):
@@ -269,21 +277,55 @@ async def test_undeployed_merge_rolls_back_and_failed_revert_pauses(tmp_path):
     assert store.control().paused and store.open_checkpoints("rollbacks")
 
 
-async def test_nightly_eval_regression_rolls_back_the_latest_merge(tmp_path):
+class SpendingEvals(FakeEvals):
+    async def run(self, out):
+        report = self.reports.pop(0)
+        out.write_text('{"report": ' + report.model_dump_json() + ', "spend": {"day_usd": 6.5, "month_usd": 6.5}}')
+        return report
+
+
+async def test_weekly_eval_regression_rolls_back_and_runs_at_most_weekly(tmp_path):
     good = EvalReport(prompt_version=1, results=[CaseResult(id="pc", kind="positive_control", status="pass")])
     bad = EvalReport(prompt_version=1, results=[CaseResult(id="pc", kind="positive_control", status="fail")])
-    s, svc, bot, dev, store = make(tmp_path, evals=FakeEvals([good, bad]))
-    s.config.nightly_eval = True
+    s, svc, bot, dev, store = make(tmp_path, evals=SpendingEvals([good, bad]))
+    s.config.nightly_eval, s.config.nightly_eval_hour = True, 3
     night1 = T0.astimezone().replace(hour=3, minute=0)
-    s.config.nightly_eval_hour = 3
     await s.tick(night1)
     assert s.state.last_nightly == night1.date()
-    sha = await merged_and_deployed(s, svc, bot, night1 + timedelta(hours=2))
-    svc.recs.append(rec("ok", night1 + timedelta(hours=3)))
-    await s.tick(night1 + timedelta(hours=4))
-    assert s.state.merged[-1].verified
+    assert s.state.eval_spend[night1.strftime("%Y-%m")] == 6.5  # actual spend from the report
     await s.tick(night1 + timedelta(days=1))
-    assert bot.reverted and bot.reverted[-1][0] == sha and "nightly eval regressed" in bot.reverted[-1][1]
+    assert s.state.last_nightly == night1.date()  # not again within a week
+    sha = await merged_and_deployed(s, svc, bot, night1 + timedelta(days=1, hours=2))
+    svc.recs.append(rec("ok", night1 + timedelta(days=1, hours=3)))
+    await s.tick(night1 + timedelta(days=1, hours=4))
+    assert s.state.merged[-1].verified
+    await s.tick(night1 + timedelta(days=7))
+    assert bot.reverted and bot.reverted[-1][0] == sha and "weekly eval regressed" in bot.reverted[-1][1]
+
+
+async def test_evals_are_requested_only_within_the_monthly_budget(tmp_path):
+    s, svc, bot, dev, store = make(tmp_path)
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s.tick(T0)
+    (pr,) = bot.opened
+    bot.states[pr.number] = PRStatus("needs_evals", "test and guard are green")
+    await s.tick(T0 + timedelta(minutes=5))
+    assert bot.eval_requests == [(pr.number, None)] and s.state.open_prs[0].evals_requested
+    assert s.state.eval_spend[T0.strftime("%Y-%m")] == 9.0  # worst case: 18 epochs x $0.50
+    s.state.eval_spend[T0.strftime("%Y-%m")] = 35.0
+    s.state.open_prs[0].evals_requested = False
+    await s.tick(T0 + timedelta(minutes=10))
+    assert len(bot.eval_requests) == 1 and "waits for eval budget" in " ".join(store.status()["notes"])
+    assert store.status()["eval_budget"] == {"month_usd": 40.0, "spent_usd": 35.0, "run_worst_case_usd": 9.0}
+
+
+async def test_unconfirmed_eval_caps_never_spend(tmp_path):
+    s, svc, bot, *_ = make(tmp_path, eval_caps=EVAL_CAPS.model_copy(update={"confirmed": False}))
+    svc.recs.append(rec("e0", T0 - timedelta(hours=1)))
+    await s.tick(T0)
+    bot.states[bot.opened[0].number] = PRStatus("needs_evals")
+    await s.tick(T0 + timedelta(minutes=5))
+    assert bot.eval_requests == []
 
 
 def test_epoch_regressions():

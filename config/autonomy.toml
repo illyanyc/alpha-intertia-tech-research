@@ -22,12 +22,16 @@ merge_wait_hours = 12           # close a self-dev PR whose checks never finish
 deploy_timeout_minutes = 30     # roll back a merge the updater has not deployed by then
 max_consecutive_rollbacks = 3   # then a human checkpoint stops dev cycles and merges
 
-# Nightly full eval (visible + held-out) at this local hour, with the service's keys in a child process
-# only, config/eval-caps.toml, and its own ledger and state dir. Empty command = skipped.
+# Full evals run only (a) on the head of a developer PR whose test and guard checks are green, when
+# the scheduler adds the run-evals label, and (b) at most once a week on this host. Both draw on the
+# monthly eval budget in config/eval-caps.toml. The scheduled run uses the service's keys in a child
+# process only, config/eval-caps.toml, and its own ledger and state dir. Empty command = skipped.
 nightly_eval = true
 nightly_eval_hour = 3
+nightly_eval_min_days = 7
 nightly_eval_cmd = [
   "/bin/bash", "deploy/run-with-env.sh", "~/.config/research/service.env", "--",
-  "/usr/bin/env", "RESEARCH_STATE_DIR=state/eval-nightly", ".venv/bin/research-evals", "--cases", "evals/cases.json", "--heldout", "evals/heldout.json",
+  "/usr/bin/env", "RESEARCH_STATE_DIR=state/eval-nightly", ".venv/bin/research-evals",
+  "--cases", "evals/cases.json", "--heldout", "evals/heldout.json",
   "--caps", "config/eval-caps.toml", "--out", "{out}",
 ]

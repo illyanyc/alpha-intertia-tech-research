@@ -93,6 +93,18 @@ async def test_open_pr_pushes_a_branch_and_opens_the_pr(repos, tmp_path):
     assert st.state == "failed" and "head moved" in st.detail
 
 
+async def test_request_evals_posts_baseline_then_labels(repos, tmp_path):
+    _, app = repos
+    fake = FakeGitHub()
+    b = bot(app, tmp_path, fake)
+    pr = TrackedPR(number=7, url="u", branch="selfdev/e1", epoch_id="e1", head_sha="h")
+    await b.request_evals(pr, '{"prompt_version": 1, "results": []}')
+    (m1, p1, b1), (m2, p2, b2) = fake.requests
+    assert (m1, p1) == ("POST", "/repos/o/r/issues/7/comments") and "selfdev-eval-baseline" in b1["body"]
+    assert '```json\n{"prompt_version": 1' in b1["body"]
+    assert (m2, p2, b2) == ("POST", "/repos/o/r/issues/7/labels", {"labels": ["run-evals"]})
+
+
 async def test_path_escape_is_refused(repos, tmp_path):
     _, app = repos
     p = proposal("")
@@ -135,7 +147,14 @@ def test_token_reaches_git_by_env_not_argv(repos, tmp_path):
       {"name": "guard", "status": "completed", "conclusion": "success"}], ("test", "guard"), "green"),
     ([{"name": "test", "status": "completed", "conclusion": "success"},
       {"name": "guard", "status": "completed", "conclusion": "success"},
-      {"name": "evals", "status": "completed", "conclusion": "skipped"}], ("test", "guard", "evals"), "failed"),
+      {"name": "evals", "status": "completed", "conclusion": "skipped"}], ("test", "guard", "evals"), "needs_evals"),
+    ([{"id": 1, "name": "evals", "status": "completed", "conclusion": "success"},
+      {"id": 2, "name": "evals", "status": "completed", "conclusion": "skipped"},
+      {"id": 1, "name": "test", "status": "completed", "conclusion": "success"}], ("test", "evals"), "green"),
+    ([{"id": 1, "name": "evals", "status": "completed", "conclusion": "failure"},
+      {"id": 2, "name": "evals", "status": "completed", "conclusion": "success"}], ("evals",), "green"),
+    ([{"id": 1, "name": "evals", "status": "completed", "conclusion": "success"},
+      {"id": 2, "name": "evals", "status": "completed", "conclusion": "failure"}], ("evals",), "failed"),
     ([{"name": "secrets-scan", "status": "completed", "conclusion": "failure"}], ("test",), "failed"),
 ])
 def test_checks_state(runs, required, state):

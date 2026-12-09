@@ -24,7 +24,9 @@ from pydantic import BaseModel, Field
 from research.selfdev.guard import REVERT_PREFIX, evaluate, parse_unified_diff
 from research.selfdev.models import CodeProposal, utcnow
 
-PRState = Literal["pending", "green", "failed", "merged", "closed"]
+PRState = Literal["pending", "needs_evals", "green", "failed", "merged", "closed"]
+EVALS_LABEL = "run-evals"
+BASELINE_MARKER = "<!-- selfdev-eval-baseline -->"
 FAILED = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 REQUIRED = ("test", "guard", "evals")
 REQUIRED_REVERT = ("test", "guard")
@@ -44,6 +46,7 @@ class TrackedPR(BaseModel):
     revert: bool = False
     reverts_sha: str | None = None
     files: list[str] = Field(default_factory=list)
+    evals_requested: bool = False
 
 
 @dataclass
@@ -61,6 +64,7 @@ class Bot(Protocol):
     async def status(self, pr: TrackedPR) -> PRStatus: ...
     async def merge(self, pr: TrackedPR) -> str: ...
     async def close(self, pr: TrackedPR, reason: str) -> None: ...
+    async def request_evals(self, pr: TrackedPR, baseline: str | None) -> None: ...
     async def revert(self, merge_sha: str, epoch_id: str, reason: str) -> TrackedPR: ...
     def deployed(self, sha: str) -> bool: ...
 
@@ -108,20 +112,31 @@ class GitHubAPI:
     async def close(self, number: int) -> None:
         await self._req("PATCH", f"/pulls/{number}", json={"state": "closed"})
 
+    async def add_label(self, number: int, label: str) -> None:
+        await self._req("POST", f"/issues/{number}/labels", json={"labels": [label]})
+
 
 def checks_state(runs: list[dict], required: tuple[str, ...]) -> tuple[PRState, str, bool]:
-    """Every required check present and green, and no check failed anywhere."""
-    failed = [r["name"] for r in runs if r.get("status") == "completed" and r.get("conclusion") in FAILED]
+    """The latest non-skipped run of each check decides. Every required check must be present and
+    green and nothing may have failed. Only ``evals`` missing (it waits for the run-evals label) is
+    ``needs_evals``; a skipped run is never a pass and never hides an earlier result."""
+    latest: dict[str, dict] = {}
+    for r in sorted(runs, key=lambda r: r.get("id", 0)):
+        if r.get("status") == "completed" and r.get("conclusion") in ("skipped", "neutral"):
+            continue
+        latest[r["name"]] = r
+    failed = sorted(n for n, r in latest.items() if r.get("status") == "completed" and r.get("conclusion") in FAILED)
     if failed:
-        return "failed", "failed checks: " + ", ".join(sorted(failed)), "guard" in failed
-    names = {r["name"] for r in runs}
-    missing = [n for n in required if n not in names]
-    running = [r["name"] for r in runs if r.get("status") != "completed"]
+        return "failed", "failed checks: " + ", ".join(failed), "guard" in failed
+    running = sorted(n for n, r in latest.items() if r.get("status") != "completed")
+    missing = [n for n in required if n not in latest]
+    if not running and missing == ["evals"]:
+        return "needs_evals", "test and guard are green; evals have not run", False
     if missing or running:
         return "pending", "waiting for: " + ", ".join(sorted(set(missing + running))), False
-    not_success = sorted({r["name"] for r in runs if r["name"] in required and r.get("conclusion") != "success"})
+    not_success = sorted(n for n in required if latest[n].get("conclusion") != "success")
     if not_success:
-        return "failed", "required checks did not succeed (skipped is not a pass): " + ", ".join(not_success), False
+        return "failed", "required checks did not succeed: " + ", ".join(not_success), False
     return "green", "all checks passed", False
 
 
@@ -220,12 +235,23 @@ class GitBot:
             return PRStatus("failed", "merge conflicts with main")
         state, detail, guard_failed = checks_state(await self.api.check_runs(sha),
                                                    REQUIRED_REVERT if pr.revert else REQUIRED)
-        if state == "green":
+        if state in ("green", "needs_evals"):
             # The CI guard runs from the PR's own workflow file, so check the diff here too.
             verdict = evaluate(parse_unified_diff(await self.api.diff(pr.number)), pr.branch)
             if not verdict.eligible:
                 return PRStatus("failed", "host guard: " + "; ".join(verdict.reasons)[:500], guard_failed=True)
+        if state == "needs_evals" and pr.evals_requested:
+            return PRStatus("pending", "waiting for evals to start")
         return PRStatus(state, detail, guard_failed=guard_failed)
+
+    async def request_evals(self, pr: TrackedPR, baseline: str | None) -> None:
+        """Post the baseline report (read by CI only from this token's own comments), then label."""
+        assert self.api is not None
+        body = f"{BASELINE_MARKER}\nRequesting one full eval run on this PR head."
+        if baseline:
+            body += f" Baseline (latest weekly eval):\n\n```json\n{baseline}\n```"
+        await self.api.comment(pr.number, body)
+        await self.api.add_label(pr.number, EVALS_LABEL)
 
     async def merge(self, pr: TrackedPR) -> str:
         assert self.api is not None

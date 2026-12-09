@@ -3,11 +3,14 @@ name: selfdev-gate
 # Gates developer-agent PRs (head branches selfdev/*).
 #   guard: main's code reads the PR diff as data. Every path must be allowlisted, nothing protected,
 #          no forbidden added line. A human PR passes with a notice: this gate is not its reviewer.
-#   evals: only for an eligible, same-repo, non-revert selfdev PR. Runs the frozen eval cases and
-#          fixtures from main twice, on the base code and on the PR code, and fails unless the PR is
-#          adoptable (every positive control passes; a skip is not a pass) and nothing regressed
-#          against the base. The PR code runs here with the selfdev-evals environment's keys, so use
-#          separate low-cap keys there; the guard rejects env, file, process, and network access.
+#   evals: only for an eligible, same-repo, non-revert selfdev PR, and only when the scheduler adds
+#          the run-evals label (it does so when the month's eval budget has room; see
+#          config/eval-caps.toml). Runs main's frozen eval cases and fixtures once, on the PR code,
+#          and fails unless the PR is adoptable (every positive control passes; a skip is not a pass)
+#          and nothing regressed against the baseline report the labeler posted on the PR. The PR
+#          code runs here with the selfdev-evals environment's keys, so use separate low-cap keys
+#          there; the guard rejects env, file, process, and network access. Without the label the
+#          job is skipped, which branch protection treats as passing; the scheduler does not.
 # The scheduler on the host merges only when test, guard, and evals all succeed (revert PRs: test
 # and guard), and re-runs the same guard on the PR diff itself before merging, so a PR that edits
 # this workflow (which runs from the PR's merge commit under `pull_request`) still cannot merge.
@@ -16,12 +19,13 @@ name: selfdev-gate
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: selfdev-gate-${{ github.event.pull_request.number }}
+  group: selfdev-gate-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name || 'push' }}
   cancel-in-progress: true
 
 jobs:
@@ -76,10 +80,16 @@ jobs:
 
   evals:
     needs: guard
-    if: needs.guard.outputs.selfdev == 'true' && needs.guard.outputs.eligible == 'true' && needs.guard.outputs.revert != 'true'
+    if: >-
+      needs.guard.outputs.selfdev == 'true' && needs.guard.outputs.eligible == 'true' &&
+      needs.guard.outputs.revert != 'true' && github.event.action == 'labeled' &&
+      github.event.label.name == 'run-evals'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     environment: selfdev-evals
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Check out main (frozen evals, fixtures, caps)
         uses: actions/checkout@v4
@@ -102,44 +112,49 @@ jobs:
             rm -rf "head/$p"; cp -R "base/$p" "head/$p"
           done
 
+      - name: Baseline report posted by the labeler
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELER: ${{ github.event.sender.login }}
+          COMMENTS_URL: ${{ github.event.pull_request.comments_url }}
+        run: |
+          set -euo pipefail
+          curl -sSf -H "Authorization: Bearer $GH_TOKEN" "$COMMENTS_URL?per_page=100" > comments.json
+          python3 - <<'PY'
+          import json, os, re
+          mine = [c for c in json.load(open("comments.json"))
+                  if c["user"]["login"] == os.environ["LABELER"] and "<!-- selfdev-eval-baseline -->" in c["body"]]
+          m = re.search(r"```json\n(.*?)\n```", mine[-1]["body"], re.S) if mine else None
+          if m:
+              json.loads(m.group(1))
+              open("baseline.json", "w").write(m.group(1))
+              print("baseline from", os.environ["LABELER"])
+          else:
+              print("no baseline: the gate still requires every case to pass")
+          PY
+
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"
 
-      - name: Evals on the base
-        working-directory: base
-        env:
-          TURBOPUFFER_API_KEY: ${{ secrets.TURBOPUFFER_API_KEY }}
-          TURBOPUFFER_REGION: ${{ vars.TURBOPUFFER_REGION }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          RESEARCH_STATE_DIR: /tmp/eval-base
-        run: |
-          uv sync --locked
-          uv run python -m research.evals --cases evals/cases.json --heldout evals/heldout.json \
-            --caps config/eval-caps.toml --out ../base-report.json
-
-      - name: Evals on the PR, compared against the base
+      - name: Evals on the PR (one full run under config/eval-caps.toml)
         working-directory: head
         env:
           TURBOPUFFER_API_KEY: ${{ secrets.TURBOPUFFER_API_KEY }}
           TURBOPUFFER_REGION: ${{ vars.TURBOPUFFER_REGION }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RESEARCH_STATE_DIR: /tmp/eval-head
         run: |
           uv sync --locked
+          previous=()
+          [ -f ../baseline.json ] && previous=(--previous ../baseline.json)
           uv run python -m research.evals --cases evals/cases.json --heldout evals/heldout.json \
-            --caps config/eval-caps.toml --previous ../base-report.json --out ../head-report.json --gate
+            --caps config/eval-caps.toml "${previous[@]}" --out ../head-report.json --gate
 
-      - name: Keep the reports
+      - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: selfdev-eval-reports
-          path: |
-            base-report.json
-            head-report.json
+          name: selfdev-eval-report
+          path: head-report.json
           if-no-files-found: ignore

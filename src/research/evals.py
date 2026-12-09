@@ -186,6 +186,12 @@ def load_report(path: Path) -> EvalReport:
     return EvalReport.model_validate(data.get("report", data))
 
 
+def report_spend(path: Path) -> float:
+    """Dollars this run's ledger spent today, from a report written by ``--out`` (0 if absent)."""
+    data = json.loads(path.read_text())
+    return float(data.get("spend", {}).get("day_usd", 0.0))
+
+
 def report_regressions(previous: EvalReport, current: EvalReport) -> list[str]:
     """Cases that passed before and do not now, plus a rising refusal rate or falling support recall."""
     reasons: list[str] = []
@@ -221,7 +227,7 @@ def adoption_gate(current: EvalReport, previous: EvalReport | None, cases: list[
 async def _main(args: argparse.Namespace) -> int:
     cases = load_cases(args.cases) + (load_cases(args.heldout) if args.heldout else [])
     lib = PromptLibrary(args.prompts)
-    store = runner = None
+    store = runner = rt = None
     settings = Settings.from_env()
     if settings.turbopuffer_api_key is not None:
         rt = await build_runtime(settings, caps=Caps.load(args.caps) if args.caps else None)
@@ -232,7 +238,9 @@ async def _main(args: argparse.Namespace) -> int:
     report = await run_cases(cases, store, runner, lib.version, args.root, args.repeats)
     previous = load_report(args.previous) if args.previous else None
     ok, reasons = adoption_gate(report, previous, cases)
-    out = {"report": report.model_dump(), "summary": report.summary(), "adoptable": ok, "reasons": reasons}
+    spend = await rt.ledger.totals() if rt is not None else {"day_usd": 0.0, "month_usd": 0.0}
+    out = {"report": report.model_dump(), "summary": report.summary(), "adoptable": ok, "reasons": reasons,
+           "spend": spend}
     text = json.dumps(out, indent=1)
     if args.out:
         args.out.write_text(text)
