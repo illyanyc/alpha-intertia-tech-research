@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from research.graph import nightly
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 
@@ -18,3 +20,9 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
         raise RuntimeError(f"tests must not open network connections (tried {address!r})")
 
     monkeypatch.setattr(socket.socket, "connect", guarded)
+
+
+@pytest.fixture(autouse=True)
+def _no_graph_units(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """On the droplet (deploy/update.sh runs the suite there) graph jobs must not start real systemd units."""
+    monkeypatch.setattr(nightly, "UNIT_TEMPLATE", tmp_path / "no-such-unit@.service")

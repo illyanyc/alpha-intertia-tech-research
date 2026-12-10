@@ -40,6 +40,7 @@ runcmd:
   # Units are installed (and later updated by deploy/update.sh) only through this root-owned helper.
   - install -m 755 -o root -g root /srv/research/app/deploy/digitalocean/install-units.sh /usr/local/sbin/research-install-units
   - install -m 644 -o root -g root /srv/research/app/deploy/digitalocean/50-research-eval.rules /etc/polkit-1/rules.d/50-research-eval.rules
+  - install -m 644 -o root -g root /srv/research/app/deploy/digitalocean/50-research-graph.rules /etc/polkit-1/rules.d/50-research-graph.rules
   - /usr/local/sbin/research-install-units
   # The embedder unit is installed but not enabled: service.env points EMBEDDER_URL at Modal.
   - systemctl enable research-update.timer

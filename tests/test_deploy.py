@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from research.evals import REPEATS
+from research.graph.store import new_build_id
 from research.models_client import Routing
 from research.selfdev.scheduler import AutonomyConfig
 from research.spend import Caps, PriceTable
@@ -244,6 +245,7 @@ def test_unit_installer_installs_committed_changes_only(tmp_path):
     repo, dest, calls, git, run = _units_repo(tmp_path)
     first, _ = run()
     assert "research-scheduler.service" in first and "research-eval@.service" in first
+    assert "research-graph@.service" in first
     assert "research-sandbox-worker.service" not in first  # the sandbox droplet's unit
     assert "RESEARCH_GRAPH_SCHEDULE=1" in (dest / "research-scheduler.service").read_text()
     assert run()[0] == []  # nothing changed, nothing installed
@@ -273,6 +275,19 @@ def test_unit_installer_refuses_units_that_would_run_privileged(tmp_path, body):
     installed, err = run()
     assert "research-evil.service" not in installed and not (dest / "research-evil.service").exists()
     assert "refused research-evil.service" in err
+
+
+def test_graph_jobs_run_as_dated_units_the_research_user_may_only_start():
+    unit = (DEPLOY / "digitalocean" / "systemd" / "research-graph@.service").read_text()
+    assert "User=research" in unit and "LoadCredential=service.env:/etc/research/service.env" in unit
+    assert "research-graph unit-job %i" in unit and "Type=oneshot" in unit
+    rule = (DEPLOY / "digitalocean" / "50-research-graph.rules").read_text()
+    pattern = re.search(r"/(\^research-graph@.*\$)/", rule).group(1).replace("\\.", ".")
+    assert re.fullmatch(pattern, f"research-graph@{new_build_id()}.service")
+    assert not re.fullmatch(pattern, "research-graph@x.service") and '"start"' in rule
+    assert 'subject.user === "research"' in rule
+    cloud = (DEPLOY / "digitalocean" / "cloud-init-agent.yaml").read_text()
+    assert "50-research-graph.rules /etc/polkit-1/rules.d/" in cloud
 
 
 def test_update_installs_changed_units_and_restarts_bulk_when_its_unit_changed():

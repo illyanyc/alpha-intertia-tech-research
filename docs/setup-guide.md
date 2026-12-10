@@ -138,6 +138,11 @@ re-install it by hand when it changes). The helper takes only committed `researc
 any that would run as root, then reloads systemd. The scheduler's weekly eval runs as the
 `research-eval@<date>` unit, which holds the provider keys the scheduler never sees; a polkit rule
 (`50-research-eval.rules`) lets the scheduler start only that unit.
+Graph jobs (the dashboard's "Build graph now", the scheduler's nightly concept run and crawl-triggered
+rebuilds) run the same way, as `research-graph@<job id>` units, so a deploy restarting the API does not
+kill a build; `50-research-graph.rules` lets the `research` user start only those. Both polkit rules are
+installed by cloud-init; on an existing droplet copy a changed rule to `/etc/polkit-1/rules.d/` by hand
+(update.sh installs units, never polkit rules).
 
 **What the home sandbox does and doesn't isolate.** On macOS each job runs under `sandbox-exec`.
 A test that runs on macOS confirms a jailed notebook can't bind a socket, write outside its work dir,

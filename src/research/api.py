@@ -31,7 +31,7 @@ from research.epoch import EpochRecord, EpochSpec, git_revision
 from research.epoch_configs import ConfigPreset, presets
 from research.graph import open_graph_service
 from research.graph.api import graph_router
-from research.graph.nightly import GraphJobs
+from research.graph.nightly import GraphJobs, GraphUnit
 from research.graph.store import GraphPaths
 from research.library import LibraryClient, StoreLibraryClient, library_router
 from research.login import CODE_TTL_S, SESSION_TTL_S, LoginBroker
@@ -171,7 +171,8 @@ def graph_jobs(cfg: Settings, rt: Runtime | None) -> GraphJobs:
     except RuntimeError:
         log.warning("graph backups disabled: raw store is not configured")
         raw = None
-    return GraphJobs(paths, cfg.state_dir / "ingest.sqlite", models=models if rt is not None else None, raw=raw)
+    return GraphJobs(paths, cfg.state_dir / "ingest.sqlite", models=models if rt is not None else None, raw=raw,
+                     unit=GraphUnit())
 
 
 def create_app(
