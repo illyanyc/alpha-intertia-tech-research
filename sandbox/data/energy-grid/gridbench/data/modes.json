@@ -1,0 +1,29 @@
+{
+ "note": "Published mode bands and measured mode ranges. Benchmark-case modes are not listed here: compute them with gridbench.modes on a declared model.",
+ "bands": [
+  {"name": "Eastern Interconnection inter-area", "low_hz": 0.01, "high_hz": 0.5, "sources": ["caiso-large-loads-technical-requirements-2026"],
+   "basis": "Dominion Energy critical frequency bands for PEILL signal injection"},
+  {"name": "sub-regional area", "low_hz": 0.5, "high_hz": 0.8, "sources": ["caiso-large-loads-technical-requirements-2026"]},
+  {"name": "local", "low_hz": 0.8, "high_hz": 2.0, "sources": ["caiso-large-loads-technical-requirements-2026"]},
+  {"name": "sub-synchronous", "low_hz": 5.0, "high_hz": 55.0, "sources": ["caiso-large-loads-technical-requirements-2026"]}
+ ],
+ "measured_modes": [
+  {"interconnection": "Eastern", "mode": "NE-S", "low_hz": 0.16, "high_hz": 0.22, "avg_damping_pct": 9.70, "sources": ["nerc-oscillation-analysis-2019"]},
+  {"interconnection": "Eastern", "mode": "NW-S", "low_hz": 0.29, "high_hz": 0.32, "avg_damping_pct": 16.45, "sources": ["nerc-oscillation-analysis-2019"]},
+  {"interconnection": "Eastern", "mode": "NE-NW-S", "low_hz": 0.23, "high_hz": 0.24, "avg_damping_pct": 12.80, "sources": ["nerc-oscillation-analysis-2019"]},
+  {"interconnection": "Texas", "mode": "N-SE", "low_hz": 0.62, "high_hz": 0.73, "avg_damping_pct": 9.26, "sources": ["nerc-oscillation-analysis-2019"]},
+  {"interconnection": "Western", "mode": "NS Mode A", "low_hz": 0.37, "high_hz": 0.42, "avg_damping_pct": 12.71, "sources": ["nerc-oscillation-analysis-2019"]},
+  {"interconnection": "Western", "mode": "NS Mode B", "low_hz": 0.24, "high_hz": 0.27, "avg_damping_pct": 13.525, "sources": ["nerc-oscillation-analysis-2019"]}
+ ],
+ "forced_oscillation_events": [
+  {"event": "2019 Eastern Interconnection, Florida steam turbine", "freq_hz": 0.25, "source_amplitude_mw": 200, "remote_amplitude_mw": 50,
+   "note": "EI inter-area mode near 0.25 Hz; 50 MW seen in New England; 18 minutes", "sources": ["nerc-large-loads-whitepaper"]},
+  {"event": "2023 Midwest data center", "freq_hz": 1.0, "note": "1 s periodic perturbation by data-center power electronics; well-damped 11 Hz ringdown", "sources": ["nerc-large-loads-whitepaper"]}
+ ],
+ "ai_load_spectrum": [
+  {"what": "FFT energy of AI training power traces", "low_hz": 0.2, "high_hz": 3.0, "sources": ["arxiv-2508.14318"]},
+  {"what": "example utility critical range for a frequency-domain spec", "low_hz": 0.1, "high_hz": 20.0, "sources": ["arxiv-2508.14318"]},
+  {"what": "training iteration frequency f0 (model assumption)", "low_hz": 0.5, "high_hz": 1.5, "sources": ["tpwrs-2026-3685506"]},
+  {"what": "fine-tuning fluctuation frequency f1 (model assumption)", "low_hz": 0.3, "high_hz": 0.7, "sources": ["tpwrs-2026-3685506"]}
+ ]
+}

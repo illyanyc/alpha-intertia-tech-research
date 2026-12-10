@@ -268,6 +268,21 @@ modeling plan, Lean target, product spec, kill criteria). The dashboard lists th
 The first one is `epochs/grid-stability-001.toml`: stability certificates for flexible AI
 data-center loads, on the `energy-grid` corpus (namespace `energy-grid`).
 
+## Reference data packs
+
+`sandbox/data/<corpus>/` holds benchmark data an epoch can compute with (`src/research/refdata.py`). The
+`energy-grid` pack ships the `gridbench` package (NumPy only): IEEE 9/14/39-bus and Kundur two-area cases
+with machine data (MATPOWER case files, OpenIPSL BSD-3-Clause, Athay/Pai), an AC power flow and linearized
+classical-machine model (`classical_model`, `modes`, `peak_gain`, `state_space` for an LMI), the Ko and Zhu
+training-load profile and harmonics, mode bands, and the declared amplitude limit L (0.036 Hz peak bus
+frequency deviation, with published alternates). Every notebook job on that corpus carries the package as job
+files, so it works in the no-egress jail on every transport. `CATALOG.md` goes into the PI, research, solver,
+engineering and validator prompts (as not-evidence, dropped first when a prompt is over budget) and into the
+blinded modeling task. Data cards (`cards/*.md`) and the public documents in `gridbench/data/sources.toml`
+(each with its license) are corpus sources: `research-seed-ingest --pack energy-grid [--only k1,k2] [--dry-run]`
+writes them and records each in the citations manifest. `scripts/build_gridbench.py` regenerates the case
+JSON from the pinned upstream commits.
+
 ## Bulk ingest and the Library
 
 `research-bulk start --name pilot --corpus energy-grid --cap 50 --hops 1` queues a job; `research-bulk worker`

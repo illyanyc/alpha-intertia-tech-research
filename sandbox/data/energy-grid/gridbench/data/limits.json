@@ -1,0 +1,62 @@
+{
+ "note": "No standard sets a limit on the forced-oscillation amplitude at every bus. The default below is a declared modeling choice, taken from the frequency deadband the CAISO large-load working group names as what per-minute load variation should not push frequency beyond. Alternates are published load-side and power-quality limits. Cite the source keys' store hits, not this file.",
+ "default": {
+  "name": "L_bus_frequency",
+  "value": 0.036,
+  "unit": "Hz",
+  "applies_to": "steady-state peak |delta f| at every bus under the periodic load forcing (amplitude, not peak-to-peak)",
+  "basis": "CAISO Large Loads Technical Requirements working group (10 March 2026): a ramp limit 'may be required to manage the need for regulation services and to limit frequency excursions beyond the deadband of +/-36 mHz'.",
+  "sources": ["caiso-large-loads-technical-requirements-2026", "gridbench-amplitude-limit"]
+ },
+ "alternates": [
+  {
+   "name": "L_load_peak_to_peak_ATC",
+   "value": 25.0,
+   "unit": "MW",
+   "applies_to": "peak-to-peak active-power oscillation of the load at its point of interconnection",
+   "basis": "ATC Planning Criteria section 9: repetitive active-power changes must stay below 25 MW over any 5 s interval; NERC's Level 2 aggregated report lists 'limit the peak-to-peak measurement of the active power oscillation to 25 MW' among utility design requirements.",
+   "sources": ["caiso-large-loads-technical-requirements-2026", "nerc-level2-large-load-aggregated-2025"]
+  },
+  {
+   "name": "L_load_IESO",
+   "value": 2.5,
+   "unit": "MW",
+   "applies_to": "periodic power oscillation amplitude (+/-) at the POI in the sub-synchronous band: the lesser of 2.5 MW or 0.25 % of the project's nominal power",
+   "relative_value": 0.0025,
+   "basis": "IESO Technical Requirements for Large Computational Loads, section 6.4.",
+   "sources": ["ieso-large-computational-loads-2026"]
+  },
+  {
+   "name": "L_voltage_fluctuation_instantaneous",
+   "value": 0.03,
+   "unit": "pu",
+   "applies_to": "instantaneous voltage fluctuation caused by the customer (Dominion Energy, PEILLs above 50 MW)",
+   "basis": "Dominion Energy facility interconnection requirements, as summarized in the CAISO March 2026 working-group deck.",
+   "sources": ["caiso-large-loads-technical-requirements-2026"]
+  },
+  {
+   "name": "L_flicker_Pst",
+   "value": 0.35,
+   "unit": "Pst",
+   "applies_to": "facility contribution to POI short-term flicker severity (IEEE 1453 definition); Plt 0.25",
+   "basis": "Utility criterion summarized in the CAISO March 2026 working-group deck.",
+   "sources": ["caiso-large-loads-technical-requirements-2026"]
+  },
+  {
+   "name": "L_ramp_ATC",
+   "value": 0.5,
+   "unit": "MW/s",
+   "applies_to": "any active-power change above 50 MW (ATC); Southern Company uses 20 MW/min per 60 s",
+   "basis": "ATC Planning Criteria and Southern Company requirements, summarized in the CAISO March 2026 deck.",
+   "sources": ["caiso-large-loads-technical-requirements-2026"]
+  },
+  {
+   "name": "zeta_min",
+   "value": 0.05,
+   "unit": "damping ratio",
+   "applies_to": "minimum damping ratio of electromechanical modes often used as a planning margin; NERC calls modes above 10 % well damped",
+   "basis": "5 % damping margin (arXiv 1701.02036, in the corpus); NERC Interconnection Oscillation Analysis (2019) on 10 %.",
+   "sources": ["nerc-oscillation-analysis-2019"]
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+# AI data-center load models for forcing studies (gridbench data card)
+
+## Training-workload power swings
+
+Ko and Zhu (IEEE Transactions on Power Systems 2026, doi:10.1109/tpwrs.2026.3685506; corpus key tpwrs-2026-3685506) model a large training job as alternating compute (up) and communication (down) phases. Each iteration lasts about 1/f0 with f0 drawn uniformly from 0.5 to 1.5 Hz, and each iteration's duration deviates with a relative standard deviation of 0.1. The compute phase takes 55 % to 80 % of each cycle. Up-phase power is the nominal power times (1 + a baseline deviation + fast noise), and down-phase power is the nominal power times (1 - a baseline reduction + fast noise); the mean reduction in the communication phase is 30 % of nominal, with a baseline standard deviation of 0.05. Fast intra-phase noise has a standard deviation of 0.02 to 0.05 in the up phase and 0.01 to 0.03 in the down phase. Fine-tuning jobs use a fluctuation frequency of 0.3 to 0.7 Hz. These are the paper's Table I modeling assumptions drawn from profiling studies, not measurements of one site. gridbench.training_profile generates this profile and gridbench.load_models() returns the parameters.
+
+## Spectrum and harmonic content
+
+Choukse et al., Power Stabilization for AI Training Datacenters (arXiv 2508.14318, CC BY-NC-SA 4.0), report that the FFT energy of AI training power traces is concentrated between 0.2 and 3 Hz, and give 0.1 to 20 Hz as an example critical range for a utility's frequency-domain specification. Because each iteration alternates between two power levels, the load is close to a periodic pulse train: its harmonics sit at integer multiples of the iteration frequency, and their amplitudes are set by the duty cycle and the edge time. For a trapezoidal pulse train with peak-to-peak swing A, duty d (at half height), period T and edge time tr, the n-th harmonic amplitude is 2 A d |sinc(n d)| |sinc(n tr / T)|, with sinc(x) = sin(pi x)/(pi x); gridbench.trapezoid_harmonics evaluates it. Measured workload traces show harmonic combs at the training-step cadence (arXiv 2610.14264, corpus key arxiv-2610.14264).
+
+## Swing size, ramps and steps
+
+Choukse et al. state that synchronized training swings can reach tens to hundreds of MW at datacenter scale and that GPUs draw more than 50 % of a GB200 server's provisioned power. NERC's white paper on emerging large loads (July 2025; corpus key nerc-large-loads-whitepaper) shows a 50 MW block of a 200 MW AI training data center starting a training run, with demand changing at 1.9 pu per second for about 250 ms in the fastest ramping period. NERC's incident review of 10 July 2024 (corpus key nerc-incident-review-large-load-loss-2025) describes about 1,500 MW of voltage-sensitive data-center load disconnecting during six faults in 82 s; frequency rose to about 60.05 Hz. Li et al., The Unseen AI Disruptions for Power Grids: LLM-Induced Transients (arXiv 2409.11416, CC BY 4.0), characterize AI load transients across timescales.
+
+## How a forcing study uses these
+
+A periodic training load at one bus is an input u(t) whose power sits at f0 and its harmonics. For a sinusoidal component of amplitude a at frequency f, a linear network's steady-state response at a bus is |G(j 2 pi f)| times a. The peak-to-peak swing of a two-level profile is the nominal power times the mean down-phase reduction (0.3 in the Ko and Zhu model), so a 100 MW job swings about 30 MW peak to peak.

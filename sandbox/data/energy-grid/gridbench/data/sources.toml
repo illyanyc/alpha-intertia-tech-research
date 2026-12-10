@@ -1,0 +1,183 @@
+# Every source the energy-grid reference pack rests on. `research-seed-ingest --pack energy-grid` writes the
+# ones with `ingest = true` into the energy-grid namespace (rows `{id}#{n}`, recorded in the citations
+# manifest); `ingest = false` marks sources already in the corpus. `path` is relative to sandbox/data/energy-grid.
+
+# Data cards written for this pack: what each benchmark file holds, with every value and its upstream source.
+
+[[sources]]
+id = "gridbench-kundur-two-area"
+shelf = "grid-dynamics"
+title = "Kundur two-area four-machine system: network, dispatch and machine data (gridbench data card)"
+path = "cards/kundur-two-area.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/kundur-two-area.md"
+upstream = "https://github.com/OpenIPSL/OpenIPSL/tree/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/TwoAreas"
+license = "BSD-3-Clause (OpenIPSL); parameters are Kundur (1994) Example 12.6 textbook data"
+ingest = true
+
+[[sources]]
+id = "gridbench-ieee39"
+shelf = "grid-dynamics"
+title = "IEEE 39-bus New England system: network and two-axis machine data (gridbench data card)"
+path = "cards/ieee39.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/ieee39.md"
+upstream = "https://raw.githubusercontent.com/MATPOWER/matpower/b6c85b0323d20fb801cab3377c803a285d730847/data/case39.m"
+license = "MATPOWER case data (public-source test-system data; MATPOWER code BSD-3-Clause); machine data Athay et al. 1979 via Pai 1989"
+ingest = true
+
+[[sources]]
+id = "gridbench-ieee9"
+shelf = "grid-dynamics"
+title = "IEEE 9-bus WSCC three-machine system: network and machine data (gridbench data card)"
+path = "cards/ieee9.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/ieee9.md"
+upstream = "https://github.com/OpenIPSL/OpenIPSL/tree/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE9"
+license = "MATPOWER case data (public-source); machine data BSD-3-Clause (OpenIPSL), Anderson and Fouad values"
+ingest = true
+
+[[sources]]
+id = "gridbench-ieee14"
+shelf = "grid-dynamics"
+title = "IEEE 14-bus system: network and machine data (gridbench data card)"
+path = "cards/ieee14.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/ieee14.md"
+upstream = "https://github.com/OpenIPSL/OpenIPSL/tree/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14"
+license = "MATPOWER case data (public-source); machine data BSD-3-Clause (OpenIPSL)"
+ingest = true
+
+[[sources]]
+id = "gridbench-ai-load-models"
+shelf = "large-loads"
+title = "AI data-center load models for forcing studies: training swings, ramps, harmonics (gridbench data card)"
+path = "cards/ai-load-models.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/ai-load-models.md"
+upstream = "https://doi.org/10.1109/tpwrs.2026.3685506"
+license = "CC-BY-4.0 (this card); values are attributed to their cited sources"
+ingest = true
+
+[[sources]]
+id = "gridbench-oscillation-modes"
+shelf = "grid-dynamics"
+title = "Typical inter-area, local and forced oscillation frequencies and damping (gridbench data card)"
+path = "cards/oscillation-modes.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/oscillation-modes.md"
+upstream = "https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/smwg/interconnection_oscillation_analysis_nerc.pdf"
+license = "CC-BY-4.0 (this card); values are attributed to their cited sources"
+ingest = true
+
+[[sources]]
+id = "gridbench-amplitude-limit"
+shelf = "regulation"
+title = "Declared default amplitude limit L for forced-oscillation bounds, with published alternates (gridbench data card)"
+path = "cards/amplitude-limit.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/amplitude-limit.md"
+upstream = "https://stakeholdercenter.caiso.com/InitiativeDocuments/Presentation-Large-Loads-Technical-Requirements-Mar-10-2026.pdf"
+license = "CC-BY-4.0 (this card); values are attributed to their cited sources"
+ingest = true
+
+# Public documents, fetched and chunked as published.
+
+[[sources]]
+id = "nerc-oscillation-analysis-2019"
+shelf = "grid-dynamics"
+title = "NERC Interconnection Oscillation Analysis (July 2019)"
+url = "https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/smwg/interconnection_oscillation_analysis_nerc.pdf"
+license = "NERC public report (publicly posted; copyright NERC)"
+ingest = true
+
+[[sources]]
+id = "nerc-forced-oscillation-guideline-2017"
+shelf = "grid-dynamics"
+title = "NERC Reliability Guideline: Forced Oscillation Monitoring and Mitigation (2017)"
+url = "https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/smwg/reliability_guideline_-_forced_oscillations_-_2017-07-31_-_final.pdf"
+license = "NERC public guideline (publicly posted; copyright NERC)"
+ingest = true
+
+[[sources]]
+id = "nerc-oscillation-trd-2026"
+shelf = "grid-dynamics"
+title = "NERC Technical Reference Document: Power System Oscillation Monitoring and Mitigation (April 2026)"
+url = "https://www.nerc.com/globalassets/our-work/technical-reference-documents/power-system-oscillation-monitoring-and-mitigation-trd.pdf"
+license = "NERC public technical reference (publicly posted; copyright NERC)"
+ingest = true
+
+[[sources]]
+id = "nerc-level2-large-load-aggregated-2025"
+shelf = "regulation"
+title = "NERC Aggregated Report on the Level 2 Recommendation: Large Load Interconnection, Study, Commissioning, and Operations"
+url = "https://www.nerc.com/globalassets/programs/bpsa/alerts/2025/aggregated-report-level-2-large-load-interconnection-study-commissioning-and-operations.pdf"
+license = "NERC public report (publicly posted; copyright NERC)"
+ingest = true
+
+[[sources]]
+id = "nerc-incident-review-large-load-loss-2025"
+shelf = "large-loads"
+title = "NERC Incident Review: Considering Simultaneous Voltage-Sensitive Load Reductions (January 2025)"
+url = "https://www.nerc.com/globalassets/our-work/reports/event-reports/incident%5Freview%5Flarge%5Fload%5Floss.pdf"
+license = "NERC public report (publicly posted; copyright NERC)"
+ingest = true
+
+[[sources]]
+id = "ieso-large-computational-loads-2026"
+shelf = "regulation"
+title = "IESO Technical Requirements for Large Computational Loads, V1 (May 2026)"
+url = "https://www.ieso.ca/-/media/Files/IESO/Document-Library/engage/large-computational-loads/LargeComputationalLoads-20260501-Technical-Requirements.pdf"
+license = "IESO public document (publicly posted; copyright IESO)"
+ingest = true
+
+[[sources]]
+id = "caiso-large-loads-technical-requirements-2026"
+shelf = "regulation"
+title = "CAISO Large Loads Technical Requirements stakeholder working group (10 March 2026)"
+url = "https://stakeholdercenter.caiso.com/InitiativeDocuments/Presentation-Large-Loads-Technical-Requirements-Mar-10-2026.pdf"
+license = "CAISO public stakeholder presentation (publicly posted; copyright CAISO)"
+ingest = true
+
+[[sources]]
+id = "arxiv-2508.14318"
+shelf = "large-loads"
+title = "Power Stabilization for AI Training Datacenters (arXiv 2508.14318)"
+url = "https://arxiv.org/html/2508.14318"
+license = "CC-BY-NC-SA-4.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2409.11416"
+shelf = "large-loads"
+title = "The Unseen AI Disruptions for Power Grids: LLM-Induced Transients (arXiv 2409.11416)"
+url = "https://arxiv.org/html/2409.11416"
+license = "CC-BY-4.0"
+ingest = true
+
+[[sources]]
+id = "lbnl-2024-data-center-energy-usage"
+shelf = "large-loads"
+title = "LBNL 2024 United States Data Center Energy Usage Report (LBNL-2001637)"
+url = "https://eta-publications.lbl.gov/sites/default/files/2024-12/us_data_center_energy_usage_report_lbnl-2001637.pdf"
+license = "public DOE-funded LBNL report (LBNL-2001637)"
+ingest = true
+
+# Already in the corpus (seeded from epochs/grid-stability-001.toml); listed so every value has a key.
+
+[[sources]]
+id = "nerc-large-loads-whitepaper"
+shelf = "large-loads"
+title = "NERC White Paper: Characteristics and Risks of Emerging Large Loads (July 2025)"
+url = "https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/whitepaper-characteristics-and-risks-of-emerging-large-loads.pdf"
+license = "NERC public report (publicly posted; copyright NERC)"
+ingest = false
+
+[[sources]]
+id = "tpwrs-2026-3685506"
+shelf = "grid-dynamics"
+title = "Ko and Zhu, Wide-Area Power System Oscillations From Large-Scale AI Workloads (IEEE TPWRS 2026)"
+url = "https://arxiv.org/pdf/2508.16457"
+license = "arXiv preprint (arXiv non-exclusive distribution license)"
+ingest = false
+
+[[sources]]
+id = "arxiv-2610.14264"
+shelf = "grid-dynamics"
+title = "Large-Scale Data Center Integration in Power Systems: Uncertainty and Multi-Scale Variation"
+url = "https://arxiv.org/html/2610.14264"
+license = "arXiv non-exclusive distribution license"
+ingest = false

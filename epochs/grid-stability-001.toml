@@ -23,6 +23,10 @@ max_epochs_for_this_config = 4
 namespace = "energy-grid"
 shelves = ["grid-dynamics", "large-loads", "optimization", "regulation", "math", "cs"]
 note = "New third research namespace. Created on first write; ingest the sources below before the first epoch."
+# Benchmark models, load models, mode bands and the declared limit L: the energy-grid reference pack
+# (sandbox/data/energy-grid, sources in gridbench/data/sources.toml), ingested with
+# `research-seed-ingest --pack energy-grid`. Every notebook job on this corpus ships the gridbench package.
+reference_pack = "energy-grid"
 
 # Seed sources for the pilot ingest, as cited in energy-opportunities.md. The ingest worker fetches
 # only what is freely available and records a gap otherwise.
@@ -78,13 +82,17 @@ why = "Verified convex reductions in Lean 4; stops before the floating-point sol
 key = "openipsl"
 shelf = "grid-dynamics"
 url = "https://github.com/OpenIPSL/OpenIPSL"
-why = "Open Modelica library with the Kundur two-area and IEEE 39-bus test systems."
+why = "Open Modelica library (BSD-3-Clause) with the Kundur two-area, IEEE 9-bus and IEEE 14-bus test systems (no 39-bus example)."
 
 [modeling]
 # Week 2. The modeling agent sees names, units, and input values with source hit ids, never the
 # card's predicted numbers.
 library_preference = ["openmodelica", "numpy-scipy", "cvxpy"]
-test_systems = ["IEEE 39-bus (OpenIPSL)", "Kundur two-area (OpenIPSL)"]
+test_systems = ["IEEE 39-bus (gridbench ieee39: MATPOWER case39 + Athay/Pai machine data)",
+                "Kundur two-area (gridbench kundur_two_area: Kundur Example 12.6 via OpenIPSL)"]
+# Declared default L (gridbench.default_limit()): 0.036 Hz peak bus-frequency deviation; alternates include
+# 25 MW peak-to-peak at the load (ATC, NERC Level 2) and the IESO +/-2.5 MW or 0.25 % limit.
+amplitude_limit = { value = 0.036, unit = "Hz", quantity = "peak bus frequency deviation", source = "gridbench-amplitude-limit" }
 forcing_band_hz = [0.1, 2.0]
 sweeps = ["forcing frequency over the band", "site size (MW)"]
 outputs = ["mode frequencies and damping ratios", "peak |G(jw)| from the load bus to each bus over the band",

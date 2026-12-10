@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from research.agents.base import AgentDeps
 from research.models import InputParam, MechanismCard
 from research.prompting import PromptContext
+from research.refdata import catalog_for
 
 Library = Literal["qiskit-aer", "qutip", "openmodelica", "numpy-scipy", "cvxpy"]
 
@@ -23,6 +24,7 @@ class ModelingTask(BaseModel):
 
     outputs: list[OutputSpec]
     inputs: list[InputParam]
+    reference_data: str = ""  # the corpus's offline benchmark package, shipped into the working directory
 
 
 class NotebookDraft(BaseModel):
@@ -34,6 +36,7 @@ def blind_task(card: MechanismCard) -> ModelingTask:
     return ModelingTask(
         outputs=[OutputSpec(name=n, unit=card.prediction_units[n]) for n in sorted(card.predictions)],
         inputs=card.inputs,
+        reference_data=catalog_for(card.corpus) or "",
     )
 
 
@@ -41,7 +44,9 @@ TASK = (
     "Write the notebook as JSON {{\"library\": one of qiskit-aer|qutip|openmodelica|numpy-scipy|cvxpy, "
     "\"cells\": [python source per code cell]}}.\n"
     "Read every input value from inputs.json in the working directory (a JSON object of name to value); "
-    "do not hard-code input values. The last line the notebook prints is one JSON object with exactly "
+    "do not hard-code input values. When reference_data is set, its package is in the working directory "
+    "(import it; no network): load network structure and benchmark parameters from it, and let every value in "
+    "inputs.json override the package's. The last line the notebook prints is one JSON object with exactly "
     "these keys: {keys}.\n\n{task}"
 )
 

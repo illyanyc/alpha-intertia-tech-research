@@ -31,6 +31,7 @@ from research.agents.lean import FORBIDDEN, run_prover
 from research.agents.modeling import blind_task, run_modeling
 from research.lab.escalation import notebook_models
 from research.models import FidelityState, LeanClaimCheck, LeanResult, MechanismCard, ModelRun, NullModelResult
+from research.refdata import job_files_for
 from research.sandbox import (
     CHALLENGE_FILE,
     FIDELITY_CONFIG,
@@ -303,7 +304,7 @@ class SandboxGates:
                 break  # do not iterate toward hidden numbers
             pname, perturbed = perturbed_inputs(inputs)
             result = await self.sandbox.run(JobSpec(
-                kind="notebook", entry="model.ipynb", files={"model.ipynb": nb},
+                kind="notebook", entry="model.ipynb", files={**job_files_for(card.corpus), "model.ipynb": nb},
                 runs=[NotebookRun(inputs=inputs), NotebookRun(inputs=perturbed),
                       *(NotebookRun(inputs=s) for s in null_sets)],
                 timeout_s=self.notebook_timeout_s,

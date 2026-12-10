@@ -1,0 +1,38 @@
+{
+ "training_workload": {
+  "model": "Ko and Zhu, Wide-Area Power System Oscillations From Large-Scale AI Workloads, IEEE TPWRS 2026, eqs. (4)-(5), Table I",
+  "sources": ["tpwrs-2026-3685506"],
+  "parameters": {
+   "f0_low_hz": {"value": 0.5, "unit": "Hz", "what": "lower end of the uniform iteration-frequency range"},
+   "f0_high_hz": {"value": 1.5, "unit": "Hz", "what": "upper end of the uniform iteration-frequency range"},
+   "sigma_xi": {"value": 0.1, "unit": "1", "what": "relative standard deviation of each iteration's duration"},
+   "r_tr_low": {"value": 0.55, "unit": "1", "what": "lowest compute-phase share of a cycle"},
+   "r_tr_high": {"value": 0.8, "unit": "1", "what": "highest compute-phase share of a cycle"},
+   "sigma_delta": {"value": 0.05, "unit": "1", "what": "std of the per-iteration baseline deviation of either phase"},
+   "mu_delta": {"value": 0.3, "unit": "1", "what": "mean relative demand reduction in the communication phase"},
+   "sigma_eta_up_low": {"value": 0.02, "unit": "1", "what": "intra-phase noise std, compute phase (low)"},
+   "sigma_eta_up_high": {"value": 0.05, "unit": "1", "what": "intra-phase noise std, compute phase (high)"},
+   "sigma_eta_down_low": {"value": 0.01, "unit": "1", "what": "intra-phase noise std, communication phase (low)"},
+   "sigma_eta_down_high": {"value": 0.03, "unit": "1", "what": "intra-phase noise std, communication phase (high)"}
+  }
+ },
+ "fine_tuning_workload": {
+  "sources": ["tpwrs-2026-3685506"],
+  "parameters": {
+   "f1_low_hz": {"value": 0.3, "unit": "Hz"}, "f1_high_hz": {"value": 0.7, "unit": "Hz"},
+   "sigma_zeta": {"value": 0.1, "unit": "1"}, "r_ft_low": {"value": 0.7, "unit": "1"}, "r_ft_high": {"value": 0.9, "unit": "1"},
+   "sigma_delta": {"value": 0.03, "unit": "1"}, "mu_delta": {"value": 0.8, "unit": "1"}
+  }
+ },
+ "measured_ramps_and_steps": [
+  {"what": "fastest ramp of a 50 MW block of a 200 MW AI training data center starting a run", "value": 1.9, "unit": "pu/s",
+   "duration_s": 0.25, "sources": ["nerc-large-loads-whitepaper"]},
+  {"what": "simultaneous voltage-sensitive data-center load loss, Eastern Interconnection, 10 July 2024", "value": 1500, "unit": "MW",
+   "note": "frequency peaked near 60.05 Hz", "sources": ["nerc-incident-review-large-load-loss-2025", "nerc-large-loads-whitepaper"]},
+  {"what": "power swing amplitude of synchronous training jobs", "note": "tens to hundreds of MW at datacenter scale; GPUs above 50 % of GB200 server power", "sources": ["arxiv-2508.14318"]}
+ ],
+ "harmonic_content": {
+  "what": "a phase-alternating profile is a pulse train: harmonics at n f0 with amplitudes set by duty and edge time (gridbench.trapezoid_harmonics); measured traces show harmonic combs at the training-step cadence",
+  "sources": ["arxiv-2610.14264", "arxiv-2508.14318"]
+ }
+}

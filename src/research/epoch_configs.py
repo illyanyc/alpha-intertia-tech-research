@@ -22,6 +22,9 @@ class Source(BaseModel):
     shelf: str
     url: str | None = None
     doi: str | None = None
+    path: str | None = None  # a local Markdown file (absolute, or relative to the repository root)
+    title: str | None = None
+    license: str | None = None
     why: str = ""
 
 

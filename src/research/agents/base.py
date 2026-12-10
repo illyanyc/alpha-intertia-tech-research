@@ -18,6 +18,7 @@ from research.graph.service import GraphService
 from research.models import Corpus, EvidencePack, Hit, Lesson, MechanismCard
 from research.models_client import ModelClient
 from research.prompting import PromptContext, PromptLibrary, messages_within
+from research.refdata import catalog_for
 from research.spend import estimate_tokens
 from research.store import Store
 
@@ -44,6 +45,7 @@ class AgentDeps:
             budget=await self.models.ledger.budget(self.epoch_id),
             lessons=self.lessons,
             prior_failures=self.prior_failures,
+            reference=catalog_for(corpus),
             **extra,
         )
 

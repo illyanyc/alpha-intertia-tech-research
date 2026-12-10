@@ -8,6 +8,7 @@
 4. budget line
 5. scratch: the previous stage's Pydantic JSON only (never a transcript)
 6. retrieved hits, at most 12
+6b. the corpus's reference-data catalog (``research.refdata``), labeled as not evidence
 7. up to 5 lessons from ``agent-memory``, labeled as hints, not evidence
 8. up to 8 graph hints (gaps, claim history, prior art), labeled as hints, not evidence
 9. up to 3 prior-epoch failure lines from committed manifests
@@ -75,6 +76,7 @@ class PromptContext(BaseModel):
     lessons: list[Lesson] = Field(default_factory=list)
     graph_hints: list[str] = Field(default_factory=list)
     prior_failures: list[str] = Field(default_factory=list)
+    reference: str | None = None  # the corpus's reference-data catalog
     task: str | None = None
 
 
@@ -117,6 +119,10 @@ def sections(agent: str, ctx: PromptContext, lib: PromptLibrary, *, drop_context
         if hits:
             lines = "\n".join(h.model_dump_json() for h in hits)
             out.append(f"Retrieved hits:\n{lines}")
+    if ctx.reference:
+        out.append("Reference data for this corpus (benchmark models and parameters in the store and in the "
+                   "notebook sandbox). This list is not evidence: cite the store hits that state a value:\n"
+                   + ctx.reference)
     lessons = ctx.lessons[:MAX_LESSONS]
     if lessons:
         lines = "\n".join(f"- (prompt v{ls.prompt_version}, {ls.epoch_id}) {ls.text}" for ls in lessons)
@@ -141,8 +147,9 @@ def assemble(agent: str, ctx: PromptContext, lib: PromptLibrary | None = None) -
 def _fitted_sections(
     agent: str, ctx: PromptContext, fits: Callable[[str], bool], lib: PromptLibrary
 ) -> list[str]:
-    """Drop lessons and graph hints, then context hits (never support or contradict) until the prompt fits."""
-    no_lessons = ctx.model_copy(update={"lessons": [], "graph_hints": []})
+    """Drop lessons, graph hints and the reference catalog, then context hits (never support or contradict)
+    until the prompt fits."""
+    no_lessons = ctx.model_copy(update={"lessons": [], "graph_hints": [], "reference": None})
     for attempt_ctx, drop_context in ((ctx, False), (no_lessons, False), (no_lessons, True)):
         parts = sections(agent, attempt_ctx, lib, drop_context=drop_context)
         if fits("\n\n".join(parts)):
