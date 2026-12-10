@@ -305,3 +305,40 @@ def test_update_installs_changed_units_and_restarts_bulk_when_its_unit_changed()
     assert "50-research-eval.rules" in cloud
     rule = (DEPLOY / "digitalocean" / "50-research-eval.rules").read_text()
     assert 'subject.user === "research"' in rule and '"start"' in rule and "research-eval@[0-9]{4}" in rule
+
+
+def test_a_deploy_drains_the_running_epoch_before_restarting():
+    """A restart killed epoch 20261210T194201Z-a60eaa; with continuous research every deploy would."""
+    script = (DEPLOY / "update.sh").read_text()
+    linux = script[script.index("    Linux)"):]
+    assert linux.index("drain_queue") < linux.index("systemctl restart")
+    assert '"$API/queue/pause"' in script and "DRAIN_MAX_S" in script
+    unit = (DEPLOY / "digitalocean" / "systemd" / "research-update.service").read_text()
+    assert "LoadCredential=scheduler.env:/etc/research/scheduler.env" in unit and "TimeoutStartSec=" in unit
+    assert "service.env" not in unit.replace("scheduler.env", "")  # never the provider keys
+
+
+def test_drain_waits_for_the_running_epoch(tmp_path):
+    """Run drain_queue against a fake API that reports one running epoch, then none."""
+    creds = tmp_path / "creds"
+    creds.mkdir()
+    (creds / "scheduler.env").write_text("RESEARCH_API_TOKEN=tok\n")
+    calls = tmp_path / "calls"
+    curl = tmp_path / "curl"
+    curl.write_text(f"""#!/bin/sh
+echo "$*" >> {calls}
+case "$*" in *queue/pause*) exit 0 ;; esac
+n=$(grep -c status {calls})
+if [ "$n" -le 2 ]; then echo '{{"queue": {{"running": "e1"}}}}'; else echo '{{"queue": {{"running": null}}}}'; fi
+""")
+    curl.chmod(0o755)
+    py = tmp_path / "uvpy"
+    py.write_text('#!/bin/sh\nshift 3\nexec python3 "$@"\n')  # "$UV" run --quiet python -c ... -> python3 -c ...
+    py.chmod(0o755)
+    script = (DEPLOY / "update.sh").read_text()
+    funcs = script[script.index("DRAIN_MAX_S="):script.index("restart_services() {")]
+    harness = f'set -u\nlog() {{ echo "$*"; }}\nUV={py}\nsleep() {{ :; }}\n{funcs}\ndrain_queue\n'
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "CREDENTIALS_DIRECTORY": str(creds)}
+    out = subprocess.run(["bash", "-c", harness], env=env, capture_output=True, text=True, check=True)
+    assert "draining: epoch e1 is running" in out.stdout and "drained after" in out.stdout
+    assert "queue/pause" in calls.read_text()
