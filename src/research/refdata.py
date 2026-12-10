@@ -8,6 +8,7 @@ package's ``data/sources.toml`` (every source key, URL, and license; ``research-
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from functools import cache
@@ -29,6 +30,7 @@ class PackSource(BaseModel):
     upstream: str | None = None
     path: str | None = None  # data card, relative to the pack root
     ingest: bool = True
+    aliases: list[str] = Field(default_factory=list)  # how an agenda names it: "Kundur", "IEEE 39-bus"
 
 
 @dataclass(frozen=True)
@@ -75,3 +77,20 @@ def catalog_for(corpus: str | None) -> str | None:
 def job_files_for(corpus: str) -> dict[str, str]:
     pack = pack_for(corpus)
     return pack.job_files() if pack else {}
+
+
+def named_sources(corpus: str | None, text: str) -> list[PackSource]:
+    """The pack's data-card sources that ``text`` names, by key or alias (case-insensitive, whole words),
+    in the pack's order. The research step must retrieve each one, whatever queries the model writes."""
+    pack = pack_for(corpus) if corpus else None
+    if pack is None or not text:
+        return []
+    out = []
+    for src in pack.sources():
+        if not src.path:
+            continue
+        names = [src.key, *src.aliases]
+        if any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", text, re.IGNORECASE) for n in names):
+            out.append(src)
+    return out
+

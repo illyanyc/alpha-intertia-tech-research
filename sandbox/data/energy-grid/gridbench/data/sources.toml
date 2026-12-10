@@ -6,6 +6,7 @@
 
 [[sources]]
 id = "gridbench-kundur-two-area"
+aliases = ["Kundur", "two-area", "two area", "kundur_two_area"]
 shelf = "grid-dynamics"
 title = "Kundur two-area four-machine system: network, dispatch and machine data (gridbench data card)"
 path = "cards/kundur-two-area.md"
@@ -16,6 +17,7 @@ ingest = true
 
 [[sources]]
 id = "gridbench-ieee39"
+aliases = ["IEEE 39-bus", "IEEE 39 bus", "IEEE39", "39-bus", "New England"]
 shelf = "grid-dynamics"
 title = "IEEE 39-bus New England system: network and two-axis machine data (gridbench data card)"
 path = "cards/ieee39.md"
@@ -26,6 +28,7 @@ ingest = true
 
 [[sources]]
 id = "gridbench-ieee9"
+aliases = ["IEEE 9-bus", "IEEE 9 bus", "IEEE9", "WSCC 9", "9-bus"]
 shelf = "grid-dynamics"
 title = "IEEE 9-bus WSCC three-machine system: network and machine data (gridbench data card)"
 path = "cards/ieee9.md"
@@ -36,6 +39,7 @@ ingest = true
 
 [[sources]]
 id = "gridbench-ieee14"
+aliases = ["IEEE 14-bus", "IEEE 14 bus", "IEEE14", "14-bus"]
 shelf = "grid-dynamics"
 title = "IEEE 14-bus system: network and machine data (gridbench data card)"
 path = "cards/ieee14.md"
@@ -46,6 +50,7 @@ ingest = true
 
 [[sources]]
 id = "gridbench-ai-load-models"
+aliases = ["training load", "training_profile", "trapezoid_harmonics", "AI load"]
 shelf = "large-loads"
 title = "AI data-center load models for forcing studies: training swings, ramps, harmonics (gridbench data card)"
 path = "cards/ai-load-models.md"
@@ -56,6 +61,7 @@ ingest = true
 
 [[sources]]
 id = "gridbench-oscillation-modes"
+aliases = ["mode band", "mode_bands", "oscillation modes"]
 shelf = "grid-dynamics"
 title = "Typical inter-area, local and forced oscillation frequencies and damping (gridbench data card)"
 path = "cards/oscillation-modes.md"
@@ -66,6 +72,7 @@ ingest = true
 
 [[sources]]
 id = "gridbench-amplitude-limit"
+aliases = ["amplitude limit", "default_limit", "declared limit", "default limit L"]
 shelf = "regulation"
 title = "Declared default amplitude limit L for forced-oscillation bounds, with published alternates (gridbench data card)"
 path = "cards/amplitude-limit.md"

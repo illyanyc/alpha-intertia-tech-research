@@ -39,7 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from research.chat.models import Conversation, Message, OpenRoom, RoomOrigin, new_id
 from research.chat.service import ConversationService
-from research.models import Hit
+from research.models import Corpus, Hit, SearchFilters, SearchRequest
 from research.models_client import Completion, JSONRepairFailed, ModelClient, parse_json
 from research.prompting import PromptLibrary
 from research.spend import SpendError, estimate_tokens
@@ -47,6 +47,7 @@ from research.spend import SpendError, estimate_tokens
 if TYPE_CHECKING:
     from research.chat.broker import RoomBroker
     from research.citations.agent import CitationAgent
+    from research.store import Store
 
 log = logging.getLogger("research.chat.room")
 
@@ -71,6 +72,9 @@ ROLE_PERSONAS: dict[str, str] = {
     "chat_digest": "You are an undergraduate. You summarize what was said, briefly, without adding claims.",
 }
 
+ROOM_SEARCH_K = 6
+ROOM_MAX_SEARCHES = 4
+
 ROOM_RULES = """You are {name}, one participant in a group discussion between research agents.
 {persona}
 
@@ -85,7 +89,12 @@ Rules for this room:
 - If you have nothing to add, set "pass" to true. Set "done" to true when you think the topic is settled.
 
 Return only JSON: {{"content": str, "to": [names], "reply_to": str | null, "evidence_ids": [ids],
-"pass": bool, "done": bool}}"""
+"pass": bool, "done": bool, "search": str | null}}"""
+
+SEARCH_RULE = """
+- If the room needs evidence it does not have, add "search": str (a short query) to search the {corpus} corpus.
+  The hits are added under Evidence for the following turns. Search before you call something missing.
+  At most {left} more search(es) in this room."""
 
 OPEN_ROOM_RULE = """
 - To take a side question to a separate discussion with other agents, add "open_room": {{"topic": str,
@@ -119,6 +128,7 @@ class RoomSpec(BaseModel):
     stop_on_consensus: bool = True
     context: str = Field(default="", max_length=8000)
     epoch_id: str | None = None
+    corpus: Corpus | None = None  # set: participants may search it (``search`` on a turn)
     evidence: list[Hit] = Field(default_factory=list, max_length=MAX_EVIDENCE)
     evidence_ids: list[str] = Field(default_factory=list, max_length=200)
     origin: RoomOrigin | None = None
@@ -146,6 +156,7 @@ class TurnReply(BaseModel):
     passed: bool = Field(default=False, alias="pass")
     done: bool = False
     open_room: OpenRoom | None = None
+    search: str | None = Field(default=None, max_length=300)
 
     @field_validator("to", "evidence_ids", mode="before")
     @classmethod
@@ -174,12 +185,14 @@ class _Spent(BaseModel):
 
 class RoomRunner:
     def __init__(self, models: ModelClient, prompts: PromptLibrary, conversations: ConversationService,
-                 citations: CitationAgent | None = None) -> None:
+                 citations: CitationAgent | None = None, store: Store | None = None) -> None:
         self.models = models
         self.prompts = prompts
         self.conversations = conversations
         self.citations = citations
+        self.store = store
         self._broker: weakref.ref[RoomBroker] | None = None
+        self._searches: dict[int, int] = {}
 
     @property
     def broker(self) -> RoomBroker | None:
@@ -234,7 +247,34 @@ class RoomRunner:
         rules = ROOM_RULES.format(name=who.name, persona=persona, participants=self._participants_line(spec))
         if self._can_open(spec) and self.broker is not None:
             rules += OPEN_ROOM_RULE.format(agents=", ".join(self.broker.settings.participants))
+        if (left := self._searches_left(spec)) > 0:
+            rules += SEARCH_RULE.format(corpus=spec.corpus, left=left)
         return f"{self.prompts.header}\n\n" + rules
+
+    def _searches_left(self, spec: RoomSpec) -> int:
+        if self.store is None or spec.corpus is None:
+            return 0
+        return ROOM_MAX_SEARCHES - self._searches.get(id(spec), 0)
+
+    async def _search(self, conversation: Conversation, spec: RoomSpec, who: Participant, query: str,
+                      asked: Message) -> None:
+        """Run a participant's search and add the new hits to the room's evidence (outside the transcript)."""
+        assert self.store is not None and spec.corpus is not None
+        self._searches[id(spec)] = self._searches.get(id(spec), 0) + 1
+        try:
+            resp = await self.store.search(SearchRequest(corpus=spec.corpus, query=query, k=ROOM_SEARCH_K,
+                                                         filters=SearchFilters(modality=["chunk", "abstract"])))
+            have = {h.id for h in spec.evidence}
+            new = [h for h in resp.hits if h.id not in have][:max(0, MAX_EVIDENCE - len(spec.evidence))]
+            spec.evidence.extend(new)
+            content = (f"search {query!r}: {len(new)} new hit(s) added to Evidence: {', '.join(h.id for h in new)}"
+                       if new else f"search {query!r}: no new hits")[:2000]
+        except Exception as exc:  # noqa: BLE001 - a failed search never stops the room
+            content = f"search {query!r} failed: {type(exc).__name__}"[:2000]
+        await self.conversations.post(Message(
+            id=new_id("m"), conversation_id=conversation.id, parent_id=asked.id, sender=who.name, recipients=[],
+            kind="system", content=content, payload={"search": query},
+        ))
 
     def _moderator_system(self, spec: RoomSpec) -> str:
         return f"{self.prompts.header}\n\n" + MODERATOR_RULES.format(participants=self._participants_line(spec))
@@ -304,7 +344,7 @@ class RoomRunner:
         unknown = sorted(set(reply.evidence_ids) - spec.allowed_evidence())
         if unknown:
             raise ValueError(f"evidence_ids not in the room's evidence: {unknown[:5]}")
-        if not reply.passed and not reply.content.strip():
+        if not reply.passed and not reply.content.strip() and not reply.search:
             raise ValueError("content is empty; set pass to true if you have nothing to add")
 
     @staticmethod
@@ -379,6 +419,10 @@ class RoomRunner:
                                          parent=reply.reply_to, evidence=reply.evidence_ids))
                 if reply.open_room is not None and self._can_open(spec):
                     await self._sub_room(conversation, spec, who, reply.open_room, messages[-1])
+                if reply.search and self._searches_left(spec) > 0:
+                    await self._search(conversation, spec, who, reply.search.strip(), messages[-1])
+                    quiet.discard(who.name)
+                    continue
                 if reply.passed or reply.done:
                     quiet.add(who.name)
                 else:
@@ -408,7 +452,7 @@ class RoomRunner:
         try:
             child = await self.broker.open_room(
                 who.role, action, epoch_id=spec.epoch_id, source="room", context=spec.context,
-                evidence=spec.evidence, parent=conversation, parent_message_id=asked.id)
+                evidence=spec.evidence, parent=conversation, parent_message_id=asked.id, corpus=spec.corpus)
             content = f"Opened room {child.id}: {action.topic}"[:2000]
         except Exception as exc:  # noqa: BLE001 - a refused or failed sub-room never stops this room
             content = f"Room request refused: {getattr(exc, 'reason', exc)}"[:2000]

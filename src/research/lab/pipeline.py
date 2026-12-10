@@ -61,11 +61,12 @@ async def run_lab_stages(
         await runner._stage(scratch, "agenda", lab.agenda)
         await handoffs.record(PI, "research", lab.agenda, record.usage)
 
-        record.pack = await run_research(deps, spec.corpus, spec.phenomenon)
+        record.pack = await run_research(deps, spec.corpus, spec.phenomenon, agenda=lab.agenda.question)
         pack_check = await check_pack(record.pack, runner.store)
         if fallback := research_rerun_model(routing, pack_check.passed):
             lab.notes.append(f"research rerun on {fallback}: {pack_check.detail}")
-            record.pack = await run_research(deps, spec.corpus, spec.phenomenon, model=fallback)
+            record.pack = await run_research(deps, spec.corpus, spec.phenomenon, model=fallback,
+                                             agenda=lab.agenda.question)
         await runner._stage(scratch, "pack", record.pack)
         await handoffs.record("research", "solver", record.pack, record.usage)
 
