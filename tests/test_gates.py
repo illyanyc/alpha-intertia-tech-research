@@ -59,6 +59,15 @@ def test_literal_scan_and_comparison():
     assert predicted_literals("x = 0.0013", {"p": -0.0013}) == ["0.0013"]
     assert predicted_literals("x = 0", {"p": 0.0}) == []
     assert predicted_literals("hbar = 1.054571817e-34", {"p": -0.0013}) == []
+
+
+def test_a_prediction_equal_to_a_declared_input_is_not_a_leak():
+    """Epoch 129541 (WM-4): the null model's predicted accuracy is the cited chance level, input
+    pairwise_chance = 0.5, so the notebook's 0.5 was rejected as a leaked prediction."""
+    cells = "chance = 0.5\nthreshold = 0.9"
+    predicted = {"null_accuracy": 0.5, "permanence_accuracy": 0.9}
+    assert predicted_literals(cells, predicted, {"pairwise_chance": 0.5}) == ["0.9"]
+    assert predicted_literals(cells, predicted) == ["0.5", "0.9"]
     assert close(0.0, 0.0) and close(1e-10, 0.0) and not close(1e-3, 0.0)
     assert close(-0.0013001, -0.0013) and not close(-0.0014, -0.0013)
     assert last_json_object("noise\n{\"a\": 1}\n") == {"a": 1.0}
