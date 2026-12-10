@@ -29,6 +29,7 @@ ARXIV_OLD = r"[a-z][a-z\-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?"
 ARXIV_RE = re.compile(rf"(?:arxiv(?:\.org/(?:abs|pdf)/|:\s?|\s)\s?)({ARXIV_NEW}|{ARXIV_OLD})", re.I)
 CROSSREF = "api.crossref.org"
 ARXIV_API = "export.arxiv.org"
+ARXIV_DOI_PREFIX = "10.48550/arxiv."
 _ATOM = "{http://www.w3.org/2005/Atom}"
 
 # (url) -> (status code, body). Tests inject a fake; production wraps httpx.
@@ -43,9 +44,16 @@ def normalize_arxiv(arxiv_id: str) -> str:
     return re.sub(r"v\d+$", "", arxiv_id.strip()).lower()
 
 
+def doi_identifier(doi: str) -> str:
+    """``doi:...``, except arXiv's own DOIs (10.48550/arXiv.<id>, registered with DataCite, so Crossref answers
+    404), which become the ``arxiv:<id>`` the arXiv API resolves."""
+    d = normalize_doi(doi)
+    return f"arxiv:{normalize_arxiv(d[len(ARXIV_DOI_PREFIX):])}" if d.startswith(ARXIV_DOI_PREFIX) else f"doi:{d}"
+
+
 def find_identifiers(text: str) -> list[str]:
     """Every ``doi:...`` and ``arxiv:...`` identifier written in ``text``, in order, deduplicated."""
-    found = [f"doi:{normalize_doi(m.group(1))}" for m in DOI_RE.finditer(text or "")]
+    found = [doi_identifier(m.group(1)) for m in DOI_RE.finditer(text or "")]
     found += [f"arxiv:{normalize_arxiv(m.group(1))}" for m in ARXIV_RE.finditer(text or "")]
     return list(dict.fromkeys(found))
 
@@ -53,7 +61,7 @@ def find_identifiers(text: str) -> list[str]:
 def identifier_for(attrs: dict[str, Any], citation: str = "") -> str | None:
     """The canonical identifier of a stored row: its DOI, else its arXiv id, else one in its citation."""
     if attrs.get("doi"):
-        return f"doi:{normalize_doi(str(attrs['doi']))}"
+        return doi_identifier(str(attrs["doi"]))
     if attrs.get("arxiv_id"):
         return f"arxiv:{normalize_arxiv(str(attrs['arxiv_id']))}"
     ids = find_identifiers(" ".join(str(x) for x in (citation, attrs.get("url") or "")))
