@@ -53,6 +53,12 @@ class SqliteOverAsyncpg:
         return re.sub(r"\$\d+", "?", sql)
 
     async def execute(self, sql: str, *args: Any) -> str:
+        if " ADD COLUMN IF NOT EXISTS " in sql:  # Postgres-only syntax; sqlite3 lacks it
+            table, column = re.search(r"ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)", sql).groups()
+            if column in {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}:
+                self.seen.append(sql)
+                return "OK"
+            sql = sql.replace(" IF NOT EXISTS", "")
         if args:
             self.conn.execute(self._sql(sql), args)
         else:
@@ -134,7 +140,8 @@ async def test_postgres_backend_runs_the_same_store(tmp_path):
     a, b, c = await seed(svc)
     assert [m.seq for m in (await svc.thread("r-1")).messages] == [1, 2, 3]
     assert (await svc.summaries(kind="room", limit=5))[0].messages == 3
-    assert any("$13" in sql for sql in pool.seen)  # conversation upsert binds 13 values
+    assert any("$14" in sql for sql in pool.seen)  # conversation upsert binds 14 values
+    assert any("ADD COLUMN IF NOT EXISTS origin" in sql for sql in pool.seen)
     await svc.close()
     assert pool.closed
 

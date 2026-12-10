@@ -12,6 +12,7 @@ from pathlib import Path
 from turbopuffer import AsyncTurbopuffer
 
 from research.bulk.registry import DocRegistry
+from research.chat.broker import RoomBroker, RoomSettings
 from research.chat.room import RoomManager, RoomRunner
 from research.chat.service import ConversationService, open_conversation_service
 from research.citations import manifest
@@ -50,6 +51,7 @@ class Runtime:
     sandbox_mode: str
     conversations: ConversationService
     rooms: RoomManager
+    broker: RoomBroker
     discovery: DiscoveryService | None = None
     citations: CitationAgent | None = None
     citation_db: CitationDB | None = None
@@ -158,6 +160,7 @@ async def build_runtime(
     gates: Gates | None = None,
     discovery: DiscoveryService | None = None,
     citation_fetcher: Fetcher | None = None,
+    room_settings: RoomSettings | None = None,
 ) -> Runtime:
     store = store or build_store(settings)
     ledger = await SpendLedger(prices or PriceTable.load(), caps or Caps.load(),
@@ -182,12 +185,14 @@ async def build_runtime(
     citations, citation_db = await build_citations(settings, store, prompts, sink, models, background,
                                                    citation_fetcher)
     rooms = RoomManager(RoomRunner(background, prompts, conversations, citations))
+    broker = RoomBroker(rooms, room_settings or RoomSettings.load())
     graph = open_graph_service(settings.state_dir, store)
     runner = EpochRunner(store=store, models=models, prompts=prompts, sink=sink,
                          scratch_root=settings.state_dir / "scratch", repo_dir=settings.repo_dir,
                          gates=gates, memory=VectorMemory(store), discovery=discovery, conversations=conversations,
                          lean_queue=LeanBatchQueue(settings.state_dir / "lean-batch"), citations=citations,
-                         graph=graph)
+                         graph=graph, rooms=broker)
     return Runtime(settings=settings, store=store, ledger=ledger, models=models, prompts=prompts, sink=sink,
                    runner=runner, sandbox_mode=sandbox_mode, conversations=conversations, rooms=rooms,
+                   broker=broker,
                    discovery=discovery, citations=citations, citation_db=citation_db, graph=graph)

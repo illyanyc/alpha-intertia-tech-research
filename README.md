@@ -177,6 +177,30 @@ ledger under `room-{id}`, so the epoch cap applies per room, the day and month c
 rooms and epochs, and the room budget is clamped to the epoch cap and enforced as this key's cap. Agents may cite only the
 evidence ids the room was given (`epoch_id` loads that epoch's pack); an invented id is repaired.
 
+Agents open rooms on their own with the typed `open_room` action (`topic`, `participants`, `reason`,
+`max_turns`, optional `budget_usd`; `research.chat.broker`, limits in `config/rooms.toml`):
+
+- **The PI** opens the epoch's initial rooms in its agenda call (at least `pi_initial_min = 1`, at most
+  `pi_per_epoch = 2`, when one fits the budget). Before its decision it waits up to
+  `close_wait_seconds = 300` for the epoch's rooms, stops the rest, and reads their outcomes, which go
+  into the decision prompt as advisory (never evidence) and onto the epoch record (`rooms`,
+  `rooms_refused`). Rooms run beside the stages and never feed a stage's prompt.
+- **Any epoch agent** (the researcher tier included) sees an optional `open_rooms` field in its reply
+  schema while it has rooms left (`per_agent_per_epoch = 1`).
+- **Any room participant** may add `open_room` to a turn; a room opened from a room is depth 1 and
+  cannot open another (`max_depth = 1`, `children_per_room = 1`).
+- **Any agent from outside**: `POST /chat/rooms/open` with `opener` and the action fields.
+
+Guardrails: at most `max_concurrent = 3` rooms running (dashboard rooms count but are never refused)
+and `max_per_epoch = 4` agent-opened rooms per epoch (per UTC day outside epochs). A room's budget is
+`default_budget_usd = 0.30` (at most `max_budget_usd = 0.50`), clamped to the epoch cap and to what is
+left of the epoch's `epoch_pool_usd = 0.80`; one round of the participants' expected turn cost must
+fit it; and it must leave `day_headroom_usd = 2.50` of the day cap for the next epoch and fit the
+month cap. Spend still goes through the room's own ledger key, so the epoch, day, and month caps apply
+unchanged. Each agent-opened room starts with a system message from its opener giving the reason (the
+graph shows it as opener → participants), and the conversation's `origin` records opener, source,
+reason, parent room, and depth; refusals are logged and kept on the epoch record.
+
 Every epoch handoff (research → solver → formalizer → lean → modeling → engineering → review, and
 the engineering research callback) is recorded as a 1:1 conversation with the stage JSON, tokens,
 cost, and evidence ids. The modeling handoff omits predictions, as the modeling agent never sees them.

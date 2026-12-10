@@ -25,7 +25,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_conversations (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, topic TEXT NOT NULL,
     participants TEXT NOT NULL, epoch_id TEXT, status TEXT NOT NULL, stop_reason TEXT, policy TEXT,
-    budget_usd DOUBLE PRECISION, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schema_version INTEGER NOT NULL
+    budget_usd DOUBLE PRECISION, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schema_version INTEGER NOT NULL,
+    origin TEXT
 );
 CREATE INDEX IF NOT EXISTS chat_conversations_epoch ON chat_conversations (epoch_id);
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -40,7 +41,9 @@ CREATE INDEX IF NOT EXISTS chat_messages_parent ON chat_messages (parent_id);
 """
 
 _CONV_COLS = ("id", "kind", "title", "topic", "participants", "epoch_id", "status", "stop_reason", "policy",
-              "budget_usd", "created_at", "updated_at", "schema_version")
+              "budget_usd", "created_at", "updated_at", "schema_version", "origin")
+# Columns added after the first release, with their types; a database from before gets them on open.
+_CONV_MIGRATIONS = {"origin": "TEXT"}
 _MSG_COLS = ("id", "conversation_id", "seq", "parent_id", "sender", "recipients", "kind", "content", "payload",
              "model", "input_tokens", "output_tokens", "cost_usd", "evidence_ids", "created_at")
 
@@ -49,6 +52,7 @@ class SqlBackend(Protocol):
     async def executescript(self, script: str) -> None: ...
     async def execute(self, sql: str, args: Sequence[Any] = ()) -> None: ...
     async def fetchall(self, sql: str, args: Sequence[Any] = ()) -> list[dict[str, Any]]: ...
+    async def add_column(self, table: str, column: str, kind: str) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -82,6 +86,11 @@ class SqliteBackend:
         cur = await self.db.execute(sql, tuple(args))
         return [dict(r) for r in await cur.fetchall()]
 
+    async def add_column(self, table: str, column: str, kind: str) -> None:
+        """SQLite has no ADD COLUMN IF NOT EXISTS; a failed ALTER would also pin the connection open."""
+        if column not in {r["name"] for r in await self.fetchall(f"PRAGMA table_info({table})")}:
+            await self.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
     async def close(self) -> None:
         if self._db is not None:
             await self._db.close()
@@ -113,6 +122,9 @@ class PostgresBackend:
     async def fetchall(self, sql: str, args: Sequence[Any] = ()) -> list[dict[str, Any]]:
         return [dict(r) for r in await self._pool.fetch(to_dollar_placeholders(sql), *args)]
 
+    async def add_column(self, table: str, column: str, kind: str) -> None:
+        await self._pool.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {kind}")
+
     async def close(self) -> None:
         await self._pool.close()
 
@@ -127,7 +139,8 @@ def _iso(value: datetime) -> str:
 
 def _conv_row(c: Conversation) -> tuple[Any, ...]:
     return (c.id, c.kind, c.title, c.topic, _dump(c.participants), c.epoch_id, c.status, c.stop_reason,
-            _dump(c.policy), c.budget_usd, _iso(c.created_at), _iso(c.updated_at), c.schema_version)
+            _dump(c.policy), c.budget_usd, _iso(c.created_at), _iso(c.updated_at), c.schema_version,
+            _dump(c.origin.model_dump(mode="json")) if c.origin else None)
 
 
 def _msg_row(m: Message) -> tuple[Any, ...]:
@@ -141,6 +154,7 @@ def _conv_from(r: dict[str, Any]) -> Conversation:
         **{k: r[k] for k in _CONV_COLS},
         "participants": json.loads(r["participants"]),
         "policy": json.loads(r["policy"]) if r["policy"] else None,
+        "origin": json.loads(r["origin"]) if r.get("origin") else None,
     })
 
 
@@ -165,6 +179,8 @@ class SqlConversationStore:
 
     async def open(self) -> SqlConversationStore:
         await self.backend.executescript(SCHEMA)
+        for column, kind in _CONV_MIGRATIONS.items():
+            await self.backend.add_column("chat_conversations", column, kind)
         return self
 
     async def close(self) -> None:

@@ -16,6 +16,11 @@ budget is clamped to the epoch cap and passed to the ledger as this key's cap, s
 fit. Rooms use their own trace-free ``ModelClient`` so a room running beside an epoch never lands
 in that epoch's trace.
 
+Agent-opened rooms: with a ``RoomBroker`` attached, a participant's turn may carry ``open_room`` to
+start a sub-room, within the broker's limits (``research.chat.broker``). A room opened by an agent
+starts with a system message from its opener giving the reason, so the thread and graph show who
+opened it and why.
+
 Citations: with a citation agent attached, every ``room_batch_messages`` new messages (and the rest
 when the room closes) are checked against the room's evidence. The report is advisory; a room's
 messages never count as an epoch artifact.
@@ -26,12 +31,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import weakref
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from research.chat.models import Conversation, Message, new_id
+from research.chat.models import Conversation, Message, OpenRoom, RoomOrigin, new_id
 from research.chat.service import ConversationService
 from research.models import Hit
 from research.models_client import Completion, JSONRepairFailed, ModelClient, parse_json
@@ -39,6 +45,7 @@ from research.prompting import PromptLibrary
 from research.spend import SpendError, estimate_tokens
 
 if TYPE_CHECKING:
+    from research.chat.broker import RoomBroker
     from research.citations.agent import CitationAgent
 
 log = logging.getLogger("research.chat.room")
@@ -80,6 +87,11 @@ Rules for this room:
 Return only JSON: {{"content": str, "to": [names], "reply_to": str | null, "evidence_ids": [ids],
 "pass": bool, "done": bool}}"""
 
+OPEN_ROOM_RULE = """
+- To take a side question to a separate discussion with other agents, add "open_room": {{"topic": str,
+  "participants": [agent roles], "reason": str, "max_turns": int}}. Rooms cost money; open one only if
+  it would change this discussion. Agents: {agents}. Leave "open_room" out otherwise."""
+
 MODERATOR_RULES = """You are the moderator of a group discussion between research agents. You do not
 argue the topic. Each turn you pick who speaks next, so that open disagreements get answered and nobody
 dominates. Stop the room when the topic is settled, the discussion is going in circles, or it drifts
@@ -109,6 +121,7 @@ class RoomSpec(BaseModel):
     epoch_id: str | None = None
     evidence: list[Hit] = Field(default_factory=list, max_length=MAX_EVIDENCE)
     evidence_ids: list[str] = Field(default_factory=list, max_length=200)
+    origin: RoomOrigin | None = None
 
     @model_validator(mode="after")
     def _names(self) -> RoomSpec:
@@ -132,6 +145,7 @@ class TurnReply(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
     passed: bool = Field(default=False, alias="pass")
     done: bool = False
+    open_room: OpenRoom | None = None
 
     @field_validator("to", "evidence_ids", mode="before")
     @classmethod
@@ -165,6 +179,17 @@ class RoomRunner:
         self.prompts = prompts
         self.conversations = conversations
         self.citations = citations
+        self._broker: weakref.ref[RoomBroker] | None = None
+
+    @property
+    def broker(self) -> RoomBroker | None:
+        return self._broker() if self._broker is not None else None
+
+    @broker.setter
+    def broker(self, broker: RoomBroker | None) -> None:
+        # Weak: the broker owns the manager that owns this runner, and a cycle would keep the runtime's
+        # database connections (and their non-daemon threads) alive until a full GC.
+        self._broker = weakref.ref(broker) if broker is not None else None
 
     def check_routes(self, spec: RoomSpec) -> None:
         roles = {p.role for p in spec.participants} | ({spec.moderator_role} if spec.policy == "moderator" else set())
@@ -178,23 +203,38 @@ class RoomRunner:
     async def open(self, spec: RoomSpec) -> Conversation:
         self.check_routes(spec)
         self.models.ledger.check_confirmed()
-        return await self.conversations.save_conversation(Conversation(
+        conversation = await self.conversations.save_conversation(Conversation(
             id=new_id("r"), kind="room", title=spec.title, topic=spec.topic,
             participants=[p.name for p in spec.participants], epoch_id=spec.epoch_id, status="running",
-            budget_usd=self.room_budget(spec),
+            budget_usd=self.room_budget(spec), origin=spec.origin,
             policy=spec.model_dump(mode="json", include={"policy", "moderator_role", "max_turns", "stop_on_consensus",
                                                          "participants", "evidence_ids"}),
         ))
+        origin = spec.origin
+        if origin is not None and origin.source != "manual":
+            await self.conversations.post(Message(
+                id=new_id("m"), conversation_id=conversation.id, parent_id=origin.parent_message_id,
+                sender=origin.opened_by, recipients=[p.name for p in spec.participants if p.name != origin.opened_by],
+                kind="system", content=f"Opened this room ({origin.source}): {origin.reason}",
+                payload=origin.model_dump(mode="json"),
+            ))
+        return conversation
 
     # ------------------------------------------------------------------ prompts
 
     def _participants_line(self, spec: RoomSpec) -> str:
         return ", ".join(f"{p.name} ({p.role})" for p in spec.participants)
 
+    def _can_open(self, spec: RoomSpec) -> bool:
+        depth = spec.origin.depth if spec.origin else 0
+        return self.broker is not None and self.broker.settings.enabled and depth < self.broker.settings.max_depth
+
     def _system(self, spec: RoomSpec, who: Participant) -> str:
         persona = who.persona or ROLE_PERSONAS.get(who.role, f"You speak as the {who.role} agent.")
-        return f"{self.prompts.header}\n\n" + ROOM_RULES.format(
-            name=who.name, persona=persona, participants=self._participants_line(spec))
+        rules = ROOM_RULES.format(name=who.name, persona=persona, participants=self._participants_line(spec))
+        if self._can_open(spec) and self.broker is not None:
+            rules += OPEN_ROOM_RULE.format(agents=", ".join(self.broker.settings.participants))
+        return f"{self.prompts.header}\n\n" + rules
 
     def _moderator_system(self, spec: RoomSpec) -> str:
         return f"{self.prompts.header}\n\n" + MODERATOR_RULES.format(participants=self._participants_line(spec))
@@ -337,6 +377,8 @@ class RoomRunner:
                 await post(self._message(conversation.id, messages, who.name, recipients,
                                          reply.content.strip() or "(pass)", "message", used,
                                          parent=reply.reply_to, evidence=reply.evidence_ids))
+                if reply.open_room is not None and self._can_open(spec):
+                    await self._sub_room(conversation, spec, who, reply.open_room, messages[-1])
                 if reply.passed or reply.done:
                     quiet.add(who.name)
                 else:
@@ -348,8 +390,8 @@ class RoomRunner:
             reason = exc.reason
         except SpendError as exc:
             reason = f"budget: {exc}"
-        except asyncio.CancelledError:
-            reason = "stopped from the dashboard"
+        except asyncio.CancelledError as exc:
+            reason = str(exc.args[0]) if exc.args and exc.args[0] else "stopped from the dashboard"
         except Exception as exc:  # noqa: BLE001 - the room record must capture any failure
             log.warning("room %s failed", conversation.id, exc_info=True)
             reason = f"error: {type(exc).__name__}: {exc}"[:1000]
@@ -358,6 +400,22 @@ class RoomRunner:
         except Exception:  # noqa: BLE001 - closing the room matters more than its last citation batch
             log.warning("final citation batch for room %s failed", conversation.id, exc_info=True)
         return await self.conversations.finish(conversation.id, "closed", reason)
+
+    async def _sub_room(self, conversation: Conversation, spec: RoomSpec, who: Participant, action: OpenRoom,
+                        asked: Message) -> None:
+        """Open the room a turn asked for, and record the result in this room (outside the transcript)."""
+        assert self.broker is not None
+        try:
+            child = await self.broker.open_room(
+                who.role, action, epoch_id=spec.epoch_id, source="room", context=spec.context,
+                evidence=spec.evidence, parent=conversation, parent_message_id=asked.id)
+            content = f"Opened room {child.id}: {action.topic}"[:2000]
+        except Exception as exc:  # noqa: BLE001 - a refused or failed sub-room never stops this room
+            content = f"Room request refused: {getattr(exc, 'reason', exc)}"[:2000]
+        await self.conversations.post(Message(
+            id=new_id("m"), conversation_id=conversation.id, parent_id=asked.id, sender=who.name, recipients=[],
+            kind="system", content=content, payload={"open_room": action.model_dump(mode="json")},
+        ))
 
     @staticmethod
     def _message(conversation_id: str, messages: list[Message], sender: str, recipients: list[str], content: str,
@@ -385,11 +443,12 @@ class RoomManager:
         task.add_done_callback(lambda _t, cid=conversation.id: self.tasks.pop(cid, None))
         return conversation
 
-    def stop(self, conversation_id: str) -> bool:
+    def stop(self, conversation_id: str, reason: str | None = None) -> bool:
+        """``reason`` becomes the room's stop reason (default: stopped from the dashboard)."""
         task = self.tasks.get(conversation_id)
         if task is None or task.done():
             return False
-        task.cancel()
+        task.cancel(reason)
         return True
 
     def running(self) -> list[str]:

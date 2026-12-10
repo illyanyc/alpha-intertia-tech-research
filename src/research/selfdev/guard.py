@@ -38,7 +38,7 @@ ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(re.compile(p) for p in (
 
 # Protected core. Order matters only for the checkpoint kind; any match makes the path protected.
 PROTECTED: tuple[tuple[re.Pattern[str], Checkpoint], ...] = tuple((re.compile(p), kind) for p, kind in (
-    (r"^config/(caps|prices|eval-caps|graph-caps)\.toml$", "cap_increase"),
+    (r"^config/(caps|prices|eval-caps|graph-caps|rooms)\.toml$", "cap_increase"),
     (r"^config/(models|discovery)\.toml$", "new_paid_resource"),
     (r"^(pyproject\.toml|uv\.lock)$", "new_paid_resource"),
     (r"^deploy/", "new_paid_resource"),
@@ -63,6 +63,8 @@ PROTECTED: tuple[tuple[re.Pattern[str], Checkpoint], ...] = tuple((re.compile(p)
      r"prompting|promptgate|api|runtime|review_worker|queue|ledger|verification)\.py$", "protected_core"),
     (r"^src/research/agents/(review|lean|modeling)\.py$", "protected_core"),
     (r"^src/research/discovery/service\.py$", "protected_core"),
+    # The guardrails on agent-opened rooms (limits, budget clamps, recursion depth).
+    (r"^src/research/chat/broker\.py$", "protected_core"),
 ))
 
 _PY_FORBIDDEN = tuple((re.compile(p), why) for p, why in (

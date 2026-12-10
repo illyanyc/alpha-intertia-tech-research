@@ -13,6 +13,7 @@ import re
 from pydantic import BaseModel
 
 from research.agents.base import AgentDeps
+from research.chat.models import RoomOutcome
 from research.checks import CheckResult
 from research.models import (
     Agenda,
@@ -39,7 +40,9 @@ def check_agenda(agenda: Agenda, corpus: str, phenomenon: str) -> None:
 async def run_agenda(deps: AgentDeps, corpus: str, phenomenon: str) -> Agenda:
     ctx = await deps.context(corpus, phenomenon, task=AGENDA_TASK,
                              graph_hints=await deps.pi_graph_hints(corpus, phenomenon))
-    return await deps.call_json("pi", ctx, Agenda, validate=lambda a: check_agenda(a, corpus, phenomenon))
+    rooms_min = deps.rooms.settings.pi_initial_min if deps.rooms is not None else 0
+    return await deps.call_json("pi", ctx, Agenda, validate=lambda a: check_agenda(a, corpus, phenomenon),
+                                rooms_min=rooms_min)
 
 
 def objection_targets(artifact: Artifact, pack: EvidencePack, card: MechanismCard) -> tuple[set[str], int]:
@@ -118,6 +121,8 @@ async def run_decision(
     model_run: ModelRun | None,
     corpus: str,
     phenomenon: str,
+    rooms: list[RoomOutcome] | None = None,
+    rooms_refused: list[str] | None = None,
 ) -> EpochDecision:
     summary = {
         "agenda": agenda.model_dump(mode="json") if agenda else None,
@@ -126,6 +131,11 @@ async def run_decision(
         "model_run": model_run.model_dump(mode="json") if model_run else None,
         "checks": [c.line() for c in checks],
     }
+    if rooms or rooms_refused:
+        summary["rooms_advisory_not_evidence"] = {
+            "closed": [r.model_dump(mode="json", exclude={"cost_usd"}) for r in rooms or []],
+            "refused": rooms_refused or [],
+        }
     ctx = await deps.context(corpus, phenomenon, task=DECISION_TASK + json.dumps(summary, indent=1))
 
     def validate(d: EpochDecision) -> None:
@@ -133,4 +143,4 @@ async def run_decision(
         if d.decision == "ship-candidate" and blocked:
             raise ValueError("a failed runner check or a referee reject rules out ship-candidate")
 
-    return await deps.call_json("pi", ctx, EpochDecision, validate=validate)
+    return await deps.call_json("pi", ctx, EpochDecision, validate=validate, allow_rooms=False)

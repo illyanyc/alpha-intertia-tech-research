@@ -202,7 +202,9 @@ async function refreshList() {
     return h("tr", { class: c.id === selected ? "sel" : "", tabindex: 0, onclick: () => openConversation(c.id),
                      onkeydown: (e) => { if (e.key === "Enter") openConversation(c.id); } },
       h("td", {}, h("span", { class: "chip" }, c.kind), " ", h("b", {}, short(c.title, 50)),
-        h("div", { class: "small muted mono" }, c.epoch_id ? "epoch " + c.epoch_id : c.id)),
+        h("div", { class: "small muted mono" }, c.epoch_id ? "epoch " + c.epoch_id : c.id),
+        c.origin && c.origin.source !== "manual"
+          ? h("div", { class: "small muted" }, `opened by ${c.origin.opened_by}: ${short(c.origin.reason, 60)}`) : null),
       h("td", { class: "mono" }, x.messages),
       h("td", { class: "mono" }, money(x.cost_usd)),
       h("td", {}, h("span", { class: "chip " + (c.status === "running" ? "ok" : "") , title: c.stop_reason || "" },
@@ -330,6 +332,11 @@ async function openConversation(id, switchTab = true) {
     c.topic ? h("p", { class: "small" }, c.topic) : null,
     h("div", { class: "small muted" }, "Participants: ", c.participants.join(", "), c.policy ? ` · policy ${c.policy.policy}` : "",
       c.stop_reason ? ` · stop: ${c.stop_reason}` : ""),
+    c.origin ? h("div", { class: "small muted" }, `Opened by ${c.origin.opened_by} (${c.origin.source})`,
+      c.origin.reason ? `: ${c.origin.reason}` : "",
+      c.origin.parent_conversation_id ? h("span", {}, " · from ",
+        h("a", { href: "#", onclick: (e) => { e.preventDefault(); openConversation(c.origin.parent_conversation_id); } },
+          c.origin.parent_conversation_id)) : null) : null,
     ...(t.messages.length ? t.messages.map((m) => messageCard(m, depth[m.id] || 0)) : [h("div", { class: "empty" }, "No messages yet")]));
   if (switchTab) tab("thread");
   refreshList();

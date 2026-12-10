@@ -10,10 +10,12 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from research.chat.broker import RoomBroker, RoomRefused
+from research.chat.models import OpenRoom
 from research.discovery.service import DiscoveryService
 from research.discovery.tool import run_tool
 from research.graph.service import GraphService
-from research.models import Corpus, Hit, Lesson, MechanismCard
+from research.models import Corpus, EvidencePack, Hit, Lesson, MechanismCard
 from research.models_client import ModelClient
 from research.prompting import PromptContext, PromptLibrary, messages_within
 from research.spend import estimate_tokens
@@ -32,6 +34,7 @@ class AgentDeps:
     prior_failures: list[str] = field(default_factory=list)
     discovery: DiscoveryService | None = None
     graph: GraphService | None = None
+    rooms: RoomBroker | None = None
 
     async def context(self, corpus: Corpus, phenomenon: str, **extra: object) -> PromptContext:
         return PromptContext(
@@ -101,10 +104,37 @@ class AgentDeps:
         validate: Callable[[T], None] | None = None,
         prompt: str | None = None,
         model: str | None = None,
+        rooms_min: int = 0,
+        allow_rooms: bool = True,
     ) -> T:
         """``prompt`` picks the template when several roles share one; ``model`` must be the role's
-        tier fallback or the escalation model (the client enforces it)."""
+        tier fallback or the escalation model (the client enforces it).
+
+        With a room broker, the reply schema gains ``open_rooms`` (the open_room action) while the role
+        has rooms left; ``rooms_min`` makes that many required, ``allow_rooms=False`` leaves it out. The
+        requested rooms are opened and the base ``schema`` object is returned without the field."""
         chosen = model or self.models.routing.agents[role].model
         system, user = messages_within(prompt or role, ctx, await self._fits(role, chosen), self.prompts)
-        return await self.models.complete_json(self.epoch_id, role, system, user, schema, validate=validate,
-                                               model=model)
+        wrapped = None
+        if self.rooms is not None and allow_rooms:
+            wrapped = await self.rooms.action_schema(schema, role, self.epoch_id, rooms_min)
+        if wrapped is None:
+            return await self.models.complete_json(self.epoch_id, role, system, user, schema, validate=validate,
+                                                   model=model)
+        reply = await self.models.complete_json(self.epoch_id, role, system, user, wrapped, validate=validate,
+                                                model=model)
+        await self._open_rooms(role, ctx, getattr(reply, "open_rooms", []))
+        return schema.model_validate(reply.model_dump(exclude={"open_rooms"}))
+
+    async def _open_rooms(self, role: str, ctx: PromptContext, actions: list[OpenRoom]) -> None:
+        assert self.rooms is not None
+        evidence = ctx.scratch.all_hits() if isinstance(ctx.scratch, EvidencePack) else []
+        context = f"Opened by {role} during epoch {self.epoch_id} on the phenomenon: {ctx.phenomenon}"
+        for action in actions:
+            try:
+                await self.rooms.open_room(role, action, epoch_id=self.epoch_id, source="epoch",
+                                           context=context, evidence=evidence)
+            except RoomRefused:
+                pass  # recorded by the broker; the epoch reads refusals with the room outcomes
+            except Exception:  # noqa: BLE001 - a room must never fail the epoch call that asked for it
+                log.exception("%s could not open a room", role)

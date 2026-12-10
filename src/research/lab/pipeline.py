@@ -7,6 +7,7 @@
     Validator A -> RefereeReport on the card; one revision; the PI may buy one rewrite
     postdocs    -> formalizer, Lean gate (critical claims may escalate), blinded notebook, ProductPath
     Validator B -> RefereeReport on the notebook and product path (skipped on a refused card)
+    rooms       the PI closes the epoch's rooms (opened in its agenda or by any agent) and reads them
     PI          -> EpochDecision (its hold is released just before the call)
 
 The faculty verdict is written later by the keyless reviewer process (``research-reviewer``).
@@ -85,6 +86,7 @@ async def run_lab_stages(
         else:
             await _postdoc_stages(runner, deps, spec, record, scratch, handoffs, escalation, lean_queue)
 
+        await runner.close_rooms(record)
         if pi_hold is not None:
             await ledger.release(pi_hold)
             pi_hold = None
@@ -93,7 +95,8 @@ async def run_lab_stages(
                                       path=record.path, budget=budget, store=runner.store)
         lab.decision = await run_decision(deps, agenda=lab.agenda, card=record.card,
                                           referees=latest_reports(lab.referees), checks=checks,
-                                          model_run=record.model, corpus=spec.corpus, phenomenon=spec.phenomenon)
+                                          model_run=record.model, corpus=spec.corpus, phenomenon=spec.phenomenon,
+                                          rooms=record.rooms, rooms_refused=record.rooms_refused)
         await runner._stage(scratch, "decision", lab.decision)
         await handoffs.record(PI, "faculty", lab.decision, record.usage)
         lab.escalations = list(escalation.used)

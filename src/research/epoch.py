@@ -17,6 +17,11 @@ With ``[lab] enabled = true`` the runner uses the lab pipeline instead (``resear
 a PI agenda and decision, cross-family referees on the card and on the notebook and product path,
 and the escalation rules. The faculty verdict comes later from the reviewer process.
 
+With a room broker, agents may open chat rooms during the epoch (``research.chat.broker``); the PI
+opens the initial ones in its agenda. Rooms run beside the stages and never feed a stage's prompt.
+The PI closes them before its decision and reads their outcomes; any room still open when the
+epoch ends is stopped then, and every outcome is kept on the record.
+
 One epoch at a time. Scratch is exported into the record at the end, then wiped. The manifest
 keeps hashes and pointers, never prompt text or raw completions; traces go to the trace sink.
 """
@@ -40,7 +45,9 @@ from research.agents.engineering import GateSummary, run_engineering
 from research.agents.lean import run_formalizer
 from research.agents.research import run_research
 from research.agents.solver import run_solver
+from research.chat.broker import RoomBroker
 from research.chat.handoffs import HandoffLog
+from research.chat.models import RoomOutcome
 from research.chat.service import ConversationService
 from research.checks import CheckResult, compute_checks, unmatched_quotes
 from research.citations.models import CitationReport
@@ -115,6 +122,8 @@ class EpochRecord(BaseModel):
     lab: LabRecord | None = None
     ledger: ClaimLedger | None = None
     citations: CitationReport | None = None
+    rooms: list[RoomOutcome] = Field(default_factory=list)
+    rooms_refused: list[str] = Field(default_factory=list)
 
 
 class EpochManifest(BaseModel):
@@ -291,6 +300,7 @@ class EpochRunner:
     lean_queue: LeanBatchQueue | None = None
     citations: CitationAgent | None = None
     graph: GraphService | None = None
+    rooms: RoomBroker | None = None
 
     @property
     def lab_enabled(self) -> bool:
@@ -315,7 +325,8 @@ class EpochRunner:
         lessons = await self.memory.recent_lessons(spec.corpus) if self.memory else []
         prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
         deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
-                         lessons=lessons, prior_failures=prior, discovery=self.discovery, graph=self.graph)
+                         lessons=lessons, prior_failures=prior, discovery=self.discovery, graph=self.graph,
+                         rooms=self.rooms)
         handoffs = HandoffLog(self.conversations, epoch_id, spec.phenomenon,
                               listener=self.citations.on_handoff if self.citations else None)
 
@@ -338,6 +349,7 @@ class EpochRunner:
                 record.outcome, record.error = "error", "cancelled from the dashboard"
             except Exception as exc:  # noqa: BLE001 - the record must capture any stage failure
                 record.outcome, record.error = "error", f"{type(exc).__name__}: {exc}"[:2000]
+            await self.close_rooms(record, wait_s=0 if record.outcome in ("error", "budget") else None)
             try:
                 if self.citations is not None:
                     record.citations = await self.citations.check_epoch(record)
@@ -372,6 +384,16 @@ class EpochRunner:
         await self._notify(epoch_id, "finished", {"outcome": record.outcome, "error": record.error})
         await self.record_claims(record)
         return record
+
+    async def close_rooms(self, record: EpochRecord, wait_s: float | None = None) -> None:
+        """Close the rooms opened in this epoch and keep their outcomes. Idempotent; never raises."""
+        if self.rooms is None:
+            return
+        try:
+            record.rooms = await self.rooms.close_epoch(record.epoch_id, wait_s)
+            record.rooms_refused = self.rooms.refusals(record.epoch_id)
+        except Exception:  # noqa: BLE001 - rooms are advisory; the epoch record matters more
+            log.exception("could not close the rooms of %s", record.epoch_id)
 
     def citation_verdicts(self, record: EpochRecord) -> CitationVerdicts | None:
         """The citation agent's epoch report (run before the ledger); the ledger applies its entailment

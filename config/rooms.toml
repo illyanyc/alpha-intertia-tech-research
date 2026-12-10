@@ -1,0 +1,31 @@
+# Autonomous chat rooms (research.chat.broker). Agents open rooms with the typed open_rooms action:
+# the PI opens the initial rooms of each epoch in its agenda, any listed agent may open one from its
+# epoch call, and a room participant may open a sub-room. The dashboard's Start room ignores these
+# limits (it still counts toward max_concurrent for agents).
+#
+# Spend: every room is charged to its own ledger key (room-<id>) with its budget passed as that key's
+# cap, so each room is clamped to min(budget, caps.toml epoch_usd) and counts against the day and
+# month caps like any epoch call. The limits below only ever refuse a room; they never raise a cap.
+
+enabled = true
+
+# Agents that may open rooms and be invited to them (routing keys in models.toml).
+participants = ["pi", "research", "solver", "formalizer", "lean", "modeling", "engineering",
+                "validator_card", "validator_work", "review", "faculty_reader"]
+
+max_concurrent = 3          # running rooms (manual ones included) before agents are refused
+max_per_epoch = 4           # rooms agents open in one epoch (or one UTC day outside epochs)
+per_agent_per_epoch = 1     # rooms one agent role opens in one epoch
+pi_per_epoch = 2            # the PI's allowance (its initial rooms)
+pi_initial_min = 1          # the agenda must open at least this many, when a room fits the budget
+max_depth = 1               # a room opened from a room is depth 1 and cannot open another
+children_per_room = 1       # sub-rooms one room may open
+
+default_budget_usd = 0.30   # when the opener names no budget
+max_budget_usd = 0.50       # per room, before the epoch-cap clamp
+epoch_pool_usd = 0.80       # budgets of all agent-opened rooms in one epoch, together
+day_headroom_usd = 2.50     # a room must leave this much of the day cap for the next epoch
+
+default_max_turns = 6
+max_turns = 12
+close_wait_seconds = 300    # before its decision the PI waits this long for open rooms, then stops them

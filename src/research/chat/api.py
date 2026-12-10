@@ -9,8 +9,17 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from research.chat.broker import RoomRefused, RoomSettings
 from research.chat.graph import ConversationGraph
-from research.chat.models import ID_PATTERN, Conversation, ConversationExport, ConversationSummary, ConversationThread
+from research.chat.models import (
+    ID_PATTERN,
+    Conversation,
+    ConversationExport,
+    ConversationSummary,
+    ConversationThread,
+    OpenRoom,
+    RoomOrigin,
+)
 from research.chat.room import MAX_EVIDENCE, RoomSpec
 from research.chat.service import ImportResult
 from research.epoch import EpochRecord
@@ -25,6 +34,17 @@ class StopResponse(BaseModel):
 
 class RunningRooms(BaseModel):
     running: list[str]
+    limits: RoomSettings | None = None
+
+
+class AgentRoomRequest(OpenRoom):
+    """The open_room action from outside an epoch call: ``opener`` is the agent role that asks."""
+
+    opener: str = Field(min_length=1, max_length=40)
+    epoch_id: str | None = None
+
+
+MANUAL = RoomOrigin(opened_by="dashboard", source="manual", reason="Start room on the Conversations page")
 
 
 class LabMeetingRequest(BaseModel):
@@ -76,6 +96,7 @@ def chat_router(auth: Sequence[Any]) -> APIRouter:
         return record
 
     async def start(rt: Runtime, spec: RoomSpec) -> Conversation:
+        spec = spec.model_copy(update={"origin": MANUAL})
         try:
             return await rt.rooms.start(spec)
         except SpendError as exc:
@@ -106,9 +127,25 @@ def chat_router(auth: Sequence[Any]) -> APIRouter:
         """PI, researcher, and both validators on one topic, moderated by the cheap digest role."""
         return await start(rt, lab_meeting_spec(req.topic, budget_usd=req.budget_usd, context=req.context))
 
+    @router.post("/rooms/open")
+    async def open_agent_room(req: AgentRoomRequest, rt: RuntimeDep) -> Conversation:
+        """An agent opens a room, under the same limits as rooms opened inside epochs and rooms."""
+        evidence = []
+        if req.epoch_id:
+            record = await load_epoch(rt, req.epoch_id)
+            evidence = record.pack.all_hits()[:MAX_EVIDENCE] if record.pack else []
+        action = OpenRoom.model_validate(req.model_dump(exclude={"opener", "epoch_id"}))
+        try:
+            return await rt.broker.open_room(req.opener, action, epoch_id=req.epoch_id, source="api",
+                                             evidence=evidence)
+        except RoomRefused as exc:
+            raise HTTPException(409, exc.reason) from exc
+        except SpendError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @router.get("/rooms/running")
     async def running_rooms(rt: RuntimeDep) -> RunningRooms:
-        return RunningRooms(running=rt.rooms.running())
+        return RunningRooms(running=rt.rooms.running(), limits=rt.broker.settings)
 
     @router.post("/rooms/{conversation_id}/stop")
     async def stop_room(conversation_id: str, rt: RuntimeDep) -> StopResponse:

@@ -24,6 +24,7 @@ ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
 ConversationKind = Literal["room", "handoff"]
 ConversationStatus = Literal["open", "running", "closed"]
 MessageKind = Literal["message", "handoff", "moderation", "system"]
+RoomSource = Literal["manual", "epoch", "room", "api"]
 
 
 def new_id(prefix: str) -> str:
@@ -37,6 +38,44 @@ def check_id(value: str) -> str:
     return value
 
 
+class RoomOrigin(BaseModel):
+    """Who opened a room and why. ``depth`` is 0 for a room opened by the dashboard, an epoch agent, or
+    the API, and the parent's depth plus one for a room opened from inside another room."""
+
+    opened_by: str = Field(min_length=1, max_length=120)
+    source: RoomSource = "manual"
+    reason: str = Field(default="", max_length=1000)
+    parent_conversation_id: str | None = None
+    parent_message_id: str | None = None
+    depth: int = Field(default=0, ge=0)
+
+
+class OpenRoom(BaseModel):
+    """The open_room action: an agent starts a group discussion with other agents. The room runs beside
+    the opener's work; in an epoch, its outcome reaches the PI before the decision."""
+
+    topic: str = Field(min_length=3, max_length=2000, description="The one question the room should settle")
+    participants: list[str] = Field(min_length=1, max_length=4, description="Agent roles to invite besides you")
+    reason: str = Field(min_length=3, max_length=500, description="Why this needs a discussion now")
+    max_turns: int | None = Field(default=None, ge=1, le=60)
+    budget_usd: float | None = Field(default=None, gt=0)
+    join: bool = Field(default=True, description="Whether you take part yourself")
+
+
+class RoomOutcome(BaseModel):
+    """A closed room, as the epoch that opened it sees it (fed to the PI's decision)."""
+
+    conversation_id: str
+    title: str
+    opened_by: str
+    reason: str
+    participants: list[str]
+    stop_reason: str | None
+    messages: int
+    cost_usd: float
+    excerpt: list[str] = Field(default_factory=list)
+
+
 class Conversation(BaseModel):
     id: str
     kind: ConversationKind
@@ -48,6 +87,7 @@ class Conversation(BaseModel):
     stop_reason: str | None = None
     policy: dict[str, Any] | None = None
     budget_usd: float | None = None
+    origin: RoomOrigin | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     schema_version: int = SCHEMA_VERSION

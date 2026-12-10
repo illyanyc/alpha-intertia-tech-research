@@ -63,7 +63,7 @@ async def test_room_runs_and_is_readable_as_thread_graph_and_export(tmp_path):
         assert doc["schema_version"] == 1 and len(doc["conversations"]) == 1
         again = c.post("/chat/import", json=doc, headers=H).json()
         assert again == {"conversations": 1, "messages_added": 0, "messages_skipped": 4}
-        assert c.get("/chat/rooms/running", headers=H).json() == {"running": []}
+        assert c.get("/chat/rooms/running", headers=H).json()["running"] == []
         assert c.post(f"/chat/rooms/{conv['id']}/stop", headers=H).json() == {"stopped": False}
     assert (tmp_path / "conversations" / f"{conv['id']}.jsonl").exists() and (tmp_path / "chat.sqlite").exists()
 
