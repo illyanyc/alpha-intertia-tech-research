@@ -520,8 +520,12 @@ function renderLab(s) {
 }
 
 function renderPresets() {
-  put($("lab-presets"), presets.length ? presets.map((p) => h("div", { class: "list-item" },
+  const topic = Shell.topic();
+  const shown = presets.filter((p) => !topic || p.corpus === topic);
+  put($("lab-presets"), shown.length ? shown.map((p) => h("div", { class: "list-item" },
     h("div", { class: "small" }, h("b", {}, p.title || p.name), " ", h("span", { class: "chip" }, p.corpus),
+      p.ready === false ? h("span", { class: "chip warn", title: p.ready_reason || "" }, "waiting: " + short(p.ready_reason || "start gate", 60)) : null,
+      p.agenda && p.agenda.length ? h("span", { class: "muted" }, ` · ${p.agenda.length} agenda sub-questions`) : null,
       p.suggested_epoch_usd ? h("span", { class: "muted" }, ` · suggested ${money(p.suggested_epoch_usd)}`) : null),
     h("div", { class: "small muted" }, short(p.phenomenon, 180)))) : h("div", { class: "empty" }, "No presets in config/epochs"));
 }
@@ -824,7 +828,11 @@ async function refreshStatus() {
   catch (e) { if (String(e).includes("token")) return; }
   try { renderAutonomy(await api("/autonomy")); } catch (e) { /* older service */ }
 }
-async function refreshEpochs() { try { renderEpochs(await api("/epochs?limit=50")); } catch (e) { /* shown elsewhere */ } }
+async function refreshEpochs() {
+  const topic = Shell.topic();
+  try { renderEpochs(await api("/epochs?limit=50" + (topic ? "&corpus=" + encodeURIComponent(topic) : ""))); }
+  catch (e) { /* shown elsewhere */ }
+}
 
 // ------------------------------------------------------------------ discovery and citations
 
@@ -987,6 +995,7 @@ async function boot() {
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
   Shell.route();
   timers.forEach(clearInterval);
+  await Shell.loadTopics();
   refreshStatus(); refreshEpochs(); refreshDiscovery(); refreshCitations(); refreshExecution(); loadPresets();
   const m = /^#epoch=([\w-]+)$/.exec(location.hash);
   if (m) openEpoch(m[1]).catch((e) => toast(e.message, true));
@@ -995,6 +1004,7 @@ async function boot() {
 }
 
 wire();
+Shell.onTopic(() => { refreshEpochs(); renderPresets(); });
 boot();
 </script>
 </body>

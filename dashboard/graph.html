@@ -182,7 +182,8 @@ function nodeButton(n) {
 
 async function loadClusters() {
   try {
-    const r = await api("/graph/clusters?limit=60");
+    const topic = Shell.topic();
+    const r = await api("/graph/clusters?limit=60" + (topic ? "&corpus=" + encodeURIComponent(topic) : ""));
     put($("clusters"), ...(r.items.length ? r.items.map((c) => h("button", { class: "item", onclick: () => show(`cluster:${c.cluster_id}`) },
       h("span", { class: "small muted" }, `#${c.cluster_id} · ${c.size} papers `), short(c.label, 80))) : [h("div", { class: "empty" }, "no clusters")]));
   } catch (e) { put($("clusters"), h("div", { class: "empty" }, e.message)); }
@@ -283,7 +284,8 @@ async function find() {
   const q = $("q").value.trim();
   if (!q) return;
   try {
-    const r = await api("/graph/search?limit=20&q=" + encodeURIComponent(q));
+    const topic = Shell.topic();
+    const r = await api("/graph/search?limit=20&q=" + encodeURIComponent(q) + (topic ? "&corpus=" + encodeURIComponent(topic) : ""));
     put($("found"), ...(r.items.length ? r.items.map(nodeButton) : [h("div", { class: "empty" }, "no match")]));
     if (r.items.length) show(r.items[0].id);
   } catch (e) { toast(e.message, true); }
@@ -356,6 +358,7 @@ async function boot() {
   renderStatus(st);
   if (!st.built) { await showUnbuilt(); return; }
   $("unbuilt").classList.add("hidden"); $("canvas").classList.remove("hidden");
+  await Shell.loadTopics();
   await loadClusters();
   loadGaps();
   const first = document.querySelector("#clusters .item");
@@ -368,6 +371,11 @@ $("go").onclick = find;
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") find(); });
 $("bridge-go").onclick = bridges;
 $("logout").onclick = logout;
+Shell.onTopic(async () => {
+  await loadClusters();
+  const first = document.querySelector("#clusters .item");
+  if (first) first.click();
+});
 boot();
 </script>
 </body>

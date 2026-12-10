@@ -202,8 +202,11 @@ def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore
     cluster_topics: dict[int, Counter] = defaultdict(Counter)
     cluster_size: Counter = Counter()
     cluster_titles: dict[int, list[str]] = defaultdict(list)
+    cluster_corpora: dict[int, Counter] = defaultdict(Counter)
     for work_id, k in cluster_of.items():
         cluster_size[k] += 1
+        if known[work_id].corpus:
+            cluster_corpora[k][known[work_id].corpus] += 1
         cluster_titles[k].append(known[work_id].title)
         cluster_concepts[k].update(by_work.get(work_id, ()))
         if known[work_id].topic:
@@ -222,11 +225,12 @@ def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore
             "in_corpus": [w.in_corpus for w in all_works], "topic": [w.topic for w in all_works],
             "field": [w.field for w in all_works], "cluster_id": [cluster_of.get(w.work_id) for w in all_works],
             "pagerank": [float(pr[idx.pos[w.work_id]]) for w in all_works],
+            "corpus": [w.corpus for w in all_works],
         }, pa.schema([("work_id", pa.string()), ("doc_id", pa.string()), ("doi", pa.string()),
                       ("title", pa.string()), ("year", pa.int32()), ("venue", pa.string()),
                       ("cited_by", pa.int32()), ("hop", pa.int32()), ("in_corpus", pa.bool_()),
                       ("topic", pa.string()), ("field", pa.string()), ("cluster_id", pa.int32()),
-                      ("pagerank", pa.float64())]))
+                      ("pagerank", pa.float64()), ("corpus", pa.string())]))
         _insert(con, "authors", {"author_id": list(authors), "name": [v[0] for v in authors.values()],
                                  "orcid": [v[1] for v in authors.values()]})
         _insert(con, "institutions", {"inst_id": list(insts), "name": [v[0] for v in insts.values()],
@@ -266,8 +270,9 @@ def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore
             "label": [", ".join(tops[k][:3] or terms[k]) or (f"topic {topic[k]}" if topic[k] else f"cluster {k}")
                       for k in ks],
             "top_concepts": [tops[k] for k in ks], "top_topic": [topic[k] for k in ks],
+            "corpus": [cluster_corpora[k].most_common(1)[0][0] if cluster_corpora[k] else None for k in ks],
         }, pa.schema([("cluster_id", pa.int32()), ("size", pa.int32()), ("label", pa.string()),
-                      ("top_concepts", pa.list_(pa.string())), ("top_topic", pa.string())]))
+                      ("top_concepts", pa.list_(pa.string())), ("top_topic", pa.string()), ("corpus", pa.string())]))
         _insert(con, "predicted_link", {"c1": [p[0] for p in predicted], "c2": [p[1] for p in predicted],
                                         "score": [p[2] for p in predicted], "via": [p[3] for p in predicted]},
                 pa.schema([("c1", pa.string()), ("c2", pa.string()), ("score", pa.float64()),

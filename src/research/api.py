@@ -28,7 +28,7 @@ from research.citations.models import CitationReport, FlaggedClaim
 from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
-from research.epoch_configs import ConfigPreset, live_presets
+from research.epoch_configs import ConfigPreset, live_presets, topics
 from research.graph import open_graph_service
 from research.graph.api import graph_router
 from research.graph.nightly import GraphJobs, GraphUnit
@@ -366,6 +366,7 @@ def create_app(
                       "queued": len(q.queued), "last_error": q.last_error},
             "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},
             "corpora": CORPUS_NAMESPACES,
+            "topics": [t.model_dump() for t in topics()],
             "github": {"repo": f"https://github.com/{GITHUB_REPO}",
                        "pulls": f"https://github.com/{GITHUB_REPO}/pulls"},
         }
@@ -380,8 +381,10 @@ def create_app(
         return mgr.state(events=min(max(events, 0), 500))
 
     @app.get("/epochs", dependencies=auth)
-    async def list_epochs(rt: RuntimeDep, limit: int = 50) -> list[EpochSummary]:
-        return [summarize(r) for r in await rt.sink.list_records(min(max(limit, 1), 500))]
+    async def list_epochs(rt: RuntimeDep, limit: int = 50, corpus: str | None = None) -> list[EpochSummary]:
+        """``corpus`` keeps one research topic's epochs."""
+        records = await rt.sink.list_records(min(max(limit, 1), 500))
+        return [summarize(r) for r in records if not corpus or r.spec.corpus == corpus]
 
     @app.get("/epochs/{epoch_id}", dependencies=auth)
     async def get_epoch(epoch_id: str, rt: RuntimeDep) -> EpochRecord:

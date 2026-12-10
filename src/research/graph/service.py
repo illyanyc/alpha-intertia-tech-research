@@ -500,13 +500,24 @@ class GraphService:
 
     # ------------------------------------------------------------------ dashboard
 
-    def clusters(self, limit: int = 50) -> list[ClusterView]:
-        rows = self._rows("SELECT cluster_id, size, label, top_concepts, top_topic FROM clusters "
-                          "ORDER BY size DESC, cluster_id LIMIT ?", [limit])
+    def has_corpus(self) -> bool:
+        """Builds made before topics have no corpus column; they cannot be filtered by topic."""
+        return bool(self._rows("SELECT 1 FROM information_schema.columns WHERE table_name = 'papers' "
+                               "AND column_name = 'corpus'"))
+
+    def _corpus_clause(self, corpus: str | None, prefix: str = "") -> tuple[str, list[Any]]:
+        if not corpus or not self.has_corpus():
+            return "", []
+        return f" {prefix}corpus = ?", [corpus]
+
+    def clusters(self, limit: int = 50, corpus: str | None = None) -> list[ClusterView]:
+        where, args = self._corpus_clause(corpus, "WHERE ")
+        rows = self._rows("SELECT cluster_id, size, label, top_concepts, top_topic FROM clusters"  # noqa: S608
+                          f"{where} ORDER BY size DESC, cluster_id LIMIT ?", [*args, limit])
         return [ClusterView(cluster_id=r[0], size=r[1], label=r[2], top_concepts=list(r[3] or []), top_topic=r[4])
                 for r in rows]
 
-    def search_nodes(self, q: str, limit: int = 20) -> list[ViewNode]:
+    def search_nodes(self, q: str, limit: int = 20, corpus: str | None = None) -> list[ViewNode]:
         q = q.strip()
         if not q:
             return []
@@ -518,10 +529,11 @@ class GraphService:
             "ORDER BY n_works DESC, concept_id LIMIT 5", [q]) if r[0] not in concept_ids]
         out += [ViewNode(id=f"concept:{cid}", type="concept", label=g.concept_info[cid].label,
                          weight=g.concept_info[cid].n_works) for cid in concept_ids[:5]]
+        topic = " AND corpus = $3" if corpus and self.has_corpus() else ""
         rows = self._rows(
-            "SELECT work_id, title, year, cluster_id, pagerank, doc_id, in_corpus FROM papers "
-            "WHERE work_id = $1 OR doi = lower($1) OR doc_id = $1 OR title ILIKE '%' || $1 || '%' "
-            "ORDER BY in_corpus DESC, pagerank DESC, work_id LIMIT $2", [q, limit])
+            "SELECT work_id, title, year, cluster_id, pagerank, doc_id, in_corpus FROM papers "  # noqa: S608
+            f"WHERE (work_id = $1 OR doi = lower($1) OR doc_id = $1 OR title ILIKE '%' || $1 || '%'){topic} "
+            "ORDER BY in_corpus DESC, pagerank DESC, work_id LIMIT $2", [q, limit, *([corpus] if topic else [])])
         out += [ViewNode(id=f"paper:{r[0]}", type="paper", label=r[1] or r[0], year=r[2], cluster=r[3],
                          weight=r[4] or 0.0, doc_id=r[5], in_corpus=bool(r[6])) for r in rows]
         return out[:limit]

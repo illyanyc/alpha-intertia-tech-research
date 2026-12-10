@@ -5,6 +5,7 @@
 name = "world-models-001"
 corpus = "world-models"
 title = "How to build and train a self-supervised transformer world model with human-like memory"
+topic = "World models"
 
 # The umbrella question. Each scheduled epoch appends one [[agenda]] sub-question (in order, wrapping), so the
 # PI's question and the research step's named-benchmark retrieval both see the sub-question's benchmarks.

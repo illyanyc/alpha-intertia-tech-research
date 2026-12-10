@@ -69,11 +69,30 @@ def _valid_id(value: str) -> str:
 def chat_router(auth: Sequence[Any]) -> APIRouter:
     router = APIRouter(prefix="/chat", dependencies=list(auth))
     RuntimeDep = Annotated[Runtime, Depends(_runtime)]
+    epoch_corpus: dict[str, str | None] = {}  # an epoch's corpus never changes
+
+    async def corpus_of(rt: Runtime, c: Conversation) -> str | None:
+        """A room records its corpus; otherwise the conversation takes its epoch's corpus (research topic)."""
+        if c.policy and c.policy.get("corpus"):
+            return c.policy["corpus"]
+        if not c.epoch_id:
+            return None
+        if c.epoch_id not in epoch_corpus:
+            record = await rt.sink.load(c.epoch_id) if c.epoch_id.replace("-", "").isalnum() else None
+            epoch_corpus[c.epoch_id] = record.spec.corpus if record else None
+        return epoch_corpus[c.epoch_id]
+
+    async def in_topic(rt: Runtime, items: list[ConversationSummary], corpus: str | None) -> list[ConversationSummary]:
+        if not corpus:
+            return items
+        return [s for s in items if await corpus_of(rt, s.conversation) == corpus]
 
     @router.get("/conversations")
     async def list_conversations(rt: RuntimeDep, kind: str | None = None, epoch_id: str | None = None,
-                                 limit: int = 100) -> list[ConversationSummary]:
-        return await rt.conversations.summaries(kind=kind, epoch_id=epoch_id, limit=min(max(limit, 1), 500))
+                                 limit: int = 100, corpus: str | None = None) -> list[ConversationSummary]:
+        """``corpus`` keeps the conversations of one research topic (rooms by their corpus, others by epoch)."""
+        items = await rt.conversations.summaries(kind=kind, epoch_id=epoch_id, limit=min(max(limit, 1), 500))
+        return await in_topic(rt, items, corpus)
 
     @router.get("/conversations/{conversation_id}")
     async def get_conversation(conversation_id: str, rt: RuntimeDep) -> ConversationThread:
@@ -84,8 +103,14 @@ def chat_router(auth: Sequence[Any]) -> APIRouter:
 
     @router.get("/graph")
     async def graph(rt: RuntimeDep, conversation_id: Annotated[list[str], Query()] = [],  # noqa: B006
-                    kind: str | None = None, epoch_id: str | None = None, limit: int = 200) -> ConversationGraph:
+                    kind: str | None = None, epoch_id: str | None = None, limit: int = 200,
+                    corpus: str | None = None) -> ConversationGraph:
         ids = [_valid_id(i) for i in conversation_id]
+        if corpus and not ids:
+            summaries = await rt.conversations.summaries(kind=kind, epoch_id=epoch_id, limit=min(max(limit, 1), 500))
+            ids = [s.conversation.id for s in await in_topic(rt, summaries, corpus)]
+            if not ids:
+                return ConversationGraph(nodes=[], edges=[], flow=[], lanes=0)
         return await rt.conversations.graph(ids=ids or None, kind=kind, epoch_id=epoch_id,
                                             limit=min(max(limit, 1), 500))
 

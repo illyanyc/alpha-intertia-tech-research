@@ -68,6 +68,8 @@ class EpochConfig(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]{2,63}$")
     corpus: Corpus
     title: str
+    topic: str = ""  # the research topic's short name on the dashboard's topic switch
+    primary_topic: bool = False
     phenomenon: str = Field(min_length=3, max_length=4000)
     framing: str = ""
     budget: ConfigBudget = Field(default_factory=ConfigBudget)
@@ -149,6 +151,22 @@ def preset(c: EpochConfig, ready: bool = True, reason: str = "") -> ConfigPreset
     return ConfigPreset(name=c.name, title=c.title, corpus=c.corpus, phenomenon=c.phenomenon.strip(),
                         suggested_epoch_usd=c.budget.suggested_epoch_usd, agenda=c.agenda,
                         phenomena=[c.focused_phenomenon(q) for q in c.agenda], ready=ready, ready_reason=reason)
+
+
+class Topic(BaseModel):
+    corpus: Corpus
+    label: str
+    primary: bool = False
+
+
+def topics(root: Path = EPOCHS_DIR) -> list[Topic]:
+    """One topic per corpus that has an epoch config, primary first."""
+    out: dict[str, Topic] = {}
+    for c in load_all(root):
+        t = out.get(c.corpus) or Topic(corpus=c.corpus, label=c.topic or c.corpus)
+        out[c.corpus] = t.model_copy(update={"primary": t.primary or c.primary_topic,
+                                             "label": c.topic or t.label})
+    return sorted(out.values(), key=lambda t: (not t.primary, t.label))
 
 
 def presets(root: Path = EPOCHS_DIR) -> list[ConfigPreset]:
