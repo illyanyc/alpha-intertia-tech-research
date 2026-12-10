@@ -28,7 +28,7 @@ from pathlib import Path
 
 from research.agents.base import AgentDeps
 from research.agents.lean import FORBIDDEN, run_prover
-from research.agents.modeling import blind_task, run_modeling
+from research.agents.modeling import NUMBER, blind_task, run_modeling
 from research.lab.escalation import notebook_models
 from research.models import FidelityState, LeanClaimCheck, LeanResult, MechanismCard, ModelRun, NullModelResult
 from research.models_client import JSONRepairFailed
@@ -53,7 +53,6 @@ PERTURB_FACTOR = 1.1
 _DECL = re.compile(r"^\s*(theorem|lemma|def|axiom|instance|example|abbrev|structure|inductive)\b", re.M)
 _AXIOMS = re.compile(r"'([^']+)' depends on axioms: \[([^\]]*)\]")
 _NO_AXIOMS = re.compile(r"'([^']+)' does not depend on any axioms")
-_NUMBER = re.compile(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 SOLUTION_FILE = "Solution.lean"
 # Commands and metaprograms a proof never needs. Each can add or replace a declaration without the
 # kernel checking it (which #print axioms would not show), or change how later text elaborates.
@@ -166,7 +165,7 @@ def fidelity_blocks(state: FidelityState, mode: FidelityMode) -> bool:
 
 
 def numeric_literals(source: str) -> list[str]:
-    return _NUMBER.findall(source)
+    return NUMBER.findall(source)
 
 
 def predicted_literals(source: str, predictions: dict[str, float],

@@ -1,7 +1,9 @@
-"""Modeling agent: writes one notebook from output names, units, and inputs. It never sees predictions."""
+"""Modeling agent: writes one notebook from output names, units, inputs, and the card's method with every
+predicted number hidden. It never sees predictions."""
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -12,6 +14,10 @@ from research.prompting import PromptContext
 from research.refdata import catalog_for
 
 Library = Literal["qiskit-aer", "qutip", "openmodelica", "numpy-scipy", "cvxpy"]
+NUMBER = re.compile(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+# Steps quote predictions rounded (0.00414 for 0.004135), so a number this close to one is hidden too.
+HIDE_RTOL = 0.01
+HIDDEN = "[hidden]"
 
 
 class OutputSpec(BaseModel):
@@ -24,6 +30,8 @@ class ModelingTask(BaseModel):
 
     outputs: list[OutputSpec]
     inputs: list[InputParam]
+    # The card's steps with predicted numbers hidden: what each output means and how it is computed.
+    method: list[str] = Field(default_factory=list)
     reference_data: str = ""  # the corpus's offline benchmark package, shipped into the working directory
 
 
@@ -32,10 +40,23 @@ class NotebookDraft(BaseModel):
     cells: list[str] = Field(min_length=1, max_length=40)
 
 
+def hide_numbers(text: str, hidden: list[float]) -> str:
+    def swap(m: re.Match[str]) -> str:
+        value = float(m.group(0))
+        return HIDDEN if any(abs(value - h) <= HIDE_RTOL * h for h in hidden) else m.group(0)
+
+    return NUMBER.sub(swap, text)
+
+
 def blind_task(card: MechanismCard) -> ModelingTask:
+    """A prediction equal to a declared input stays visible: the notebook is given that value anyway."""
+    given = [abs(p.value) for p in card.inputs]
+    hidden = [abs(v) for v in card.predictions.values()
+              if v != 0 and not any(abs(abs(v) - g) <= 1e-9 * abs(v) for g in given)]
     return ModelingTask(
         outputs=[OutputSpec(name=n, unit=card.prediction_units[n]) for n in sorted(card.predictions)],
         inputs=card.inputs,
+        method=[hide_numbers(s, hidden) for s in card.steps],
         reference_data=catalog_for(card.corpus) or "",
     )
 
