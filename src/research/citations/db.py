@@ -68,7 +68,9 @@ class CitationDB:
 
     async def open(self) -> CitationDB:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = await aiosqlite.connect(self.path)
+        # The API and the bulk worker both write the manifest: wait on the other's lock instead of failing.
+        self._db = await aiosqlite.connect(self.path, timeout=30)
+        await self._db.execute("PRAGMA journal_mode=WAL")
         await self._db.executescript(_SCHEMA)
         await self._db.commit()
         return self

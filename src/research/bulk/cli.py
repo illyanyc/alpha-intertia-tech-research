@@ -31,6 +31,8 @@ from research.bulk.openalex import OpenAlexClient
 from research.bulk.pipeline import BulkIngest, FetchSources, IngestConfig
 from research.bulk.rawstore import raw_store_from_settings
 from research.bulk.sources import ApiLimiter, CrossrefDois, OstiSource, Source, UnpaywallSource
+from research.citations import manifest
+from research.citations.db import CitationDB
 from research.config import Settings
 from research.embedder import HttpEmbedder
 from research.runtime import build_store
@@ -44,6 +46,10 @@ def job_store(settings: Settings) -> JobStore:
 
 async def build(settings: Settings, config: IngestConfig) -> tuple[BulkIngest, httpx.AsyncClient]:
     store = build_store(settings)
+    # The citation check blocks any cited source missing from the raw-file manifest; the API records
+    # its own writes, and this process must record the crawl's.
+    citations = await CitationDB(settings.state_dir / "citations.sqlite").open()
+    store.add_upsert_listener(manifest.upsert_recorder(citations))
     url = settings.embedder_bulk_url or settings.embedder_url
     if not url:
         raise SystemExit("EMBEDDER_BULK_URL or EMBEDDER_URL is required")
