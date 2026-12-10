@@ -6,13 +6,15 @@ Lean target, kill criteria) is for Illya, the dashboard, and the reviewer.
 
 from __future__ import annotations
 
+import asyncio
 import tomllib
 from pathlib import Path
+from typing import Any, Protocol
 
 from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 from research.epoch import EpochSpec
-from research.models import Corpus
+from research.models import Corpus, SearchRequest
 
 EPOCHS_DIR = Path(__file__).resolve().parents[2] / "epochs"
 
@@ -31,6 +33,13 @@ class Source(BaseModel):
 class ConfigBudget(BaseModel):
     suggested_epoch_usd: float | None = None
     max_epochs_for_this_config: int | None = None
+
+
+class StartGate(BaseModel):
+    """The scheduler runs this config only once its corpus can fill an evidence pack."""
+
+    min_seed_sources: int = Field(default=0, ge=0)  # this config's [[sources]] already written to the corpus
+    min_probe_hits: int = Field(default=0, ge=0)  # hits a search for the phenomenon returns
 
 
 class SubQuestion(BaseModel):
@@ -62,6 +71,7 @@ class EpochConfig(BaseModel):
     phenomenon: str = Field(min_length=3, max_length=4000)
     framing: str = ""
     budget: ConfigBudget = Field(default_factory=ConfigBudget)
+    start_gate: StartGate = Field(default_factory=StartGate)
     agenda: list[SubQuestion] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)
     modeling: dict[str, object] = Field(default_factory=dict)
@@ -96,6 +106,31 @@ class ConfigPreset(BaseModel):
     phenomenon: str
     suggested_epoch_usd: float | None
     agenda: list[SubQuestion] = Field(default_factory=list)
+    # One phenomenon per agenda sub-question (the scheduler rotates through them); empty without an agenda.
+    phenomena: list[str] = Field(default_factory=list)
+    ready: bool = True
+    ready_reason: str = ""
+
+
+class ReadinessStore(Protocol):
+    async def get(self, corpus: Any, item_id: str) -> Any: ...
+    async def search(self, req: SearchRequest, *, lexical_only: bool = False) -> Any: ...
+
+
+async def readiness(cfg: EpochConfig, store: ReadinessStore) -> tuple[bool, str]:
+    """Whether ``cfg``'s start gate passes on the live corpus, and why not."""
+    gate = cfg.start_gate
+    if gate.min_seed_sources:
+        found = await asyncio.gather(*(store.get(cfg.corpus, f"{s.key}#0") for s in cfg.sources))
+        have = sum(f is not None for f in found)
+        if have < gate.min_seed_sources:
+            return False, f"{have} of {gate.min_seed_sources} required seed sources are in {cfg.corpus}"
+    if gate.min_probe_hits:
+        resp = await store.search(SearchRequest(corpus=cfg.corpus, query=cfg.phenomenon.strip()[:2000],
+                                                k=min(100, gate.min_probe_hits)))
+        if len(resp.hits) < gate.min_probe_hits:
+            return False, f"a search for the phenomenon returns {len(resp.hits)} of {gate.min_probe_hits} hits"
+    return True, ""
 
 
 def load_config(path: Path) -> EpochConfig:
@@ -110,9 +145,23 @@ def load_all(root: Path = EPOCHS_DIR) -> list[EpochConfig]:
     return [load_config(p) for p in sorted(root.glob("*.toml"))] if root.exists() else []
 
 
+def preset(c: EpochConfig, ready: bool = True, reason: str = "") -> ConfigPreset:
+    return ConfigPreset(name=c.name, title=c.title, corpus=c.corpus, phenomenon=c.phenomenon.strip(),
+                        suggested_epoch_usd=c.budget.suggested_epoch_usd, agenda=c.agenda,
+                        phenomena=[c.focused_phenomenon(q) for q in c.agenda], ready=ready, ready_reason=reason)
+
+
 def presets(root: Path = EPOCHS_DIR) -> list[ConfigPreset]:
-    return [
-        ConfigPreset(name=c.name, title=c.title, corpus=c.corpus, phenomenon=c.phenomenon.strip(),
-                     suggested_epoch_usd=c.budget.suggested_epoch_usd, agenda=c.agenda)
-        for c in load_all(root)
-    ]
+    return [preset(c) for c in load_all(root)]
+
+
+async def live_presets(store: ReadinessStore, root: Path = EPOCHS_DIR) -> list[ConfigPreset]:
+    """Presets with each start gate checked against the store; a gate that cannot be checked reads as not ready."""
+    out = []
+    for c in load_all(root):
+        try:
+            ready, reason = await readiness(c, store)
+        except Exception as exc:  # noqa: BLE001 - the store may be unreachable; never run an unchecked config
+            ready, reason = False, f"start gate not checked: {type(exc).__name__}"
+        out.append(preset(c, ready, reason))
+    return out

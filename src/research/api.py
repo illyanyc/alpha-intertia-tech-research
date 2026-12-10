@@ -28,7 +28,7 @@ from research.citations.models import CitationReport, FlaggedClaim
 from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
-from research.epoch_configs import ConfigPreset, presets
+from research.epoch_configs import ConfigPreset, live_presets
 from research.graph import open_graph_service
 from research.graph.api import graph_router
 from research.graph.nightly import GraphJobs, GraphUnit
@@ -371,8 +371,9 @@ def create_app(
         }
 
     @app.get("/epoch-configs", dependencies=auth)
-    async def epoch_configs() -> list[ConfigPreset]:
-        return presets()
+    async def epoch_configs(store: StoreDep) -> list[ConfigPreset]:
+        """Each config with its start gate checked on the live corpus (the scheduler skips a config not ready)."""
+        return await live_presets(store)
 
     @app.get("/live", dependencies=auth)
     async def live(mgr: ManagerDep, events: int = 100) -> QueueState:

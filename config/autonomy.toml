@@ -7,9 +7,11 @@ tick_seconds = 60
 
 # A research epoch every N hours, when the queue is idle and the caps leave room.
 research_every_hours = 8
-# Epoch configs (epochs/*.toml names) to rotate through; empty = every config, in name order.
-# Grid only until the world-model corpus is ingested and the topic schedule lands.
-rotation = ["grid-stability-001"]
+# Epoch configs (epochs/*.toml names) to rotate through, one per epoch; empty = every config, in name order.
+# Two topics inside the same caps (3 epochs a day, one every 8 hours): grid stability is primary and keeps 2 of
+# every 3 slots; world models gets the third, once a day. A config whose start gate fails (world models before its
+# corpus can fill an evidence pack) gives its slot to the next ready config, so grid never drops below 2 of 3.
+rotation = ["grid-stability-001", "grid-stability-001", "world-models-001"]
 
 # After each finished epoch the developer agent proposes a code change and the bot opens a PR.
 dev_cycle_after_epoch = true

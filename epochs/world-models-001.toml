@@ -17,6 +17,12 @@ framing = """A world model predicts what it will observe next, or a representati
 suggested_epoch_usd = 5.0
 max_epochs_for_this_config = 30
 
+[start_gate]
+# The scheduler runs this config only when the corpus can fill an evidence pack: most core seed papers written,
+# and a search for the phenomenon returning a full page of hits.
+min_seed_sources = 25
+min_probe_hits = 12
+
 [corpus_setup]
 namespace = "world-models"
 shelves = ["architecture", "memory", "grounding", "physics", "objectives", "scaling", "evaluation", "cognition"]
