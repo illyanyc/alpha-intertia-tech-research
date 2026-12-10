@@ -30,6 +30,27 @@ hops = 1                       # raised to 2 with `research-bulk set JOB --hops 
 metadata_source = "snapshot"   # hop metadata from the public OpenAlex snapshot (API only for the core search)
 abstract_tier_hops = [1, 2]    # pruned papers at these hops still get an embedded abstract row, no fetch
 
+[specs.world-models]
+# Core set for world models (measured 10 Dec 2026: 4,138 works at cited >= 10 since 2015). Topics: Advanced Neural
+# Network Applications, Multimodal ML, RL in Robotics, Domain Adaptation and Few-Shot, Topic Modeling (LLMs), NLP
+# Techniques, GANs and Image Synthesis, Pose and Action Recognition, AI Problem Solving and Planning, Robot
+# Manipulation. Open access only, through the same legitimate fetcher (arXiv at one request per 3 s).
+topics = ["T10036", "T11714", "T10462", "T11307", "T10028", "T10181", "T10775", "T10812", "T10906", "T10653"]
+phrases = [
+  "world model", "world models", "joint embedding predictive", "JEPA", "intuitive physics", "physical reasoning",
+  "video prediction", "latent dynamics", "self-supervised video", "masked video", "episodic memory",
+  "memory-augmented", "long-term memory", "working memory", "memory consolidation", "object permanence",
+  "predictive coding", "model-based reinforcement learning", "grounded language", "abstract reasoning",
+  "violation of expectation", "video world model", "physical commonsense", "long-context memory",
+  "retrieval-augmented memory",
+]
+year_min = 2015
+cited_min = 10
+max_core = 4500
+hops = 1
+metadata_source = "api"        # hop metadata from the OpenAlex API (a few cents at $0.0001 per request)
+abstract_tier_hops = [1]       # pruned hop-1 papers get an embedded abstract row only, no fetch
+
 [fetch]
 # Tried after OpenAlex's PDF links, in this order; each API has its own minimum interval. On 150 untried hop-1
 # papers these added 8 PDFs to OpenAlex's 14 (9 Dec 2026). Semantic Scholar, arXiv, CORE, HAL, DOAJ, Europe PMC

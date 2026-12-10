@@ -86,12 +86,17 @@ class IngestConfig(BaseModel):
     caps: IngestCaps = Field(default_factory=IngestCaps)
     rates: IngestRates = Field(default_factory=IngestRates)
     pilot: PilotSpec
+    # Core-set specs for other corpora (``[specs.<corpus>]``); a corpus without one uses ``pilot``.
+    specs: dict[str, PilotSpec] = Field(default_factory=dict)
     batching: Batching = Field(default_factory=Batching)
     fetch: FetchSources = Field(default_factory=FetchSources)
 
     @classmethod
     def load(cls, path: Path = CONFIG) -> IngestConfig:
         return cls.model_validate(tomllib.loads(path.read_text()))
+
+    def spec_for(self, corpus: str) -> PilotSpec:
+        return self.specs.get(corpus, self.pilot)
 
 
 def core_filter(spec: PilotSpec) -> str:

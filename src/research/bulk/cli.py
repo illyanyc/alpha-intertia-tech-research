@@ -1,6 +1,7 @@
 """``research-bulk``: create, run, and inspect bulk-ingest jobs.
 
     research-bulk start --name pilot --corpus energy-grid --cap 50 --hops 1   # creates a queued job
+    research-bulk start --name wm-core --corpus world-models --cap 20          # [specs.world-models] in ingest.toml
     research-bulk worker                                                       # runs queued jobs, resumes paused
     research-bulk status [JOB_ID]
     research-bulk pause JOB_ID | resume JOB_ID
@@ -36,6 +37,7 @@ from research.citations.db import CitationDB
 from research.config import Settings
 from research.embedder import HttpEmbedder
 from research.runtime import build_store
+from research.store import CORPUS_NAMESPACES
 
 log = logging.getLogger("research.bulk")
 
@@ -121,7 +123,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     st = sub.add_parser("start")
     st.add_argument("--name", required=True)
-    st.add_argument("--corpus", default="energy-grid")
+    st.add_argument("--corpus", default="energy-grid", choices=sorted(CORPUS_NAMESPACES))
     st.add_argument("--cap", type=float, default=None)
     st.add_argument("--hops", type=int, default=None)
     st.add_argument("--max-core", type=int, default=None)
@@ -148,8 +150,8 @@ def main() -> None:
     jobs = job_store(settings)
     match args.cmd:
         case "start":
-            spec = config.pilot.model_copy(update={k: v for k, v in (("hops", args.hops), ("max_core", args.max_core))
-                                                   if v is not None})
+            overrides = {k: v for k, v in (("hops", args.hops), ("max_core", args.max_core)) if v is not None}
+            spec = config.spec_for(args.corpus).model_copy(update=overrides)
             job_id = jobs.create(args.name, args.corpus, {"spec": spec.model_dump()},
                                  args.cap if args.cap is not None else config.caps.job_usd_default)
             print(job_id)
@@ -177,7 +179,7 @@ def main() -> None:
             updates = {k: v for k, v in (("hops", args.hops), ("metadata_source", args.metadata_source))
                        if v is not None}
             if updates:
-                spec = {**(job.params.get("spec") or config.pilot.model_dump()), **updates}
+                spec = {**(job.params.get("spec") or config.spec_for(job.corpus).model_dump()), **updates}
                 jobs.set(args.job_id, params=json.dumps({**job.params, "spec": spec}))
             print(json.dumps(jobs.summary(args.job_id).model_dump(include={"job_id", "status", "spend", "params"})))
         case "backfill-registry":

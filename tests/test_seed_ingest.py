@@ -7,7 +7,7 @@ from fakes import FakeTurbopuffer, unit
 from research.embedder import EmbedderError, HttpEmbedder
 from research.epoch_configs import EpochConfig, Source
 from research.models import VECTOR_DIM
-from research.seed_ingest import chunk_words, html_text, ingest_config, openalex_abstract
+from research.seed_ingest import chunk_words, html_text, ingest_config, openalex_abstract, valid_text
 from research.store import Store
 
 
@@ -119,3 +119,9 @@ async def test_http_embedder_follows_modal_303():
     emb._client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True,
                                     headers={"Authorization": "Bearer t-test"})
     assert len(await emb.embed_query("q")) == VECTOR_DIM
+
+
+def test_pdf_text_drops_lone_surrogates_and_joins_pairs():
+    assert valid_text("x \ud835\udc00 y") == "x \U0001d400 y"
+    out = valid_text("bad \ud835 end")
+    assert "\ud835" not in out and out.encode("utf-8")

@@ -70,3 +70,17 @@ include = [
   "battery energy storage",
 ]
 exclude = ["wireless power transmission", "neural network transmission"]
+
+# Two terms: "transformer", "memory" or "self-supervised" alone also match power engineering and psychology.
+[admission.world-models]
+shelf = "architecture"
+min_matches = 2
+year_min = 1990
+include = [
+  "world model", "joint embedding", "jepa", "self-supervised", "video prediction", "latent dynamics", "intuitive physics",
+  "physical reasoning", "violation of expectation", "object permanence", "episodic memory", "working memory",
+  "long-term memory", "memory consolidation", "memory-augmented", "transformer", "representation learning",
+  "model-based reinforcement", "grounded language", "predictive coding", "masked autoencod", "abstract reasoning",
+  "continual learning", "catastrophic forgetting", "scaling law", "video representation",
+]
+exclude = ["power transformer", "transformer winding", "distribution transformer", "stock price"]

@@ -1,3 +1,4 @@
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ from fastapi.testclient import TestClient
 from fakes import FakeTurbopuffer
 from research.agents.modeling import NotebookDraft
 from research.api import create_app
+from research.bulk.pipeline import IngestConfig
 from research.epoch_configs import load_all, load_config, presets
 from research.prompting import PromptLibrary
 from research.store import Store
@@ -65,3 +67,51 @@ async def test_presets_endpoint_feeds_the_dashboard(tmp_path):
         assert got[0]["name"] == "grid-stability-001" and got[0]["corpus"] == "energy-grid"
         assert c.get("/epoch-configs").status_code == 401
     assert presets()[0].title.startswith("Stability certificates")
+
+
+WM = ROOT / "epochs" / "world-models-001.toml"
+
+
+def test_world_models_config_has_a_testable_agenda_and_core_sources():
+    cfg = load_config(WM)
+    assert cfg.corpus == "world-models"
+    assert [q.id for q in cfg.agenda] == [f"WM-{i}" for i in range(1, 8)]
+    areas = " ".join(q.area for q in cfg.agenda)
+    for area in ("Architecture", "Memory", "Grounding", "Intuitive-physics", "curriculum", "Compute", "Evaluation"):
+        assert area in areas
+    assert all(q.benchmarks and q.test and q.pass_if for q in cfg.agenda)
+    assert len(cfg.sources) >= 30 and len({s.key for s in cfg.sources}) == len(cfg.sources)
+    hosts = {s.url.split("/")[2] for s in cfg.sources if s.url}
+    assert hosts == {"arxiv.org"}
+
+
+def test_agenda_focus_appends_one_sub_question_and_wraps():
+    cfg = load_config(WM)
+    assert cfg.spec().phenomenon == cfg.phenomenon.strip()
+    first, wrapped = cfg.spec(0), cfg.spec(len(cfg.agenda))
+    assert first.phenomenon == wrapped.phenomenon
+    assert "Sub-question WM-1 (Architecture)" in first.phenomenon and "IntPhys 2" in first.phenomenon
+    assert "Sub-question WM-2" in cfg.spec(1).phenomenon
+    assert all(len(cfg.spec(i).phenomenon) <= 4000 for i in range(len(cfg.agenda)))
+    assert load_config(GRID).spec(3).phenomenon == load_config(GRID).phenomenon.strip()
+
+
+def test_duplicate_agenda_ids_are_rejected(tmp_path):
+    bad = tmp_path / "world-models-001.toml"
+    text = WM.read_text().replace('id = "WM-2"', 'id = "WM-1"')
+    bad.write_text(text)
+    with pytest.raises(ValueError, match="unique"):
+        load_config(bad)
+
+
+def test_world_models_corpus_has_its_own_namespace_and_admission():
+    assert Store(FakeTurbopuffer()).namespace_name("world-models") == "world-models"
+    disc = tomllib.loads((ROOT / "config" / "discovery.toml").read_text())
+    assert disc["admission"]["world-models"]["min_matches"] == 2
+
+
+def test_world_models_crawl_spec_is_separate_from_the_grid_pilot():
+    cfg = IngestConfig.load()
+    wm, grid = cfg.spec_for("world-models"), cfg.spec_for("energy-grid")
+    assert grid == cfg.pilot and wm != grid
+    assert "JEPA" in wm.phrases and wm.max_core <= 5000 and wm.metadata_source == "api"
