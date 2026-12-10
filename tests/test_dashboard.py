@@ -57,6 +57,9 @@ async def test_status_and_auth(tmp_path):
         assert s["providers"] == ["fake"] and s["queue"]["paused"] is False
         assert s["corpora"]["quantum"] == "quantum-compute"
         assert s["github"]["pulls"].endswith("/pulls")
+        pace = s["pace"]  # continuous research: the pace is the brake, shown on Overview
+        assert pace["can_start"] and pace["allowance_today_usd"] > 0 and pace["epochs_per_day"] > 0
+        assert isinstance(s["packs"], dict)
 
 
 async def test_queue_runs_epoch_and_detail_and_trace_are_readable(tmp_path):

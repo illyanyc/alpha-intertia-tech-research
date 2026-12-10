@@ -10,10 +10,15 @@
 # total ceiling must stay at or under $200 (tests/test_deploy.py). A typical full epoch is about $2.25
 # with the expected outputs, so the month cap, not the day cap, limits sustained spend.
 # The smoke epoch on 2026-12-09 cost $0.16.
+#
+# No epoch count limit (removed 2026-12-10): research runs continuously and the dollar caps are the only
+# brakes. Spend is paced so the month never runs dry: today's allowance is what is left of month_usd before
+# today divided by the days left (today included; America/New_York days), capped by day_usd, so underspend
+# carries forward. When today's allowance has no room for a typical epoch, new epochs wait for the next day.
+# Raising month_usd or day_usd here is the whole change.
 
 confirmed = true
 
 epoch_usd = 9.50
 day_usd = 28.50
 month_usd = 150.00
-epochs_per_day = 3

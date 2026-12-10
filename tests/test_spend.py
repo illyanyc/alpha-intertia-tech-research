@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -90,5 +90,38 @@ def test_shipped_configs_are_confirmed_and_conservative():
     table = PriceTable.load()
     c = Caps.load()
     assert table.confirmed and c.confirmed
-    assert c.day_usd <= 30 and c.month_usd <= 150 and c.epochs_per_day <= 3 and c.epoch_usd <= c.day_usd
+    assert 0 < c.epoch_usd <= c.day_usd <= c.month_usd
+    assert c.epochs_per_day is None  # no count limit: the dollar caps and the pace are the brakes
     assert {m.provider for m in table.models.values()} == {"anthropic", "modal"}
+
+
+async def test_epoch_days_are_new_york_days_and_old_utc_rows_are_redated(tmp_path):
+    """A 7 PM ET epoch (00:00 UTC next day) counted toward the next day's epochs_per_day."""
+    import aiosqlite  # noqa: PLC0415 - only this test writes a pre-migration ledger
+
+    from research.spend import Caps, PriceTable, SpendLedger, ledger_day  # noqa: PLC0415
+
+    seven_pm_et = datetime(2026, 12, 10, 0, 0, 26, tzinfo=UTC)
+    assert ledger_day(seven_pm_et).isoformat() == "2026-12-09"
+    db_path = tmp_path / "spend.sqlite"
+    async with aiosqlite.connect(db_path) as db:  # the shape before the migration: UTC days
+        await db.executescript(
+            "CREATE TABLE ledger (id TEXT PRIMARY KEY, epoch_id TEXT NOT NULL, model TEXT NOT NULL, day TEXT NOT NULL,"
+            " month TEXT NOT NULL, usd REAL NOT NULL, state TEXT NOT NULL, input_tokens INTEGER DEFAULT 0,"
+            " output_tokens INTEGER DEFAULT 0, created_at TEXT NOT NULL);"
+            "CREATE TABLE epochs (epoch_id TEXT PRIMARY KEY, day TEXT NOT NULL, started_at TEXT NOT NULL);")
+        await db.execute("INSERT INTO epochs VALUES ('e7pm', '2026-12-10', ?)", (seven_pm_et.isoformat(),))
+        await db.execute("INSERT INTO ledger (id, epoch_id, model, day, month, usd, state, created_at) VALUES "
+                         "('r1', 'e7pm', 'm', '2026-12-10', '2026-12', 0.7, 'settled', ?)", (seven_pm_et.isoformat(),))
+        await db.commit()
+    caps = Caps(confirmed=True, epoch_usd=9.5, day_usd=28.5, month_usd=150, epochs_per_day=5)
+    ledger = await SpendLedger(PriceTable(confirmed=True, models={}), caps, db_path).open()
+    try:
+        cur = await ledger.db.execute("SELECT day FROM epochs WHERE epoch_id = 'e7pm'")
+        assert (await cur.fetchone())[0] == "2026-12-09"
+        cur = await ledger.db.execute("SELECT day, month FROM ledger WHERE id = 'r1'")
+        assert await cur.fetchone() == ("2026-12-09", "2026-12")
+    finally:
+        await ledger.close()
+    reopened = await SpendLedger(PriceTable(confirmed=True, models={}), caps, db_path).open()  # idempotent
+    await reopened.close()

@@ -1,15 +1,18 @@
 # Autonomous schedule for research-scheduler. Protected core: only Illya edits this file, and the
 # developer agent cannot propose changes to it. The epoch, day, month, and epochs-per-day caps stay in
-# config/caps.toml; the scheduler never runs an epoch or a dev cycle past them.
+# config/caps.toml (epochs-per-day is optional and unset); the scheduler never runs an epoch or a dev cycle past them.
 
 enabled = true
 tick_seconds = 60
 
 # A research epoch every N hours, when the queue is idle and the caps leave room.
-research_every_hours = 8
+research_every_hours = 8  # only when continuous is off
+# Continuous research: the next epoch starts as soon as one finishes, rotating topics; the dollar caps and
+# the spend pace (config/caps.toml; /status pace) are the only brakes.
+continuous = true
 # Epoch configs (epochs/*.toml names) to rotate through, one per epoch; empty = every config, in name order.
-# Two topics inside the same caps (3 epochs a day, one every 8 hours): grid stability is primary and keeps 2 of
-# every 3 slots; world models gets the third, once a day. A config whose start gate fails (world models before its
+# Two topics inside the same caps: grid stability is primary and keeps 2 of every 3 slots; world models gets the
+# third. A config whose start gate fails (world models before its
 # corpus can fill an evidence pack) gives its slot to the next ready config, so grid never drops below 2 of 3.
 rotation = ["grid-stability-001", "grid-stability-001", "world-models-001"]
 

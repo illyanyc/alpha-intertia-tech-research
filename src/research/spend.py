@@ -28,6 +28,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import aiosqlite
 from pydantic import BaseModel, Field
@@ -35,6 +36,14 @@ from pydantic import BaseModel, Field
 from research.models import Budget
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+# The epoch day (epochs_per_day, day_usd) and month are Illya's calendar days, not UTC: a 7 PM ET epoch
+# belongs to that day, not to the next UTC day.
+LEDGER_TZ = ZoneInfo("America/New_York")
+LEDGER_SCHEMA_VERSION = 1  # 1: day and month columns are LEDGER_TZ dates (rows before it were UTC)
+
+
+def ledger_day(at: datetime | None = None) -> date:
+    return (at or datetime.now(UTC)).astimezone(LEDGER_TZ).date()
 HOLD_PREFIX = "hold:"
 
 
@@ -101,7 +110,7 @@ class Caps(BaseModel):
     epoch_usd: float
     day_usd: float
     month_usd: float
-    epochs_per_day: int
+    epochs_per_day: int | None = None  # None: no count limit; the dollar caps and the pace are the brakes
 
     @classmethod
     def load(cls, path: Path = CONFIG_DIR / "caps.toml") -> Caps:
@@ -182,8 +191,26 @@ class SpendLedger:
         for column, ddl in _MIGRATIONS.items():
             if column not in have:
                 await self._db.execute(ddl)
+        cur = await self._db.execute("PRAGMA user_version")
+        (version,) = await cur.fetchone()
+        if version < LEDGER_SCHEMA_VERSION:
+            await self._redate()
         await self._db.commit()
         return self
+
+    async def _redate(self) -> None:
+        """Move existing rows from UTC days to LEDGER_TZ days, from each row's own timestamp."""
+        assert self._db is not None
+        cur = await self._db.execute("SELECT id, created_at FROM ledger")
+        for row_id, created in await cur.fetchall():
+            day = ledger_day(datetime.fromisoformat(created))
+            await self._db.execute("UPDATE ledger SET day = ?, month = ? WHERE id = ?",
+                                   (day.isoformat(), day.strftime("%Y-%m"), row_id))
+        cur = await self._db.execute("SELECT epoch_id, started_at FROM epochs")
+        for epoch_id, started in await cur.fetchall():
+            await self._db.execute("UPDATE epochs SET day = ? WHERE epoch_id = ?",
+                                   (ledger_day(datetime.fromisoformat(started)).isoformat(), epoch_id))
+        await self._db.execute(f"PRAGMA user_version = {LEDGER_SCHEMA_VERSION}")
 
     async def close(self) -> None:
         if self._db is not None:
@@ -209,7 +236,7 @@ class SpendLedger:
         update: dict[str, float] = {}
         for name, value in values.items():
             ceiling = getattr(self._file_caps, name)
-            if value > ceiling:
+            if ceiling is not None and value > ceiling:
                 raise SpendError(f"{name} cannot be raised above {ceiling} (edit config/caps.toml)")
             update[name] = value
         self.caps = self.caps.model_copy(update=update)
@@ -217,7 +244,11 @@ class SpendLedger:
 
     @staticmethod
     def _today() -> date:
-        return datetime.now(UTC).date()
+        return ledger_day()
+
+    def today(self) -> date:
+        """The ledger's current day (America/New_York)."""
+        return self._today()
 
     async def _sum(self, where: str, arg: str, expr: str = "usd") -> float:
         cur = await self.db.execute(f"SELECT COALESCE(SUM({expr}), 0) FROM ledger WHERE {where} = ?", (arg,))  # noqa: S608
@@ -246,7 +277,7 @@ class SpendLedger:
             cur = await self.db.execute("SELECT 1 FROM epochs WHERE epoch_id = ?", (epoch_id,))
             if await cur.fetchone() is not None:
                 return
-            if await self.epochs_today() >= self.caps.epochs_per_day:
+            if self.caps.epochs_per_day is not None and await self.epochs_today() >= self.caps.epochs_per_day:
                 raise EpochCapReached(f"{self.caps.epochs_per_day} epochs already started today")
             if await self._sum("day", self._today().isoformat()) >= self.caps.day_usd:
                 raise BudgetExceeded("today's cap is spent")
