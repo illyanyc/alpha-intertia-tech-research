@@ -1,0 +1,24 @@
+[Unit]
+Description=Research audit log nightly export (signed bundles to AUDIT_EXPORT_TARGETS; never overwrites)
+After=network-online.target research-audit.socket
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=research-audit
+Group=research-audit
+Environment=PYTHONPATH=/opt/research-audit/current/src
+Environment=AUDIT_STATE_DIR=/var/lib/research-audit
+# Root-owned, mode 600: AUDIT_EXPORT_TARGETS and, for an S3/Spaces target, the AUDIT_S3_* settings.
+LoadCredential=audit.env:/etc/research-audit/audit.env
+ExecStart=/opt/research-audit/current/venv/bin/python -m research.audit.cli export
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/research-audit /var/lib/research-audit-exports
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes

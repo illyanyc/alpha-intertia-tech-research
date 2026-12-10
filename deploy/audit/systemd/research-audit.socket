@@ -1,0 +1,11 @@
+[Unit]
+Description=Research audit log writer socket (the research user may append; nothing may update or delete)
+
+[Socket]
+ListenStream=/run/research-audit.sock
+SocketUser=research-audit
+SocketGroup=research
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,4 @@
+cryptography>=44
+httpx>=0.28
+websockets>=13
+boto3>=1.35,<2

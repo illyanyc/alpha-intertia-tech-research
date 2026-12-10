@@ -189,6 +189,19 @@ def chat_router(auth: Sequence[Any]) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @router.get("/audit")
+    async def audit_status(rt: RuntimeDep, fresh: bool = False) -> dict[str, Any]:
+        """The audit writer's chain verification (``fresh`` recomputes it now), head, checkpoint and Slack lag."""
+        sink = rt.conversations.audit
+        if sink is None:
+            return {"configured": False}
+        try:
+            resp = await sink.status(fresh=fresh)
+        except Exception as exc:  # noqa: BLE001 - shown on the badge as unreachable
+            return {"configured": True, "reachable": False, "error": type(exc).__name__,
+                    "pending": len(sink.pending)}
+        return {"configured": True, "reachable": True, "pending": len(sink.pending), **resp}
+
     @router.get("/memory/search")
     async def memory_search(rt: RuntimeDep, q: str, limit: int = 5) -> list[dict[str, Any]]:
         if rt.conversations.memory is None:

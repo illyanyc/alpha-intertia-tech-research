@@ -1,0 +1,32 @@
+[Unit]
+Description=Research audit log writer (append-only conversation log, hash chain, signed checkpoints; no network)
+Requires=research-audit.socket
+After=research-audit.socket
+
+[Service]
+User=research-audit
+Group=research-audit
+# Root-owned code (built from GitHub main by research-install-audit), never the research user's checkout.
+Environment=PYTHONPATH=/opt/research-audit/current/src
+Environment=AUDIT_STATE_DIR=/var/lib/research-audit
+ExecStart=/opt/research-audit/current/venv/bin/python -m research.audit.cli writer
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/research-audit
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

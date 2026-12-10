@@ -1,0 +1,8 @@
+[Unit]
+Description=Install the audit services from GitHub main (root-owned copy; independent of the research checkout)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/research-install-audit

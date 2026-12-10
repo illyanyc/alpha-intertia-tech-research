@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Nightly pull of the audit export into the archive folder. After installing archive-pull.sh (see its header):
+     sed -e "s|__HOME__|$HOME|" -e "s|__DEST__|/path/to/archive|" deploy/audit/com.alphainertia.research.audit-archive.plist \
+       > ~/Library/LaunchAgents/com.alphainertia.research.audit-archive.plist
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.alphainertia.research.audit-archive.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.alphainertia.research.audit-archive</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>__HOME__/.local/share/research-audit/archive-pull.sh</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>AUDIT_ARCHIVE_DEST</key><string>__DEST__</string></dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>/tmp/research-audit-archive.log</string>
+  <key>StandardErrorPath</key><string>/tmp/research-audit-archive.log</string>
+</dict>
+</plist>

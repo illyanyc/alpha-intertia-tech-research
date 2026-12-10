@@ -42,6 +42,8 @@ src/research/discovery/    literature discovery from free sources into the store
 src/research/queue.py      asyncio.Queue, one epoch at a time; pause, resume, cancel; live events for the dashboard
 dashboard/index.html       local dashboard, served by the API at / (reach it through an SSH tunnel or the tailnet)
 src/research/chat/         agent conversations: group chat rooms, recorded epoch handoffs, SQLite/Postgres + JSONL storage
+src/research/audit/        append-only audit log of every conversation (hash chain, signed checkpoints), Slack mirror, export
+deploy/audit/              audit writer, mirror and export units, root installer (from GitHub main), Slack setup, archive pull
 dashboard/chat.html        conversations dashboard at /chat: rooms, threads, agent graph, message flow, JSON import/export
 deploy/home/                install.sh + launchd agents (macOS) or systemd user units: run on the home machine
 deploy/digitalocean/       cloud-init for the agent and sandbox droplets, hardened systemd units, provision.sh (dry run)
@@ -214,6 +216,34 @@ database (`CHAT_DB_URL`: unset for SQLite at `state/chat.sqlite`, or `postgresql
 `POST /chat/import` move conversations as one versioned JSON document; import is idempotent.
 With `CHAT_MEMORY_INDEX=1`, closed conversations are summarized (no model call) into `agent-memory`
 as `conversation_summary` rows, searchable at `GET /chat/memory/search` and never read as lessons.
+
+## Audit log and Slack mirror
+
+Every conversation header and message also goes to an append-only audit log on the agent droplet, which
+agents cannot change:
+
+- **Writer.** `research-audit.service` runs as the `research-audit` user, with no network, from a root-owned
+  install built from GitHub main (`/opt/research-audit`, kept current by `research-audit-update.timer`). It owns
+  `/var/lib/research-audit` (mode 700). The research user reaches it only through `/run/research-audit.sock`,
+  whose protocol has `append`, `status`, `verify` and `checkpoint` and nothing else. SQLite triggers refuse
+  UPDATE and DELETE. A JSONL copy carries `chattr +a`. Each event stores the caller's uid.
+- **Integrity.** Each event hashes its predecessor's hash. Every 50 events, every hour and before each export,
+  the writer signs the head with an Ed25519 key. A message id re-sent with different content is appended as a
+  `message_conflict` (the original stays). `research-audit verify` recomputes the chain, the signatures and the
+  JSONL copy and flags any gap or mismatch. The dashboard's sidebar badge shows the result (click it to recompute),
+  and so does `/audit` in Slack.
+- **Slack.** `research-audit-mirror.service` posts each event, in log order, to private channels: one per room
+  (`room-<date>-<title>-<id>`; the topic holds the opener, the participants and the reason) and one per epoch for
+  the PI, researcher, validator and committee handoffs. Each post carries the agent's name and role. When a room
+  closes its channel is archived (never deleted). The client cannot call `chat.update` or `chat.delete`; a test
+  enforces this. While Slack is down the cursor does not move, so the mirror retries in order and loses nothing.
+  To set up the tokens, run `ssh -t root@<droplet> research-audit-slack-setup` once.
+- **Export.** Each night `research-audit-export.timer` writes signed bundles to `AUDIT_EXPORT_TARGETS` in
+  `/etc/research-audit/audit.env` (`file://` now; `s3://bucket/prefix` with `AUDIT_S3_*` and Object Lock for
+  Spaces). Existing files are never overwritten. `deploy/audit/archive-pull.sh` pulls them over a read-only rrsync
+  account and checks them with `research-audit verify --export DIR --key-file DIR/CHECKPOINT_KEY.pub`.
+- **Backfill.** `research-audit-backfill` re-sends every stored conversation, and the API does the same at
+  start. The writer skips anything it already has.
 
 ## Citations
 

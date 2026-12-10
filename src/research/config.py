@@ -75,6 +75,7 @@ class Settings(BaseModel):
     repo_dir: Path = Path(".")
     chat_db_url: SecretStr | None = None
     chat_memory_index: bool = False
+    audit_socket: Path | None = None  # the audit writer's Unix socket; unset = conversations are not audited
     raw_store: str = "local"  # local (state/raw) or s3 (the private Spaces bucket)
     spaces_region: str = "nyc3"
     spaces_endpoint: str | None = None
@@ -117,6 +118,7 @@ class Settings(BaseModel):
             repo_dir=Path(os.environ.get("RESEARCH_REPO_DIR", ".")),
             chat_db_url=secret("CHAT_DB_URL"),
             chat_memory_index=os.environ.get("CHAT_MEMORY_INDEX", "").lower() in ("1", "true", "yes"),
+            audit_socket=Path(os.environ["AUDIT_SOCKET"]) if os.environ.get("AUDIT_SOCKET") else None,
             raw_store=os.environ.get("RAW_STORE", "local"),
             spaces_region=os.environ.get("SPACES_REGION", "nyc3"),
             spaces_endpoint=os.environ.get("SPACES_ENDPOINT") or None,
