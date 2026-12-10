@@ -100,6 +100,7 @@ class SchedulerState(BaseModel):
     last_submitted: str | None = None
     rotation_index: int = 0
     focus_index: dict[str, int] = Field(default_factory=dict)  # config name -> agenda sub-questions run so far
+    requeued: list[str] = Field(default_factory=list)  # parked epochs already requeued
     dev_done: list[str] = Field(default_factory=list)
     open_prs: list[TrackedPR] = Field(default_factory=list)
     merged: list[MergedChange] = Field(default_factory=list)
@@ -543,14 +544,32 @@ class Scheduler:
         phenomena = preset.get("phenomena") or []
         focus = self.state.focus_index.get(preset["name"], 0)
         phenomenon = phenomena[focus % len(phenomena)] if phenomena else preset["phenomenon"]
+        parked = self._parked_ready(preset, status, records)
+        if parked is not None:
+            phenomenon = parked.spec.phenomenon
         epoch_id = await self.service.submit(EpochSpec(corpus=preset["corpus"], phenomenon=phenomenon,
                                                        config_name=preset["name"]))
         self.state.rotation_index += 1
+        self.state.last_epoch_at, self.state.last_submitted = now, epoch_id
+        if parked is not None:
+            self.state.requeued = [*self.state.requeued, parked.epoch_id][-200:]
+            self._digest(f"queued epoch {epoch_id} ({preset['name']}): requeued parked epoch {parked.epoch_id} "
+                         "now that the core crawl is complete", now)
+            return
         if phenomena:
             self.state.focus_index[preset["name"]] = focus + 1
-        self.state.last_epoch_at, self.state.last_submitted = now, epoch_id
         which = f", sub-question {focus % len(phenomena) + 1} of {len(phenomena)}" if phenomena else ""
         self._digest(f"queued epoch {epoch_id} ({preset['name']}{which})", now)
+
+    def _parked_ready(self, preset: dict[str, Any], status: dict[str, Any],
+                      records: list[EpochRecord]) -> EpochRecord | None:
+        """The oldest epoch of this config whose kill was parked for an incomplete core crawl, once that crawl is
+        complete. It takes this config's slot, so requeues never change the topics' shares."""
+        if not status.get("core_crawl", {}).get(preset["corpus"], {}).get("complete"):
+            return None
+        parked = [r for r in records if r.spec.config_name == preset["name"] and r.epoch_id not in self.state.requeued
+                  and r.lab is not None and r.lab.decision is not None and r.lab.decision.decision == "parked"]
+        return min(parked, key=lambda r: r.started_at) if parked else None
 
     # -- 8. nightly eval -----------------------------------------------------------------------------
 
