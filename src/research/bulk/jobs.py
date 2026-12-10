@@ -181,7 +181,8 @@ class JobStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args += list(states)
-        rows = self._exec(f"SELECT * FROM papers WHERE {' AND '.join(where)} ORDER BY openalex_id LIMIT ?",  # noqa: S608
+        # Lower hops first, so the core is fully indexed before the much larger hop 1.
+        rows = self._exec(f"SELECT * FROM papers WHERE {' AND '.join(where)} ORDER BY hop, openalex_id LIMIT ?",  # noqa: S608
                           [*args, limit])
         return [{**dict(r), "meta": json.loads(r["meta"] or "{}")} for r in rows]
 

@@ -895,3 +895,13 @@ def test_registry_adds_the_fulltext_source_column_to_an_old_database(tmp_path):
     reg = DocRegistry(path)
     reg.upsert("c", "d", fulltext_source="osti")
     assert reg.get("c", "d").fulltext_source == "osti"
+
+
+def test_kept_papers_come_lower_hop_first(tmp_path):
+    jobs = JobStore(tmp_path / "ingest.sqlite")
+    job = jobs.create("j", "energy-grid", {}, 10.0)
+    jobs.add_papers(job, 1, [("W1", {}, 2), ("W2", {}, 2)])
+    jobs.add_papers(job, 0, [("W9", {}, 0)])
+    for oid in ("W1", "W2", "W9"):
+        jobs.mark(job, oid, "kept")
+    assert [p["openalex_id"] for p in jobs.papers(job, states=("kept",), limit=2)] == ["W9", "W1"]
