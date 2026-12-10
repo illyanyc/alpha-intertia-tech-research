@@ -1,0 +1,46 @@
+{
+ "_about": "Grid-scale storage specifications as published; every value carries its source key and the report's dollar year. Card: gridbench-storage-specs.",
+ "li_ion_bess": {
+  "installed_cost_usd_per_kwh": [
+   {"chemistry": "LFP", "power_mw": 100, "duration_h": 4, "value": 385, "year": 2021, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "NMC", "power_mw": 100, "duration_h": 4, "value": 435, "year": 2021, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "LFP", "power_mw": 100, "duration_h": 10, "value": 356, "year": 2021, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "NMC", "power_mw": 100, "duration_h": 10, "value": 405, "year": 2021, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "Li-ion", "duration_h": 4, "value": 469, "year": 2018, "projected_2025": 362, "source": "pnnl-storage-cost-characterization-2019"}
+  ],
+  "installed_cost_usd_per_kw": [
+   {"chemistry": "Li-ion", "duration_h": 4, "value": 1876, "year": 2018, "projected_2025": 1446, "source": "pnnl-storage-cost-characterization-2019"}
+  ],
+  "component_cost_ranges_2018": {"energy_capacity_usd_per_kwh": [223, 323], "pcs_usd_per_kw": [230, 470], "balance_of_plant_usd_per_kw": [80, 120], "source": "pnnl-storage-cost-characterization-2019"},
+  "atb_reference_plant": {"power_mw": 60, "durations_h": [2, 4, 6, 8, 10], "round_trip_efficiency": 0.85, "cost_rule": "system $/kW = pack $/kWh x duration h + BOS $/kW", "source": "nrel-atb-2024-utility-battery"},
+  "round_trip_efficiency": [
+   {"chemistry": "LFP/NMC", "basis": "DC-DC", "2021": 0.8955, "2030": 0.9163, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "LFP/NMC", "basis": "AC-AC at inverter", "2021": 0.86, "2030": 0.88, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "LFP/NMC", "basis": "AC-AC at transformer", "2021": 0.8259, "2030": 0.8452, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "Li-ion", "basis": "system", "2018": 0.86, "annual_degradation": 0.005, "source": "pnnl-storage-cost-characterization-2019"}
+  ],
+  "response_time_s": {"ac_limited_by_pcs": 1.0, "dc": "several milliseconds", "pcs_extra_s": [1, 13], "source": "pnnl-storage-cost-characterization-2019"},
+  "cycle_life": [
+   {"chemistry": "LFP", "dod": 1.0, "cycles": 4800, "dod_corrected": 3840, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "NMC", "dod": 1.0, "cycles": 3040, "dod_corrected": 2432, "source": "pnnl-esgc-cost-performance-2022"},
+   {"chemistry": "Li-ion", "dod": 0.8, "cycles": 3500, "life_years": 10, "source": "pnnl-storage-cost-characterization-2019"}
+  ]
+ },
+ "ultracapacitor": {
+  "cost_usd_per_kw": [
+   {"power_mw": 1, "energy_kwh": null, "value": 160, "source": "pnnl-storage-cost-characterization-2019"},
+   {"power_mw": 1, "energy_kwh": 7.43, "value": 240, "source": "pnnl-storage-cost-characterization-2019"},
+   {"power_mw": 1, "energy_kwh": 12.39, "value": 401, "source": "pnnl-storage-cost-characterization-2019"}
+  ],
+  "fixed_om_usd_per_kw_yr": 1, "variable_om_usd_per_kwh": 0.0003,
+  "cycle_life_min": 200000, "life_years": [20, 40],
+  "usable_energy_fraction_vmax_to_half": 0.75, "cell_voltage_v": [2.70, 1.35],
+  "annualized_usd_per_kwh_yr_over": 14000,
+  "source": "pnnl-storage-cost-characterization-2019"
+ },
+ "data_center_smoothing": {
+  "numeric_parameters": null,
+  "note": "No openly licensed numeric smoothing-storage or UPS-battery parameters found; see the card for the qualitative design in arxiv-2508.14318.",
+  "source": "arxiv-2508.14318"
+ }
+}

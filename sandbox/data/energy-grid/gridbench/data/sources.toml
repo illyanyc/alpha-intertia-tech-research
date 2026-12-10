@@ -81,6 +81,28 @@ upstream = "https://stakeholdercenter.caiso.com/InitiativeDocuments/Presentation
 license = "CC-BY-4.0 (this card); values are attributed to their cited sources"
 ingest = true
 
+[[sources]]
+id = "gridbench-controller-dynamics"
+aliases = ["governor", "governors", "exciter", "exciters", "AVR", "PSS", "power system stabilizer", "TGOV1", "controller gains", "control gains", "machine dynamic data", "Kundur", "two-area", "IEEE 39-bus", "IEEE 14-bus", "IEEE 9-bus"]
+shelf = "grid-dynamics"
+title = "Generator controls and machine dynamics: governors, exciters, PSS for Kundur two-area and IEEE 9/14/39-bus (gridbench data card)"
+path = "cards/controller-dynamics.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/controller-dynamics.md"
+upstream = "https://github.com/OpenIPSL/OpenIPSL/tree/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples; https://github.com/CURENT/andes/tree/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases"
+license = "Mixed, per block: BSD-3-Clause (OpenIPSL) and GPL-3.0-or-later (ANDES case data); see each block's license in gridbench/data/dynamics.json"
+ingest = true
+
+[[sources]]
+id = "gridbench-storage-specs"
+aliases = ["battery", "batteries", "BESS", "battery buffer", "battery storage", "energy storage", "supercapacitor", "supercapacitors", "supercap", "ultracapacitor", "ultracapacitors", "MWh", "UPS", "power smoothing"]
+shelf = "storage"
+title = "Grid-scale battery (BESS) and ultracapacitor specifications: ratings, response, efficiency, life, cost (gridbench data card)"
+path = "cards/storage-specs.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/energy-grid/cards/storage-specs.md"
+upstream = "https://www.pnnl.gov/sites/default/files/media/file/ESGC%20Cost%20Performance%20Report%202022%20PNNL-33283.pdf"
+license = "CC-BY-4.0 (this card); values are attributed to their cited U.S. DOE laboratory reports"
+ingest = true
+
 # Public documents, fetched and chunked as published.
 
 [[sources]]
@@ -187,4 +209,36 @@ shelf = "grid-dynamics"
 title = "Large-Scale Data Center Integration in Power Systems: Uncertainty and Multi-Scale Variation"
 url = "https://arxiv.org/html/2610.14264"
 license = "arXiv non-exclusive distribution license"
+ingest = false
+
+[[sources]]
+id = "pnnl-esgc-cost-performance-2022"
+shelf = "storage"
+title = "PNNL Energy Storage Grand Challenge Cost and Performance Assessment 2022 (PNNL-33283)"
+url = "https://www.pnnl.gov/sites/default/files/media/file/ESGC%20Cost%20Performance%20Report%202022%20PNNL-33283.pdf"
+license = "U.S. DOE national laboratory report (publicly posted by PNNL)"
+ingest = true
+
+[[sources]]
+id = "pnnl-storage-cost-characterization-2019"
+shelf = "storage"
+title = "PNNL Energy Storage Technology and Cost Characterization Report, July 2019 (Mongird et al., PNNL-28866)"
+url = "https://www.energy.gov/sites/prod/files/2019/07/f65/Storage%20Cost%20and%20Performance%20Characterization%20Report_Final.pdf"
+license = "U.S. DOE national laboratory report (publicly posted by DOE)"
+ingest = true
+
+[[sources]]
+id = "nrel-atb-2024-utility-battery"
+shelf = "storage"
+title = "NREL Annual Technology Baseline 2024: Utility-Scale Battery Storage"
+url = "https://atb.nlr.gov/electricity/2024/utility-scale_battery_storage"
+license = "Publicly accessible U.S. DOE laboratory data (OEDI lists the ATB as publicly accessible); attribute NREL ATB 2024"
+ingest = true
+
+[[sources]]
+id = "sandia-doe-epri-storage-handbook-2015"
+shelf = "storage"
+title = "DOE/EPRI Electricity Storage Handbook in Collaboration with NRECA (Sandia SAND2015-1002)"
+url = "https://www.osti.gov/servlets/purl/1170618"
+license = "Sandia report, Unlimited Release (U.S. Government work)"
 ingest = false

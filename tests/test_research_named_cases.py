@@ -68,9 +68,10 @@ def scripted_research(seen_prompts: list[str]):
 
 def test_the_agenda_names_the_kundur_case_and_the_datasets():
     keys = [s.key for s in named_sources("energy-grid", AGENDA)]
-    assert keys == [KUNDUR, "gridbench-ai-load-models", "gridbench-oscillation-modes", "gridbench-amplitude-limit"]
+    assert keys == [KUNDUR, "gridbench-ai-load-models", "gridbench-oscillation-modes", "gridbench-amplitude-limit",
+                    "gridbench-controller-dynamics"]
     assert [s.key for s in named_sources("energy-grid", "compare the IEEE 39-bus, IEEE 9-bus and 14-bus cases")] == [
-        "gridbench-ieee39", "gridbench-ieee9", "gridbench-ieee14"]
+        "gridbench-ieee39", "gridbench-ieee9", "gridbench-ieee14", "gridbench-controller-dynamics"]
     assert named_sources("energy-grid", "a 139-bus network in area two") == []  # whole words only
     assert named_sources("quantum", AGENDA) == []  # no reference pack
 

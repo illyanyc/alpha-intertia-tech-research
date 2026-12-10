@@ -9,6 +9,8 @@ Shipped into every energy-grid notebook job (the sandbox has no network). Typica
     gb.peak_gain(model, (0.1, 2.0), "bus_frequency")  # worst bus, peak Hz per pu of forced load power
     A, B, C, D = gb.state_space(model, "gen_frequency")  # for an LMI / bounded-real certificate
     gb.default_limit()                                # declared L with its source keys
+    gb.dynamics("kundur_two_area")                     # governor, exciter, PSS and machine data per unit
+    gb.storage_specs()                                # BESS and ultracapacitor ratings, response, cost
 
 Every number here traces to a source key in the energy-grid corpus (``gb.sources()``); cite the store hit,
 not this package.
@@ -19,6 +21,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+from gridbench.dynamics import dynamics, storage_specs
 from gridbench.limits import default_limit, limits, mode_bands
 from gridbench.loads import load_models, spectrum, training_profile, trapezoid_harmonics
 from gridbench.network import (
@@ -48,7 +51,9 @@ def mw_to_pu(mw: float, base_mva: float = 100.0) -> float:
 
 
 __all__ = [
-    "ClassicalModel", "PowerFlow", "cases", "classical_model", "default_limit", "frequency_response", "limits",
+    "ClassicalModel", "PowerFlow", "cases", "classical_model", "default_limit", "dynamics", "frequency_response",
+    "limits",
     "load_case", "load_models", "machine_constants", "mode_bands", "modes", "mw_to_pu", "peak_gain",
-    "power_flow", "sources", "spectrum", "state_space", "training_profile", "trapezoid_harmonics", "ybus",
+    "power_flow", "sources", "spectrum", "state_space", "storage_specs", "training_profile", "trapezoid_harmonics",
+    "ybus",
 ]
