@@ -5,4 +5,8 @@ Description=Research auto-update from GitHub (fast-forward, test, restart or rol
 Type=oneshot
 User=research
 Environment=RESEARCH_APP_DIR=/srv/research/app
+# The API token only (scheduler.env holds no provider keys): update.sh drains the epoch queue before a restart,
+# so a deploy never kills the epoch in flight. The drain can wait out a long epoch.
+LoadCredential=scheduler.env:/etc/research/scheduler.env
+TimeoutStartSec=4h
 ExecStart=/bin/bash /srv/research/app/deploy/update.sh

@@ -49,6 +49,33 @@ install_units() {
   sudo -n "$INSTALL_UNITS" || log "unit install failed; services keep their old unit files"
 }
 
+# A restart kills the epoch the API is running (20261210T194201Z-a60eaa was cancelled by a deploy). Before
+# restarting, pause new epochs and wait for the running one, up to DRAIN_MAX_S; the restart clears the pause.
+DRAIN_MAX_S="${RESEARCH_DRAIN_MAX_S:-10800}"
+API="${RESEARCH_SERVICE_URL:-http://127.0.0.1:8710}"
+api_token() {
+  sed -n 's/^RESEARCH_API_TOKEN=//p' "${CREDENTIALS_DIRECTORY:-/nonexistent}/scheduler.env" 2>/dev/null | head -1
+}
+running_epoch() {
+  curl -sf -m 10 -H "Authorization: Bearer $1" "$API/status" 2>/dev/null |
+    "$UV" run --quiet python -c 'import json, sys; print(json.load(sys.stdin)["queue"].get("running") or "")' 2>/dev/null
+}
+drain_queue() {
+  local token running waited=0
+  token=$(api_token)
+  [ -n "$token" ] || return 0
+  running=$(running_epoch "$token")
+  [ -n "$running" ] || return 0
+  curl -sf -m 10 -X POST -H "Authorization: Bearer $token" "$API/queue/pause" >/dev/null 2>&1 || true
+  log "draining: epoch $running is running; new epochs paused until the restart"
+  while [ -n "$running" ] && [ "$waited" -lt "$DRAIN_MAX_S" ]; do
+    sleep 30; waited=$((waited + 30))
+    running=$(running_epoch "$token")
+  done
+  [ -n "$running" ] && log "drain timed out after ${waited}s; restarting with $running still running" || \
+    log "drained after ${waited}s"
+}
+
 restart_services() {
   local bulk="${1:-1}"
   case "$(uname -s)" in
@@ -58,6 +85,7 @@ restart_services() {
         launchctl kickstart -k "gui/$(id -u)/com.alphainertia.research.$svc" 2>/dev/null || true
       done ;;
     Linux)
+      drain_queue
       for svc in research-api research-reviewer research-scheduler research-bulk; do
         [ "$svc" = research-bulk ] && [ "$bulk" = 0 ] && continue
         sudo -n systemctl restart "$svc" 2>/dev/null || systemctl --user restart "$svc" 2>/dev/null || true
