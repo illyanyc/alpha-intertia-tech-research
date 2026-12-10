@@ -92,7 +92,10 @@ def needs_retry(report: CitationReport) -> bool:
 def stale_citation_check(record: EpochRecord) -> bool:
     """The record's Citations check disagrees with its stored report (re-checked after the epoch ran)."""
     row = next((c for c in record.checks if c.name == "Citations"), None)
-    return record.citations is not None and (row is None or row.passed != record.citations.passed)
+    if record.citations is None:
+        return False
+    fresh = check_citations(record.citations)
+    return row is None or row.passed != fresh.passed or not row.detail.startswith(fresh.detail[:80])
 
 
 def refresh_citation_check(record: EpochRecord) -> None:

@@ -551,3 +551,24 @@ def test_a_recheck_replaces_the_stale_citations_check():
     cit = [c for c in record.checks if c.name == "Citations"]
     assert len(cit) == 1 and cit[0].passed and "re-checked" in cit[0].detail
     assert [c.name for c in record.checks] == ["Pack", "Citations"]
+
+
+def test_a_failing_recheck_with_a_different_summary_is_also_refreshed():
+    """The 7 PM grid epoch failed before and after its re-check, but on 1 real block, not the 70 false ones."""
+    from datetime import UTC, datetime  # noqa: PLC0415 - only these tests build records
+
+    from research.checks import CheckResult  # noqa: PLC0415
+    from research.citations.agent import refresh_citation_check, stale_citation_check  # noqa: PLC0415
+    from research.epoch import EpochRecord, EpochSpec  # noqa: PLC0415
+
+    record = EpochRecord(
+        epoch_id="20261210T000026Z-b7f112", spec=EpochSpec(corpus="energy-grid", phenomenon="grid resonance"),
+        prompt_version=1, git_rev="abc", started_at=datetime(2026, 12, 10, tzinfo=UTC),
+        checks=[CheckResult(name="Citations", passed=False,
+                            detail="15 claims, 7 sources; 70 blocking (not_in_manifest)")])
+    record.citations = CitationReport(report_id="cit-b7", artifact_kind="epoch", artifact_key="e:epoch",
+                                      artifact_sha256="s", passed=False)
+    assert stale_citation_check(record)
+    refresh_citation_check(record)
+    assert not stale_citation_check(record) and "70 blocking" not in record.checks[0].detail
+
