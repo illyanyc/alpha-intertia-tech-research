@@ -149,8 +149,8 @@ async def epoch_pace(rt: Runtime, spend: dict[str, float]) -> dict[str, Any]:
     typical = typical_epoch_usd([sum(u.cost_usd for u in r.usage) for r in records if r.finished_at],
                                 rt.ledger.caps.epoch_usd)
     return compute_pace(datetime.now(UTC), month_cap=rt.ledger.caps.month_usd, day_cap=rt.ledger.caps.day_usd,
-                        month_spent=spend["month_usd"], today_spent=spend["day_usd"], typical=typical).model_dump(
-                            mode="json")
+                        month_spent=spend["month_usd"], today_spent=spend["day_usd"], typical=typical,
+                        epoch_cap=rt.ledger.caps.epoch_usd).model_dump(mode="json")
 
 
 def pack_ingests(rt: Runtime) -> dict[str, str]:

@@ -40,7 +40,7 @@ def test_raising_the_month_cap_in_config_raises_the_pace():
 
 
 def test_typical_epoch_and_next_day():
-    assert typical_epoch_usd([0.4, 1.2, 0.7], 9.5) == 0.7 and typical_epoch_usd([], 9.5) == 9.5
+    assert typical_epoch_usd([0.4, 1.2, 0.7], 9.5) == 0.7 and typical_epoch_usd([], 9.5) is None
     assert next_day_start(datetime(2026, 12, 11, 4, 59, tzinfo=UTC)) - timedelta(days=1) == datetime(
         2026, 12, 10, tzinfo=LEDGER_TZ)  # 11:59 PM EST is still Dec 10
 
@@ -56,3 +56,12 @@ async def test_no_epoch_count_limit_by_default(tmp_path):
         assert await ledger.epochs_today() == 12
     finally:
         await ledger.close()
+
+
+def test_with_no_history_an_epoch_may_start_until_the_day_is_used():
+    fresh = compute_pace(NOON_ET_DEC10, month_cap=100, day_cap=20, month_spent=0, today_spent=0, typical=None,
+                         epoch_cap=5)
+    assert fresh.can_start and fresh.typical_epoch_usd == 5 and fresh.epochs_per_day > 0
+    used = compute_pace(NOON_ET_DEC10, month_cap=100, day_cap=20, month_spent=4.6, today_spent=4.6, typical=None,
+                        epoch_cap=5)
+    assert not used.can_start

@@ -29,10 +29,10 @@ class Pace(BaseModel):
     next_start: datetime | None  # None: as soon as the queue is free
 
 
-def typical_epoch_usd(costs: list[float], epoch_cap: float) -> float:
-    """Median of recent finished epochs' costs; the epoch cap until there are any."""
+def typical_epoch_usd(costs: list[float], epoch_cap: float) -> float | None:
+    """Median of recent finished epochs' costs; None until there are any (``epoch_cap`` is kept for callers)."""
     costs = sorted(c for c in costs if c > 0)
-    return costs[len(costs) // 2] if costs else epoch_cap
+    return costs[len(costs) // 2] if costs else None
 
 
 def next_day_start(now: datetime) -> datetime:
@@ -41,20 +41,24 @@ def next_day_start(now: datetime) -> datetime:
 
 
 def compute_pace(now: datetime, *, month_cap: float, day_cap: float, month_spent: float, today_spent: float,
-                 typical: float) -> Pace:
+                 typical: float | None, epoch_cap: float | None = None) -> Pace:
+    """``typical`` None (no epoch history yet): an epoch may start while today's allowance is not used, and the
+    epochs-per-day estimate uses ``epoch_cap``."""
+    estimate = typical if typical is not None else (epoch_cap or 0.0)
+    need = typical or 0.0
     local = now.astimezone(LEDGER_TZ)
     days_left = calendar.monthrange(local.year, local.month)[1] - local.day + 1
     before_today = max(0.0, month_cap - (month_spent - today_spent))
     allowance = min(day_cap, before_today / days_left)
-    epochs = allowance / typical if typical > 0 else 0.0
+    epochs = allowance / estimate if estimate > 0 else 0.0
     reason = ""
-    if month_spent + typical > month_cap + 1e-9:
-        reason = f"the month cap (${month_cap:.2f}) has no room for a typical ${typical:.2f} epoch"
-    elif today_spent + typical > allowance + 1e-9:
+    if month_spent + need >= month_cap - 1e-9 and month_spent + need > 0:
+        reason = f"the month cap (${month_cap:.2f}) has no room for a typical ${need:.2f} epoch"
+    elif today_spent + need >= allowance - 1e-9 and (need > 0 or today_spent >= allowance):
         reason = (f"today's pace is used: ${today_spent:.2f} of ${allowance:.2f} "
                   f"(${before_today:.2f} left in the month over {days_left} day(s))")
     can = not reason
     return Pace(month_cap_usd=month_cap, day_cap_usd=day_cap, month_spent_usd=round(month_spent, 4),
                 today_spent_usd=round(today_spent, 4), days_left=days_left, allowance_today_usd=round(allowance, 4),
-                typical_epoch_usd=round(typical, 4), epochs_per_day=round(epochs, 2), can_start=can, reason=reason,
+                typical_epoch_usd=round(estimate, 4), epochs_per_day=round(epochs, 2), can_start=can, reason=reason,
                 next_start=None if can else next_day_start(now))
