@@ -8,8 +8,9 @@ from fakes import FakeTurbopuffer
 from research.agents.modeling import NotebookDraft
 from research.api import create_app
 from research.bulk.pipeline import IngestConfig
-from research.epoch_configs import load_all, load_config, presets
+from research.epoch_configs import load_all, load_config, presets, readiness
 from research.prompting import PromptLibrary
+from research.selfdev.scheduler import AutonomyConfig
 from research.store import Store
 from test_dashboard import H, make_runtime
 
@@ -115,3 +116,41 @@ def test_world_models_crawl_spec_is_separate_from_the_grid_pilot():
     wm, grid = cfg.spec_for("world-models"), cfg.spec_for("energy-grid")
     assert grid == cfg.pilot and wm != grid
     assert "JEPA" in wm.phrases and wm.max_core <= 5000 and wm.metadata_source == "api"
+
+
+class GateStore:
+    def __init__(self, have: set[str], hits: int):
+        self.have, self.hits = have, hits
+
+    async def get(self, corpus, item_id):
+        return item_id if item_id in self.have else None
+
+    async def search(self, req, *, lexical_only=False):
+        return type("R", (), {"hits": list(range(min(self.hits, req.k)))})()
+
+
+async def test_start_gate_needs_core_seeds_and_a_full_probe():
+    cfg = load_config(WM)
+    assert cfg.start_gate.min_seed_sources == 25 and cfg.start_gate.min_probe_hits == 12
+    seeds = {f"{s.key}#0" for s in cfg.sources}
+    assert await readiness(cfg, GateStore(set(), 50)) == (False, "0 of 25 required seed sources are in world-models")
+    ok, why = await readiness(cfg, GateStore(seeds, 3))
+    assert not ok and "3 of 12 hits" in why
+    assert await readiness(cfg, GateStore(seeds, 50)) == (True, "")
+    assert await readiness(load_config(GRID), GateStore(set(), 0)) == (True, "")
+
+
+async def test_live_presets_mark_world_models_not_ready_on_an_empty_corpus(tmp_path):
+    settings, rt = await make_runtime(tmp_path)
+    with TestClient(create_app(settings, runtime=rt)) as c:
+        got = {p["name"]: p for p in c.get("/epoch-configs", headers=H).json()}
+    assert got["grid-stability-001"]["ready"] is True and got["grid-stability-001"]["phenomena"] == []
+    wm = got["world-models-001"]
+    assert wm["ready"] is False and "seed sources" in wm["ready_reason"]
+    assert len(wm["phenomena"]) == 7 and "Sub-question WM-7" in wm["phenomena"][6]
+
+
+def test_autonomy_rotation_keeps_grid_primary():
+    rotation = AutonomyConfig.load().rotation
+    assert rotation.count("grid-stability-001") == 2 and rotation.count("world-models-001") == 1
+    assert {p.name for p in presets()} >= set(rotation)

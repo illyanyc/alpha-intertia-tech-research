@@ -393,3 +393,59 @@ async def test_graph_job_runs_nightly_and_checks_the_crawl_only_where_enabled(tm
     await s.tick(T0 + timedelta(days=1))
     assert svc.graph_calls == [True, False, True]
     assert store.status()["graph"]["scheduled"] is True
+
+
+WM_PRESET = {"name": "world-models-001", "corpus": "world-models", "phenomenon": "wm",
+             "phenomena": ["wm\n\nSub-question WM-1", "wm\n\nSub-question WM-2"], "ready": True}
+TOPIC_ROTATION = ["grid-stability-001", "grid-stability-001", "world-models-001"]
+
+
+def topic_scheduler(tmp_path, wm_ready=True):
+    s, svc, *_ = make(tmp_path, rotation=TOPIC_ROTATION, dev_cycle_after_epoch=False)
+    wm = {**WM_PRESET, "ready": wm_ready, "ready_reason": "" if wm_ready else "3 of 25 required seed sources"}
+
+    async def presets():
+        return [PRESET, wm]
+
+    svc.presets = presets
+    return s, svc, wm
+
+
+async def run_days(s, svc, days, start_day=0):
+    for slot in range(3 * start_day, 3 * (start_day + days)):
+        svc.st["epochs_today"] = slot % 3
+        await s.tick(T0 + timedelta(hours=8 * slot, minutes=1))
+
+
+async def test_world_models_runs_once_a_day_and_rotates_its_sub_questions(tmp_path):
+    s, svc, _ = topic_scheduler(tmp_path)
+    await run_days(s, svc, 3)
+    names = [x.config_name for x in svc.submitted]
+    assert len(names) == 9 and names.count("world-models-001") == 3 and names.count("grid-stability-001") == 6
+    for day in range(3):
+        assert names[3 * day:3 * day + 3].count("grid-stability-001") == 2
+    wm = [x.phenomenon for x in svc.submitted if x.config_name == "world-models-001"]
+    assert wm == ["wm\n\nSub-question WM-1", "wm\n\nSub-question WM-2", "wm\n\nSub-question WM-1"]
+    assert all(x.phenomenon == PHENOMENON for x in svc.submitted if x.config_name == "grid-stability-001")
+
+
+async def test_world_models_waits_for_its_start_gate_and_grid_takes_the_slot(tmp_path):
+    s, svc, wm = topic_scheduler(tmp_path, wm_ready=False)
+    await run_days(s, svc, 1)
+    assert [x.config_name for x in svc.submitted] == ["grid-stability-001"] * 3
+    assert s.state.focus_index == {}
+    wm["ready"] = True
+    await run_days(s, svc, 1, start_day=1)
+    assert [x.config_name for x in svc.submitted][3:] == ["grid-stability-001", "grid-stability-001",
+                                                          "world-models-001"]
+
+
+async def test_no_ready_config_submits_nothing(tmp_path):
+    s, svc, *_ = make(tmp_path, rotation=["world-models-001"])
+
+    async def presets():
+        return [{**WM_PRESET, "ready": False}]
+
+    svc.presets = presets
+    await s.tick(T0)
+    assert svc.submitted == []

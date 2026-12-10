@@ -99,6 +99,7 @@ class SchedulerState(BaseModel):
     last_epoch_at: datetime | None = None
     last_submitted: str | None = None
     rotation_index: int = 0
+    focus_index: dict[str, int] = Field(default_factory=dict)  # config name -> agenda sub-questions run so far
     dev_done: list[str] = Field(default_factory=list)
     open_prs: list[TrackedPR] = Field(default_factory=list)
     merged: list[MergedChange] = Field(default_factory=list)
@@ -527,12 +528,29 @@ class Scheduler:
         if not presets:
             self._note("epoch due; no epoch configs to run")
             return
-        preset = presets[self.state.rotation_index % len(presets)]
-        epoch_id = await self.service.submit(EpochSpec(corpus=preset["corpus"], phenomenon=preset["phenomenon"],
+        # The slot's config runs if its start gate passes; otherwise the next ready config in the rotation takes
+        # the slot, and the rotation still advances by one, so a config's share never grows past its slots.
+        slot = self.state.rotation_index % len(presets)
+        ready = [presets[(slot + i) % len(presets)] for i in range(len(presets))
+                 if presets[(slot + i) % len(presets)].get("ready", True)]
+        if not ready:
+            self._note("epoch due; no epoch config passes its start gate")
+            return
+        preset, skipped = ready[0], presets[slot]
+        if preset is not skipped:
+            self._note(f"{skipped['name']} not ready ({skipped.get('ready_reason') or 'start gate'}); "
+                       f"{preset['name']} takes the slot")
+        phenomena = preset.get("phenomena") or []
+        focus = self.state.focus_index.get(preset["name"], 0)
+        phenomenon = phenomena[focus % len(phenomena)] if phenomena else preset["phenomenon"]
+        epoch_id = await self.service.submit(EpochSpec(corpus=preset["corpus"], phenomenon=phenomenon,
                                                        config_name=preset["name"]))
         self.state.rotation_index += 1
+        if phenomena:
+            self.state.focus_index[preset["name"]] = focus + 1
         self.state.last_epoch_at, self.state.last_submitted = now, epoch_id
-        self._digest(f"queued epoch {epoch_id} ({preset['name']})", now)
+        which = f", sub-question {focus % len(phenomena) + 1} of {len(phenomena)}" if phenomena else ""
+        self._digest(f"queued epoch {epoch_id} ({preset['name']}{which})", now)
 
     # -- 8. nightly eval -----------------------------------------------------------------------------
 
