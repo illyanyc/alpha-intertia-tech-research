@@ -18,6 +18,7 @@ dependencies = [
     "numpy>=2.5,<3",
     "scipy>=1.18,<2",
     "pyarrow>=18,<23",
+    "igraph>=0.11,<2",
 ]
 
 [project.scripts]

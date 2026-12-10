@@ -1,16 +1,19 @@
 """Graph algorithms over ``scipy.sparse`` matrices: PageRank, personalized PageRank, clusters, link scores.
 
-Clusters use deterministic asynchronous label propagation on the undirected citation graph. It needs no
-extra dependency and is stable across runs (fixed node order, ties to the smallest label). Leiden through
-``igraph``/``leidenalg`` is the upgrade if cluster quality turns out to matter.
+Clusters use Leiden (modularity, igraph's C implementation) on a sparsified similarity graph: bibliographic
+coupling weighted by reference rarity and cosine-normalised, cut to each node's strongest links. Raw coupling
+is dense (one widely cited reference links hundreds of papers), and community detection on the dense graph
+collapses into one giant cluster. The seed is fixed, so a build is reproducible.
 """
 
 from __future__ import annotations
 
 import math
+import random
 from collections import Counter
 from collections.abc import Iterable, Sequence
 
+import igraph
 import numpy as np
 from scipy import sparse
 
@@ -86,29 +89,70 @@ def personalized_pagerank(a: sparse.csr_matrix, seeds: dict[int, float], *, damp
     return _walk(a, teleport, damping, iters, tol)
 
 
-def label_propagation(a: sparse.csr_matrix, *, max_iter: int = 30) -> np.ndarray:
-    """Deterministic asynchronous label propagation on a symmetric weighted matrix."""
+def top_k_rows(m: sparse.csr_matrix, k: int) -> sparse.csr_matrix:
+    """Keep each row's ``k`` largest entries."""
+    rows, cols, vals = [], [], []
+    for i in range(m.shape[0]):
+        lo, hi = m.indptr[i], m.indptr[i + 1]
+        sel = np.arange(lo, hi) if hi - lo <= k else lo + np.argpartition(-m.data[lo:hi], k - 1)[:k]
+        rows.append(np.full(len(sel), i, dtype=np.int64))
+        cols.append(m.indices[sel])
+        vals.append(m.data[sel])
+    if not rows:
+        return sparse.csr_matrix(m.shape, dtype=np.float64)
+    return sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=m.shape)
+
+
+def coupling_graph(n: int, n_refs: int, incidence: Sequence[tuple[int, int]], *, k: int, max_citers: int,
+                   block: int = 4096) -> sparse.csr_matrix:
+    """Symmetric bibliographic-coupling graph over ``n`` citing nodes, kept to each node's ``k`` strongest links.
+
+    ``incidence`` holds (citing node, reference) pairs. A reference counts with weight log(n / citers), so rare
+    shared references say more than common ones; references cited once or by more than ``max_citers`` nodes
+    are dropped. Similarity is the cosine of the weighted reference vectors, computed in row blocks so memory
+    stays O(n * k) rather than O(n^2).
+    """
+    if not incidence or n < 2:
+        return sparse.csr_matrix((n, n), dtype=np.float64)
+    inc = np.asarray(incidence, dtype=np.int64)
+    b = sparse.csr_matrix((np.ones(len(inc)), (inc[:, 0], inc[:, 1])), shape=(n, n_refs))
+    b.sum_duplicates()
+    b.data[:] = 1.0
+    df = np.asarray(b.sum(axis=0)).ravel()
+    idf = np.zeros(n_refs)
+    ok = (df >= 2) & (df <= max_citers)
+    idf[ok] = np.log(n / df[ok])
+    b = (b @ sparse.diags(idf)).tocsr()
+    b.eliminate_zeros()
+    norms = np.sqrt(np.asarray(b.multiply(b).sum(axis=1)).ravel())
+    inv = np.zeros(n)
+    inv[norms > 0] = 1.0 / norms[norms > 0]
+    b = (sparse.diags(inv) @ b).tocsr()
+    bt = b.T.tocsr()
+    parts = []
+    for lo in range(0, n, block):
+        s = (b[lo:lo + block] @ bt).tocoo()
+        off = s.row + lo != s.col
+        s = sparse.csr_matrix((s.data[off], (s.row[off], s.col[off])), shape=s.shape)
+        parts.append(top_k_rows(s, k))
+    top = sparse.vstack(parts).tocsr()
+    return top.maximum(top.T).tocsr()
+
+
+def leiden(a: sparse.csr_matrix, *, resolution: float = 1.0, seed: int = 0) -> np.ndarray:
+    """Leiden communities maximising modularity on a symmetric weighted matrix; isolated nodes get their own."""
     n = a.shape[0]
-    labels = np.arange(n)
-    indptr, indices, data = a.indptr, a.indices, a.data
-    for _ in range(max_iter):
-        changed = 0
-        for i in range(n):
-            lo, hi = indptr[i], indptr[i + 1]
-            if lo == hi:
-                continue
-            votes: dict[int, float] = {}
-            for j, w in zip(indices[lo:hi], data[lo:hi], strict=True):
-                lab = int(labels[j])
-                votes[lab] = votes.get(lab, 0.0) + float(w)
-            best = max(votes.values())
-            choice = min(lab for lab, v in votes.items() if v >= best - 1e-12)
-            if choice != labels[i] and votes.get(int(labels[i]), -1.0) < best - 1e-12:
-                labels[i] = choice
-                changed += 1
-        if not changed:
-            break
-    return labels
+    upper = sparse.triu(a, k=1).tocoo()
+    if upper.nnz == 0:
+        return np.arange(n)
+    g = igraph.Graph(n=n, edges=np.column_stack([upper.row, upper.col]).tolist(), directed=False)
+    igraph.set_random_number_generator(random.Random(seed))  # noqa: S311 - reproducible clustering, not security
+    try:
+        part = g.community_leiden(objective_function="modularity", weights=upper.data.tolist(),
+                                  resolution=resolution, n_iterations=-1)
+    finally:
+        igraph.set_random_number_generator(random)
+    return np.asarray(part.membership, dtype=np.int64)
 
 
 def compact_labels(labels: np.ndarray, *, min_size: int = 3) -> np.ndarray:

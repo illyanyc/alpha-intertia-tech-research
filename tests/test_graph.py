@@ -7,7 +7,9 @@ stored data model. No network calls (the conftest guard fails any).
 import inspect
 import io
 import json
+import random
 import time
+from collections import Counter
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -23,8 +25,9 @@ from research.bulk.jobs import JobStore
 from research.bulk.rawstore import LocalRawStore
 from research.config import Settings
 from research.epoch import EpochRecord, EpochSpec
+from research.graph import algo
 from research.graph.backup import backup_build
-from research.graph.build import build_graph
+from research.graph.build import _clusters, _title_terms, build_graph
 from research.graph.claims import ClaimStore
 from research.graph.concepts import (
     ROLE,
@@ -36,7 +39,7 @@ from research.graph.concepts import (
     extract,
 )
 from research.graph.service import GraphNotBuilt, GraphService, UnknownNode
-from research.graph.source import JobStoreSource, MetaListSource
+from research.graph.source import JobStoreSource, MetaListSource, Work
 from research.graph.store import GraphPaths
 from research.models import (
     AddItemsRequest,
@@ -218,6 +221,43 @@ async def test_clusters_split_topics_and_pagerank_favours_cited_works(tmp_path):
     views = svc.clusters()
     assert {v.size for v in views} >= {6} and all(v.label for v in views)
     svc.close()
+
+
+TOPIC_WORDS = ["turbine", "hvdc", "microgrid", "battery", "inertia", "oscillation"]
+
+
+def test_clusters_split_a_single_field_corpus_without_a_giant_cluster():
+    """One field, six sub-topics, hub references every paper cites, half-hubs shared across topics, and noise."""
+    rng = random.Random(7)  # noqa: S311 - fixture data
+    topics, per, pool = 6, 40, 30
+    corpus = []
+    for t in range(topics):
+        for p in range(per):
+            refs = [f"R{t}-{j}" for j in rng.sample(range(pool), 8)] + ["HUB1", "HUB2", "HUB3", f"HALF{t % 2}"]
+            refs += [f"R{rng.randrange(topics)}-{rng.randrange(pool)}" for _ in range(2)]
+            corpus.append(Work(work_id=f"W{t}-{p:02d}", in_corpus=True, topic=f"T{t}", refs=refs,
+                               title=f"Grid {TOPIC_WORDS[t]} control, part {p}"))
+    known = {w.work_id: w for w in corpus}
+    for w in corpus:
+        for r in w.refs:
+            known.setdefault(r, Work(work_id=r))
+    works = sorted(known.values(), key=lambda w: w.work_id)
+    idx = algo.NodeIndex(w.work_id for w in works)
+    labels = _clusters(works, idx)
+    in_corpus = [w for w in works if w.in_corpus]
+    sizes = Counter(labels.tolist())
+    assert -1 not in sizes and 4 <= len(sizes) <= 12
+    assert max(sizes.values()) <= 0.25 * len(in_corpus)
+    for k in sizes:
+        members = Counter(w.topic for w, lab in zip(in_corpus, labels, strict=True) if lab == k)
+        assert members.most_common(1)[0][1] >= 0.9 * sizes[k]
+    assert (_clusters(works, idx) == labels).all()
+    titles: dict[int, list[str]] = {}
+    for w, lab in zip(in_corpus, labels, strict=True):
+        titles.setdefault(int(lab), []).append(w.title)
+    for k, terms in _title_terms(titles).items():
+        topic = Counter(w.topic for w, lab in zip(in_corpus, labels, strict=True) if lab == k).most_common(1)[0][0]
+        assert terms[0] == TOPIC_WORDS[int(topic[1:])] and not {"grid", "control"} & set(terms), terms
 
 
 async def test_builds_are_immutable_and_published_atomically(tmp_path):
