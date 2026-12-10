@@ -15,9 +15,10 @@ import contextlib
 import logging
 from collections import deque
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 from research.epoch import EpochRecord, EpochRunner, EpochSpec, new_epoch_id
 from research.workers.dispatch import Fallback, RemoteDispatcher
@@ -25,6 +26,7 @@ from research.workers.models import CLOUD
 
 log = logging.getLogger("research.queue")
 MAX_EVENTS = 500
+PENDING = TypeAdapter(list[EpochSpec])
 
 
 class LiveEvent(BaseModel):
@@ -44,9 +46,13 @@ class QueueState(BaseModel):
 
 
 class EpochManager:
-    def __init__(self, runner: EpochRunner, dispatcher: RemoteDispatcher | None = None) -> None:
+    def __init__(self, runner: EpochRunner, dispatcher: RemoteDispatcher | None = None, *,
+                 pending_path: Path | None = None) -> None:
+        """``pending_path`` keeps queued (not yet started) specs across a restart: a deploy drains the running
+        epoch, and without it the restart dropped every epoch still waiting behind it."""
         self.runner = runner
         self.dispatcher = dispatcher
+        self.pending_path = pending_path
         self.queue: asyncio.Queue[EpochSpec] = asyncio.Queue()
         self._pending: list[EpochSpec] = []
         self._resume = asyncio.Event()
@@ -64,7 +70,26 @@ class EpochManager:
 
     def start(self) -> None:
         if self._worker is None:
+            for spec in self._load_pending():
+                self._pending.append(spec)
+                self.queue.put_nowait(spec)
             self._worker = asyncio.create_task(self._loop(), name="epoch-queue")
+
+    def _load_pending(self) -> list[EpochSpec]:
+        if self.pending_path is None or not self.pending_path.exists():
+            return []
+        try:
+            return PENDING.validate_json(self.pending_path.read_text())
+        except ValueError:
+            log.exception("unreadable queue file %s; starting with an empty queue", self.pending_path)
+            return []
+
+    def _save_pending(self) -> None:
+        if self.pending_path is None:
+            return
+        tmp = self.pending_path.with_suffix(".tmp")
+        tmp.write_bytes(PENDING.dump_json(self._pending))
+        tmp.replace(self.pending_path)
 
     async def stop(self) -> None:
         if self._worker is not None:
@@ -76,6 +101,7 @@ class EpochManager:
     def submit(self, spec: EpochSpec) -> EpochSpec:
         spec = spec.model_copy(update={"epoch_id": spec.epoch_id or new_epoch_id()})
         self._pending.append(spec)
+        self._save_pending()
         self.queue.put_nowait(spec)
         return spec
 
@@ -117,6 +143,7 @@ class EpochManager:
             await self._resume.wait()
             if spec in self._pending:
                 self._pending.remove(spec)
+                self._save_pending()
             self.running = spec.epoch_id
             self._current = asyncio.create_task(self._run(spec), name=f"epoch-{spec.epoch_id}")
             try:

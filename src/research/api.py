@@ -230,7 +230,8 @@ def create_app(
         app.state.graph = open_graph_service(cfg.state_dir, app.state.store) if own_graph else rt.graph
         app.state.graph_jobs = graph_jobs(cfg, rt)
         app.state.workers = WorkerRegistry(cfg.state_dir / "workers.sqlite") if rt else None
-        app.state.manager = EpochManager(rt.runner, RemoteDispatcher(app.state.workers, rt.sink)) if rt else None
+        app.state.manager = EpochManager(rt.runner, RemoteDispatcher(app.state.workers, rt.sink),
+                                         pending_path=cfg.state_dir / "queue.json") if rt else None
         if app.state.manager is not None:
             app.state.manager.start()
         if rt is not None and runtime is None:
