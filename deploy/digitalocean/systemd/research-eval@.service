@@ -1,0 +1,22 @@
+[Unit]
+Description=Research scheduled eval run (report %i; eval caps, its own state dir)
+
+[Service]
+Type=oneshot
+User=research
+Group=research
+WorkingDirectory=/srv/research/app
+# The eval runs real epochs, so it needs the provider keys the scheduler never holds. The scheduler can
+# only start this unit (polkit rule 50-research-eval.rules), and the report name is a date.
+LoadCredential=service.env:/etc/research/service.env
+ExecStart=/bin/bash /srv/research/app/deploy/run-with-env.sh ${CREDENTIALS_DIRECTORY}/service.env -- /usr/bin/env RESEARCH_STATE_DIR=state/eval-nightly /srv/research/app/.venv/bin/research-evals --cases evals/cases.json --heldout evals/heldout.json --caps config/eval-caps.toml --out /srv/research/app/state/autonomy/evals/%i.json
+TimeoutStartSec=6h
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/research/app/state
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

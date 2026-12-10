@@ -5,6 +5,7 @@ import os
 import plistlib
 import py_compile
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -63,7 +64,8 @@ def test_api_unit_loads_keys_as_a_credential_not_environment():
 def test_update_script_only_fast_forwards_and_tests_before_restart():
     script = (DEPLOY / "update.sh").read_text()
     assert "merge --ff-only" in script and "--is-ancestor" in script
-    assert script.index("pytest") < script.index("restart_services 1; else restart_services 0; fi\n  log \"now at")
+    tested = script.index('pytest -q -x >"$LOG_DIR/update-tests.log"')
+    assert tested < script.index("units=$(install_units)") < script.index('    restart_services 1\n  else')
     assert "rolling back" in script
 
 
@@ -115,8 +117,12 @@ def test_selfdev_gate_runs_trusted_code_and_frozen_evals():
 def test_autonomy_config_defaults_are_safe():
     cfg = AutonomyConfig.load(ROOT / "config" / "autonomy.toml")
     assert cfg.automerge is False and cfg.max_consecutive_rollbacks == 3 and cfg.dev_cycle_after_epoch
-    assert "config/eval-caps.toml" in cfg.nightly_eval_cmd
-    assert "RESEARCH_STATE_DIR=state/eval-nightly" in cfg.nightly_eval_cmd
+    assert cfg.nightly_eval_cmd == ["/bin/bash", "deploy/run-evals.sh", "{out}"]
+    runner = (DEPLOY / "run-evals.sh").read_text()
+    unit = (DEPLOY / "digitalocean" / "systemd" / "research-eval@.service").read_text()
+    for text in (runner, unit):  # both paths: eval caps, their own state dir, the held-out set
+        assert "--caps config/eval-caps.toml" in text and "RESEARCH_STATE_DIR=state/eval-nightly" in text
+        assert "--heldout evals/heldout.json" in text
     eval_caps = Caps.load(ROOT / "config" / "eval-caps.toml")
     assert eval_caps.confirmed
     assert eval_caps.epochs_per_day * eval_caps.epoch_usd <= eval_caps.day_usd  # one full run fits a day
@@ -207,3 +213,74 @@ def test_modal_embedder_app_contract(tmp_path):
     assert 'Secret.from_name("research-embedder")' in src and "compare_digest" in src
     assert '"search_query: "' in src and '"search_document: "' in src
     assert "nomic-embed-text-v1.5" in src and "nomic-embed-vision-v1.5" in src
+
+
+def _units_repo(tmp_path):
+    repo = tmp_path / "app"
+    shutil.copytree(DEPLOY / "digitalocean" / "systemd", repo / "deploy" / "digitalocean" / "systemd")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "units"], check=True)
+    dest = tmp_path / "systemd"
+    dest.mkdir()
+    calls = tmp_path / "systemctl.log"
+    fake = tmp_path / "systemctl"
+    fake.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\n[ \"$1\" = is-active ] && exit 0\nexit 0\n")
+    fake.chmod(0o755)
+    env = {**os.environ, "RESEARCH_UNITS_APP_DIR": str(repo), "RESEARCH_UNITS_DEST": str(dest),
+           "RESEARCH_UNITS_SYSTEMCTL": str(fake)}
+
+    def run():
+        out = subprocess.run(["bash", str(DEPLOY / "digitalocean" / "install-units.sh")], env=env,
+                             capture_output=True, text=True, check=True)
+        return out.stdout.split(), out.stderr
+
+    return repo, dest, calls, git, run
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_unit_installer_installs_committed_changes_only(tmp_path):
+    repo, dest, calls, git, run = _units_repo(tmp_path)
+    first, _ = run()
+    assert "research-scheduler.service" in first and "research-eval@.service" in first
+    assert "research-sandbox-worker.service" not in first  # the sandbox droplet's unit
+    assert "RESEARCH_GRAPH_SCHEDULE=1" in (dest / "research-scheduler.service").read_text()
+    assert run()[0] == []  # nothing changed, nothing installed
+    unit = repo / "deploy/digitalocean/systemd/research-scheduler.service"
+    unit.write_text(unit.read_text() + "# edited, not committed\n")
+    assert run()[0] == []  # the working tree is not installed, only HEAD
+    subprocess.run([*git, "commit", "-qam", "edit"], check=True)
+    assert run()[0] == ["research-scheduler.service"]
+    log = calls.read_text()
+    assert "daemon-reload" in log and "restart research-scheduler.service" not in log  # update.sh restarts core
+    assert "restart research-tailnet.service" in log  # a changed active non-core unit is restarted here
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("body", [
+    "[Service]\nExecStart=/bin/true\n",                       # no User=: would run as root
+    "[Service]\nUser=root\nExecStart=/bin/true\n",
+    "[Service]\nUser=research\nExecStart=+/bin/true\n",       # privileged exec prefix
+    "[Service]\nUser=research\nAmbientCapabilities=CAP_SYS_ADMIN\nExecStart=/bin/true\n",
+    "[Service]\nUser=research\nSupplementaryGroups=sudo\nExecStart=/bin/true\n",
+])
+def test_unit_installer_refuses_units_that_would_run_privileged(tmp_path, body):
+    repo, dest, _, git, run = _units_repo(tmp_path)
+    (repo / "deploy/digitalocean/systemd/research-evil.service").write_text(body)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "evil"], check=True)
+    installed, err = run()
+    assert "research-evil.service" not in installed and not (dest / "research-evil.service").exists()
+    assert "refused research-evil.service" in err
+
+
+def test_update_installs_changed_units_and_restarts_bulk_when_its_unit_changed():
+    script = (DEPLOY / "update.sh").read_text()
+    assert "/usr/local/sbin/research-install-units" in script and 'sudo -n "$INSTALL_UNITS"' in script
+    assert "grep -qx research-bulk.service" in script
+    cloud = (DEPLOY / "digitalocean" / "cloud-init-agent.yaml").read_text()
+    assert 'NOPASSWD: /usr/local/sbin/research-install-units ""' in cloud  # no arguments allowed
+    assert "50-research-eval.rules" in cloud
+    rule = (DEPLOY / "digitalocean" / "50-research-eval.rules").read_text()
+    assert 'subject.user === "research"' in rule and '"start"' in rule and "research-eval@[0-9]{4}" in rule

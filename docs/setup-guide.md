@@ -132,6 +132,12 @@ git clone https://github.com/illyanyc/alpha-intertia-tech-research.git ~/researc
 a fast-forward or that would overwrite local edits to tracked files. It then runs `uv sync --locked`
 and the offline tests. Services restart only if the tests pass; otherwise the checkout goes back to
 the previous commit. Logs go to `~/research/app/state/logs/update.log`.
+On the agent droplet it also installs changed unit files from `deploy/digitalocean/systemd/` through
+the root-owned `/usr/local/sbin/research-install-units` (source: `deploy/digitalocean/install-units.sh`;
+re-install it by hand when it changes). The helper takes only committed `research-*` units and refuses
+any that would run as root, then reloads systemd. The scheduler's weekly eval runs as the
+`research-eval@<date>` unit, which holds the provider keys the scheduler never sees; a polkit rule
+(`50-research-eval.rules`) lets the scheduler start only that unit.
 
 **What the home sandbox does and doesn't isolate.** On macOS each job runs under `sandbox-exec`.
 A test that runs on macOS confirms a jailed notebook can't bind a socket, write outside its work dir,
