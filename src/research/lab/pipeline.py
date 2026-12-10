@@ -64,22 +64,28 @@ async def run_lab_stages(
         faculty_hold = await ledger.hold(deps.epoch_id, "faculty", routing.lab.faculty_hold_usd)
         escalation = EscalationBudget(routing, ledger, deps.epoch_id)
 
-        lab.agenda = await run_agenda(deps, spec.corpus, spec.phenomenon)
-        await runner._stage(scratch, "agenda", lab.agenda)
-        await handoffs.record(PI, "research", lab.agenda, record.usage)
+        if spec.seed_epoch:
+            report = await _seeded(runner, spec, record, lab)
+            card = record.card
+            await runner._stage(scratch, "agenda", lab.agenda)
+            await runner._stage(scratch, "pack", record.pack)
+        else:
+            lab.agenda = await run_agenda(deps, spec.corpus, spec.phenomenon)
+            await runner._stage(scratch, "agenda", lab.agenda)
+            await handoffs.record(PI, "research", lab.agenda, record.usage)
 
-        record.pack = await run_research(deps, spec.corpus, spec.phenomenon, agenda=lab.agenda.question)
-        pack_check = await check_pack(record.pack, runner.store)
-        if fallback := research_rerun_model(routing, pack_check.passed):
-            lab.notes.append(f"research rerun on {fallback}: {pack_check.detail}")
-            record.pack = await run_research(deps, spec.corpus, spec.phenomenon, model=fallback,
-                                             agenda=lab.agenda.question)
-        await runner._stage(scratch, "pack", record.pack)
-        await handoffs.record("research", "solver", record.pack, record.usage)
+            record.pack = await run_research(deps, spec.corpus, spec.phenomenon, agenda=lab.agenda.question)
+            pack_check = await check_pack(record.pack, runner.store)
+            if fallback := research_rerun_model(routing, pack_check.passed):
+                lab.notes.append(f"research rerun on {fallback}: {pack_check.detail}")
+                record.pack = await run_research(deps, spec.corpus, spec.phenomenon, model=fallback,
+                                                 agenda=lab.agenda.question)
+            await runner._stage(scratch, "pack", record.pack)
+            await handoffs.record("research", "solver", record.pack, record.usage)
 
-        card, report = await _card_with_referee(deps, record, lab, handoffs, escalation, runner.store)
+            card, report = await _card_with_referee(deps, record, lab, handoffs, escalation, runner.store)
+            record.card = card
         await runner._stage(scratch, "card", card)
-        record.card = card
 
         if needs_revision(report):
             lab.notes.append(f"card line ended: Validator A {report.verdict} after revision")
@@ -117,6 +123,28 @@ async def run_lab_stages(
         for hold in (pi_hold, faculty_hold):
             if hold is not None:
                 await ledger.release(hold)
+
+
+async def _seeded(runner: EpochRunner, spec: EpochSpec, record: EpochRecord, lab: LabRecord) -> RefereeReport:
+    """Take the seed epoch's agenda, pack, card and card referees. Only an accepted, unrefused card on the
+    same question can be re-certified."""
+    load = getattr(runner.sink, "load", None)
+    seed = await load(spec.seed_epoch) if load is not None else None
+    if seed is None or seed.lab is None or seed.lab.agenda is None or seed.pack is None or seed.card is None:
+        raise ValueError(f"seed epoch {spec.seed_epoch} has no saved lab agenda, pack and card")
+    if (seed.spec.corpus, seed.spec.phenomenon) != (spec.corpus, spec.phenomenon):
+        raise ValueError(f"seed epoch {spec.seed_epoch} asked a different question")
+    if seed.card.refused:
+        raise ValueError(f"seed epoch {spec.seed_epoch} refused its card; there is nothing to certify")
+    cards = [r for r in seed.lab.referees if r.artifact == "card"]
+    if not cards or needs_revision(cards[-1]):
+        raise ValueError(f"seed epoch {spec.seed_epoch} has no card accepted by Validator A")
+    lab.agenda, record.pack, record.card = seed.lab.agenda, seed.pack, seed.card
+    lab.referees.extend(cards)
+    if author := seed.lab.authors.get("card"):
+        lab.authors["card"] = author
+    lab.notes.append(f"re-certification of {spec.seed_epoch}: its agenda, pack and accepted card are reused")
+    return cards[-1]
 
 
 async def _referee(deps: AgentDeps, record: EpochRecord, card: MechanismCard, author: str,
