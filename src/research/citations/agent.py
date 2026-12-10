@@ -89,6 +89,12 @@ def needs_retry(report: CitationReport) -> bool:
     return report.checker_version != CHECKER_VERSION or any(i.code in RETRY_CODES for i in report.all_issues())
 
 
+def stale_citation_check(record: EpochRecord) -> bool:
+    """The record's Citations check disagrees with its stored report (re-checked after the epoch ran)."""
+    row = next((c for c in record.checks if c.name == "Citations"), None)
+    return record.citations is not None and (row is None or row.passed != record.citations.passed)
+
+
 def refresh_citation_check(record: EpochRecord) -> None:
     """A re-check replaces the epoch's Citations check, so History and the dashboard show the current gate
     (the epoch-time result stays in the stored report history, not in the check row)."""
@@ -417,6 +423,9 @@ class CitationAgent:
                 continue
             existing = record.citations or self.stored_report(record.epoch_id)
             if existing is not None and not needs_retry(existing):
+                if record.citations is not None and stale_citation_check(record):
+                    refresh_citation_check(record)
+                    await sink.update_record(record)
                 continue
             record.citations = await self.check_epoch(record, target=target)
             refresh_citation_check(record)

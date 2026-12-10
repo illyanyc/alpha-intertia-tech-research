@@ -535,7 +535,7 @@ def test_a_recheck_replaces_the_stale_citations_check():
     from datetime import UTC, datetime  # noqa: PLC0415 - only this test builds a record
 
     from research.checks import CheckResult  # noqa: PLC0415
-    from research.citations.agent import refresh_citation_check  # noqa: PLC0415
+    from research.citations.agent import refresh_citation_check, stale_citation_check  # noqa: PLC0415
     from research.epoch import EpochRecord, EpochSpec  # noqa: PLC0415
 
     record = EpochRecord(
@@ -545,7 +545,9 @@ def test_a_recheck_replaces_the_stale_citations_check():
                 CheckResult(name="Citations", passed=False, detail="3 blocking (identifier_not_found)")])
     record.citations = CitationReport(report_id="cit-wm1", artifact_kind="epoch", artifact_key="e:epoch",
                                       artifact_sha256="s", passed=True)
+    assert stale_citation_check(record)
     refresh_citation_check(record)
+    assert not stale_citation_check(record)
     cit = [c for c in record.checks if c.name == "Citations"]
     assert len(cit) == 1 and cit[0].passed and "re-checked" in cit[0].detail
     assert [c.name for c in record.checks] == ["Pack", "Citations"]
