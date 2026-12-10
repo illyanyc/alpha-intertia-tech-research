@@ -1,5 +1,6 @@
 """Static checks on deployment files. Nothing here touches a network or a cloud account."""
 
+import json
 import os
 import plistlib
 import py_compile
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from research.evals import REPEATS
 from research.models_client import Routing
 from research.selfdev.scheduler import AutonomyConfig
 from research.spend import Caps, PriceTable
@@ -116,12 +118,19 @@ def test_autonomy_config_defaults_are_safe():
     assert "config/eval-caps.toml" in cfg.nightly_eval_cmd
     assert "RESEARCH_STATE_DIR=state/eval-nightly" in cfg.nightly_eval_cmd
     eval_caps = Caps.load(ROOT / "config" / "eval-caps.toml")
-    assert eval_caps.confirmed and (eval_caps.epoch_usd, eval_caps.day_usd, eval_caps.month_usd) == (0.5, 10, 40)
-    assert eval_caps.epochs_per_day * eval_caps.epoch_usd <= eval_caps.day_usd  # one full run (18 epochs) fits
+    assert eval_caps.confirmed
+    assert eval_caps.epochs_per_day * eval_caps.epoch_usd <= eval_caps.day_usd  # one full run fits a day
+    cases = json.loads((ROOT / "evals" / "cases.json").read_text())
+    epoch_cases = [c for c in (cases if isinstance(cases, list) else cases["cases"]) if c["kind"] != "retrieval"]
+    assert eval_caps.epochs_per_day >= len(epoch_cases) * REPEATS  # every epoch of a full run can start
+    assert eval_caps.epochs_per_day * eval_caps.epoch_usd <= eval_caps.month_usd  # a full run fits the month
     assert cfg.nightly_eval_min_days == 7
     main_caps = Caps.load(ROOT / "config" / "caps.toml")
     assert main_caps.month_usd + eval_caps.month_usd <= 200
-    route = Routing.load(ROOT / "config" / "models.toml").agents["developer"]
+    routing = Routing.load(ROOT / "config" / "models.toml")
+    holds = routing.lab.pi_decision_hold_usd + routing.lab.faculty_hold_usd
+    assert eval_caps.epoch_usd >= holds + 1.50, "a live eval epoch must fit its lab holds and still do the work"
+    route = routing.agents["developer"]
     assert route.model in PriceTable.load(ROOT / "config" / "prices.toml").models
     assert tomllib.loads((ROOT / "config" / "caps.toml").read_text())["epochs_per_day"] >= 1
 
