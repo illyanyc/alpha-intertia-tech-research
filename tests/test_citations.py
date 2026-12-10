@@ -518,3 +518,13 @@ def test_a_manifest_miss_is_rechecked_once_the_manifest_catches_up():
                             checker_version=CHECKER_VERSION,
                             issues=[Issue(code="not_in_manifest", severity="block", evidence_id="k#1", detail="")])
     assert needs_retry(report)
+
+
+def test_reports_from_before_the_arxiv_doi_fix_are_rechecked():
+    """WM-1 (20261210T160147Z-76b707) was blocked by identifier_not_found on arXiv DataCite DOIs; #64 fixed the
+    resolver but stored reports are re-checked only on a new checker version, so the block stayed."""
+    old = CitationReport(report_id="cit-wm1", artifact_kind="epoch", artifact_key="e:epoch", artifact_sha256="s",
+                         checker_version=2,
+                         issues=[Issue(code="identifier_not_found", severity="block", evidence_id="arxiv-x#1",
+                                       detail="10.48550/arXiv.2501.00001")])
+    assert CHECKER_VERSION >= 3 and needs_retry(old)
