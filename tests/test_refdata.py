@@ -165,6 +165,24 @@ async def test_model_gate_ships_the_pack_and_names_it_to_the_modeler(tmp_path):
     assert blind_task(grid_card(predicted)).reference_data == PACK.catalog
 
 
+def test_the_modeler_gets_the_method_with_predicted_numbers_hidden():
+    """Epoch c28808: told only the name fundamental_amplitude_max_MW, the notebook computed the largest
+    admissible fundamental (L / gain = 147 MW) where the card meant the load's first harmonic c_1 (18.86 MW)."""
+    card = grid_card(18.86).model_copy(update={
+        "predictions": {"fundamental_amplitude_max_MW": 18.86, "amplitude_limit_L_Hz": 0.036},
+        "prediction_units": {"fundamental_amplitude_max_MW": "MW", "amplitude_limit_L_Hz": "Hz"},
+        "inputs": [*grid_card(0).inputs,
+                   InputParam(name="amplitude_limit_L", unit="Hz", value=0.036, source_hit_ids=["x#0"])],
+        "steps": ["Amplitudes are c_n = 2 A d |sinc(n d)| with A = 30 MW; the fundamental c_1 = 18.9 MW.",
+                  "The limit is L = 0.036 Hz."],
+    })
+    task = blind_task(card)
+    assert task.method[0] == ("Amplitudes are c_n = 2 A d |sinc(n d)| with A = 30 MW; "
+                              "the fundamental c_1 = [hidden] MW.")
+    assert task.method[1] == "The limit is L = 0.036 Hz."  # an input the notebook is given anyway
+    assert "18.86" not in task.model_dump_json() and "18.9" not in task.model_dump_json()
+
+
 def test_reference_catalog_reaches_prompts_and_is_dropped_first():
     ctx = PromptContext(corpus="energy-grid", phenomenon="p", reference=catalog_for("energy-grid"))
     full = assemble("solver", ctx)
