@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 
 from research.chat.models import Message, new_id
-from research.checks import fold
+from research.checks import check_citations, fold
 from research.citations import bibliography
 from research.citations.db import CitationDB
 from research.citations.extract import Draft, Extracted, extract, quoted_spans, well_formed
@@ -87,6 +87,16 @@ def artifact_sha(obj: object, known: set[str] | None) -> str:
 
 def needs_retry(report: CitationReport) -> bool:
     return report.checker_version != CHECKER_VERSION or any(i.code in RETRY_CODES for i in report.all_issues())
+
+
+def refresh_citation_check(record: EpochRecord) -> None:
+    """A re-check replaces the epoch's Citations check, so History and the dashboard show the current gate
+    (the epoch-time result stays in the stored report history, not in the check row)."""
+    fresh = check_citations(record.citations)
+    fresh = fresh.model_copy(update={"detail": f"{fresh.detail} (re-checked)"[:300]})
+    record.checks = [fresh if c.name == "Citations" else c for c in record.checks]
+    if not any(c.name == "Citations" for c in record.checks):
+        record.checks.append(fresh)
 
 
 class CitationAgent:
@@ -409,6 +419,7 @@ class CitationAgent:
             if existing is not None and not needs_retry(existing):
                 continue
             record.citations = await self.check_epoch(record, target=target)
+            refresh_citation_check(record)
             await sink.update_record(record)
             epochs += 1
         if conversations is not None:
