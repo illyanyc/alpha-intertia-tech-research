@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, create_model
 
 from research.chat.models import Conversation, OpenRoom, RoomOrigin, RoomOutcome, RoomSource
 from research.chat.room import MAX_EVIDENCE, Participant, RoomManager, RoomSpec
-from research.models import Hit
+from research.models import Corpus, Hit
 from research.models_client import ModelClient
 
 log = logging.getLogger("research.chat.broker")
@@ -160,7 +160,7 @@ class RoomBroker:
     async def open_room(
         self, opener: str, action: OpenRoom, *, epoch_id: str | None, source: RoomSource,
         context: str = "", evidence: list[Hit] | None = None,
-        parent: Conversation | None = None, parent_message_id: str | None = None,
+        parent: Conversation | None = None, parent_message_id: str | None = None, corpus: Corpus | None = None,
     ) -> Conversation:
         """Open a room for ``opener`` or raise ``RoomRefused``. The refusal is recorded either way."""
         scope = _scope(epoch_id)
@@ -168,6 +168,7 @@ class RoomBroker:
             try:
                 spec = await self._spec(opener, action, epoch_id, source, context, evidence or [], parent,
                                         parent_message_id)
+                spec.corpus = corpus
                 conversation = await self.manager.start(spec)
             except RoomRefused as exc:
                 self._refused.setdefault(scope, []).append(f"{opener}: {exc.reason}"[:500])

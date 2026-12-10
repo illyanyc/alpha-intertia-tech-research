@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from research.agents.base import AgentDeps
 from research.models import Corpus, EvidencePack, Hit, SearchFilters, SearchRequest
+from research.refdata import PackSource, named_sources
 
 MODALITY_GROUPS: tuple[tuple[list[str], bool], ...] = (
     (["chunk", "abstract"], False),
@@ -39,6 +40,7 @@ PLAN_TASK = (
     "Step 1 of 2. Before you see any hits, return JSON {{\"queries\": [...]}} with 1 to {n} short search "
     "strings for this namespace: names, phrases, and paraphrases. Do not answer the question."
 )
+AGENDA_TASK = "\n\nThe PI's question for this epoch (search for what it needs):\n{agenda}"
 LABEL_TASK = (
     "Step 2 of 2. These are the hits the store returned, one JSON object per line. Label them. "
     "Return JSON {\"support\": [ids], \"contradict\": [ids], \"context\": [ids], \"gaps\": [strings]}. "
@@ -66,6 +68,20 @@ async def gather_hits(deps: AgentDeps, corpus: Corpus, queries: list[str]) -> li
     return sorted(best.values(), key=lambda h: -h.score)
 
 
+def with_named(hits: list[Hit], labels: ResearchLabels, named: list[PackSource]) -> ResearchLabels:
+    """Every named case or dataset lands in the pack: its best hit goes to context if the labels left it
+    out, and a named source the store did not return becomes a gap."""
+    placed = set(labels.support + labels.contradict + labels.context)
+    context, gaps = list(labels.context), list(labels.gaps)
+    for src in named:
+        own = [h for h in hits if h.id.split("#", 1)[0] == src.key]
+        if not own:
+            gaps.append(f"named source {src.key} ({src.title}) returned no hits")
+        elif not placed & {h.id for h in own}:
+            context.append(max(own, key=lambda h: h.score).id)
+    return labels.model_copy(update={"context": context, "gaps": gaps})
+
+
 def build_pack(corpus: Corpus, phenomenon: str, hits: list[Hit], labels: ResearchLabels) -> EvidencePack:
     by_id = {h.id: h for h in hits}
     seen: set[str] = set()
@@ -85,16 +101,25 @@ def build_pack(corpus: Corpus, phenomenon: str, hits: list[Hit], labels: Researc
     )
 
 
-async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, model: str | None = None) -> EvidencePack:
-    """``model`` reruns the whole search on the undergrad tier's fallback (quote-match failure)."""
+async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, model: str | None = None,
+                       agenda: str | None = None) -> EvidencePack:
+    """``model`` reruns the whole search on the undergrad tier's fallback (quote-match failure).
+
+    ``agenda`` is the PI's question. Cases and datasets it (or the phenomenon) names from the corpus's
+    reference pack, such as the Kundur two-area or IEEE 39-bus cards, are searched by title on top of the
+    model's queries and always land in the pack (``with_named``)."""
     max_queries = deps.models.routing.retry("research_queries", 3)
-    plan_ctx = await deps.context(corpus, phenomenon, task=PLAN_TASK.format(n=max_queries))
+    task = PLAN_TASK.format(n=max_queries) + (AGENDA_TASK.format(agenda=agenda) if agenda else "")
+    plan_ctx = await deps.context(corpus, phenomenon, task=task)
     plan = await deps.call_json("research", plan_ctx, ResearchQueries, model=model)
     queries = [q.strip() for q in plan.queries if q.strip()][:max_queries] or [phenomenon[:500]]
+    named = named_sources(corpus, f"{phenomenon}\n{agenda or ''}")
+    queries += [src.title for src in named if src.title not in queries]
 
     hits = await deps.graph_rerank(await gather_hits(deps, corpus, queries))
     if not hits:
-        return build_pack(corpus, phenomenon, [], ResearchLabels(gaps=[f"no hits for: {q}" for q in queries]))
+        return build_pack(corpus, phenomenon, [],
+                          with_named([], ResearchLabels(gaps=[f"no hits for: {q}" for q in queries]), named))
 
     listing = "\n".join(h.model_dump_json() for h in hits)
     known = {h.id for h in hits}
@@ -106,4 +131,4 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, mode
 
     label_ctx = await deps.context(corpus, phenomenon, task=LABEL_TASK + listing)
     labels = await deps.call_json("research", label_ctx, ResearchLabels, validate=validate, model=model)
-    return build_pack(corpus, phenomenon, hits, labels)
+    return build_pack(corpus, phenomenon, hits, with_named(hits, labels, named))

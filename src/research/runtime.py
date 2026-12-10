@@ -184,7 +184,7 @@ async def build_runtime(
     background = ModelClient(ledger, models.routing, models.providers)
     citations, citation_db = await build_citations(settings, store, prompts, sink, models, background,
                                                    citation_fetcher)
-    rooms = RoomManager(RoomRunner(background, prompts, conversations, citations))
+    rooms = RoomManager(RoomRunner(background, prompts, conversations, citations, store=store))
     broker = RoomBroker(rooms, room_settings or RoomSettings.load())
     graph = open_graph_service(settings.state_dir, store)
     runner = EpochRunner(store=store, models=models, prompts=prompts, sink=sink,

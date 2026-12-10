@@ -135,7 +135,7 @@ class AgentDeps:
         for action in actions:
             try:
                 await self.rooms.open_room(role, action, epoch_id=self.epoch_id, source="epoch",
-                                           context=context, evidence=evidence)
+                                           context=context, evidence=evidence, corpus=ctx.corpus)
             except RoomRefused:
                 pass  # recorded by the broker; the epoch reads refusals with the room outcomes
             except Exception:  # noqa: BLE001 - a room must never fail the epoch call that asked for it
