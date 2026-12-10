@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Nightly pull of the audit export into the archive folder. Install with __REPO__ and __DEST__ replaced:
-     sed -e "s|__REPO__|$PWD|" -e "s|__DEST__|/path/to/archive|" deploy/audit/com.alphainertia.research.audit-archive.plist \
+<!-- Nightly pull of the audit export into the archive folder. After installing archive-pull.sh (see its header):
+     sed -e "s|__HOME__|$HOME|" -e "s|__DEST__|/path/to/archive|" deploy/audit/com.alphainertia.research.audit-archive.plist \
        > ~/Library/LaunchAgents/com.alphainertia.research.audit-archive.plist
      launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.alphainertia.research.audit-archive.plist -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.alphainertia.research.audit-archive</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>__REPO__/deploy/audit/archive-pull.sh</string></array>
+  <array><string>/bin/bash</string><string>__HOME__/.local/share/research-audit/archive-pull.sh</string></array>
   <key>EnvironmentVariables</key>
   <dict><key>AUDIT_ARCHIVE_DEST</key><string>__DEST__</string></dict>
   <key>StartCalendarInterval</key>
