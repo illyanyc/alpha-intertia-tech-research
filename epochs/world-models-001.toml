@@ -1,0 +1,409 @@
+# Second research topic: a transformer world model that learns by observation and remembers like a person.
+# Runs beside grid-stability-001, which stays primary (config/autonomy.toml keeps grid at 2 of 3 daily epochs).
+# Nothing here invents a number: every value an epoch uses enters through a cited evidence-pack hit.
+
+name = "world-models-001"
+corpus = "world-models"
+title = "How to build and train a self-supervised transformer world model with human-like memory"
+
+# The umbrella question. Each scheduled epoch appends one [[agenda]] sub-question (in order, wrapping), so the
+# PI's question and the research step's named-benchmark retrieval both see the sub-question's benchmarks.
+phenomenon = """How should a transformer-type world model be built and trained so that, only by observing (self-supervised, semantic prediction, no task labels), it learns intuitive physics, language, logic, math, and human and world concepts, and stores what it learns in short-term (working) and long-term (episodic and consolidated) memory the way a person does? Which architecture, memory system, objectives, curriculum, compute budget, and evaluation suite does the published evidence support, and what is the smallest experiment that would show it works?"""
+
+framing = """A world model predicts what it will observe next, or a representation of it, from what it has observed. Two families compete: generative models that predict pixels or tokens (video diffusion, autoregressive video tokens, Genie, Cosmos) and joint-embedding predictive architectures that predict in a learned latent space (I-JEPA, V-JEPA, V-JEPA 2). Memory has at least three timescales: working memory (the context window or a recurrent state), episodic memory (retrievable records of specific events), and long-term memory (consolidated into weights or a slow store, without catastrophic forgetting). A claim about what a model 'learned' is a claim about a probe: violation-of-expectation accuracy, question answering, or recall at a stated horizon, with chance level and human baseline from a data card. A result is a design and a training plan whose every component rests on a cited measurement, plus one small falsifiable experiment."""
+
+[budget]
+# Caps stay in config/caps.toml. One epoch a day; this is the per-epoch ceiling the dashboard may lower to.
+suggested_epoch_usd = 5.0
+max_epochs_for_this_config = 30
+
+[corpus_setup]
+namespace = "world-models"
+shelves = ["architecture", "memory", "grounding", "physics", "objectives", "scaling", "evaluation", "cognition"]
+note = "Second topic namespace, created on first write. Seed sources below (research-seed-ingest), then the bulk crawl (research-bulk start --corpus world-models), both open access only: arXiv, OpenReview, PMLR, OpenAlex, Semantic Scholar."
+reference_pack = "world-models"
+
+# ----------------------------------------------------------------------------------------------- PI agenda
+# Concrete, testable sub-questions. `benchmarks` must be names the reference pack resolves (aliases in
+# sandbox/data/world-models/wmbench/data/sources.toml), so the research step always retrieves their data cards.
+
+[[agenda]]
+id = "WM-1"
+area = "Architecture"
+question = "At matched parameters and pretraining compute, does a JEPA-style latent-prediction video model beat a generative pixel- or token-prediction video model on intuitive-physics probes (IntPhys 2, Physion) and on action anticipation (Something-Something v2)?"
+benchmarks = ["IntPhys 2", "Physion", "Something-Something v2"]
+test = "Tabulate every published pair of the two families evaluated on the same probe, with parameters, pretraining data, and compute from the cited hits; report the per-benchmark gap and whether compute is matched within 2x."
+pass_if = "At least two matched-compute pairs exist and the sign of the gap agrees across them."
+kill_if = "No matched comparison exists in the corpus (record the missing experiment as the result)."
+
+[[agenda]]
+id = "WM-2"
+area = "Memory"
+question = "Which memory design gives a transformer world model working, episodic, and consolidated long-term memory: long-context attention, recurrent or test-time-trained memory (Recurrent Memory Transformer, Titans), or a retrieval episodic store? How does recall accuracy fall with horizon on BABILong and LongMemEval, and what retains old knowledge after new training?"
+benchmarks = ["BABILong", "LongMemEval", "LoCoMo", "episodic recall"]
+test = "Accuracy against context length or session count per memory design from cited results; in the notebook, wmbench's synthetic episodic-recall stream measures recall against delay for a fixed window, a fixed-size recurrent state, and a retrieval store."
+pass_if = "One design keeps recall above the cited baseline at the longest published horizon, and the notebook reproduces the ordering of the three designs."
+kill_if = "The cited results disagree on the ordering and no controlled comparison exists."
+
+[[agenda]]
+id = "WM-3"
+area = "Grounding language and logic in perception"
+question = "Does grounding language in perception (video or simulated-world pretraining before or with text) improve physical commonsense and causal or logical question answering over text-only training, measured on CLEVRER, PIQA, and bAbI? Does perceptual pretraining help abstraction on ARC-AGI?"
+benchmarks = ["CLEVRER", "PIQA", "bAbI", "ARC-AGI"]
+test = "For each benchmark, compare grounded and text-only models of similar size from cited results, by question type (CLEVRER descriptive, explanatory, predictive, counterfactual; bAbI's 20 tasks against the 95% pass criterion)."
+pass_if = "Grounded models lead on the counterfactual and predictive types or on physical commonsense at similar size, in at least two cited sources."
+kill_if = "Text-only models match grounded ones at similar size on every type."
+
+[[agenda]]
+id = "WM-4"
+area = "Intuitive-physics probes"
+question = "Which physical concepts (object permanence, continuity, shape constancy, solidity, gravity, inertia, collisions) emerge from self-supervised video pretraining alone, and at what data scale, by violation-of-expectation accuracy on IntPhys, IntPhys 2, and Physion?"
+benchmarks = ["IntPhys", "IntPhys 2", "Physion", "violation of expectation"]
+test = "Per-concept accuracy against chance (pairwise 50%) and the human baseline from the data cards; in the notebook, wmbench's synthetic violation-of-expectation trajectories score a surprise statistic for a learned linear predictor against a shuffled-time null."
+pass_if = "At least three concepts sit above chance with a cited confidence interval, and the notebook's surprise statistic separates possible from impossible clips while the null does not."
+kill_if = "Cited accuracies are at chance for every concept once the confounds the benchmark authors list are removed."
+
+[[agenda]]
+id = "WM-5"
+area = "Training curriculum and objectives"
+question = "Which objective (latent prediction, masked modeling, next-token prediction, contrastive) and which curriculum (images, then video, then video with text, then interaction) give the best probe accuracy per training example, and does the order matter?"
+benchmarks = ["IntPhys 2", "Something-Something v2", "CLEVRER"]
+test = "From cited ablations, list objective and curriculum against probe accuracy at a stated data budget; derive a staged curriculum spec where each stage cites the ablation that justifies it."
+pass_if = "Each stage of the proposed curriculum rests on a cited ablation with the same probe."
+kill_if = "No cited ablation varies objective or order at fixed data."
+
+[[agenda]]
+id = "WM-6"
+area = "Compute scaling"
+question = "How does probe accuracy or prediction loss scale with parameters, data, and compute for video and multimodal world models, and what compute would the smallest credible prototype need?"
+benchmarks = ["scaling law", "Something-Something v2"]
+test = "Fit a power law to cited (compute, loss or accuracy) points, compare exponents with the Kaplan and Chinchilla language-model fits, and compute the prototype's training FLOPs as 6 x parameters x tokens with each input cited."
+pass_if = "The fitted exponent has a cited source for every point, and the prototype's FLOPs follow from cited inputs."
+kill_if = "Fewer than four comparable points exist for any video or multimodal family."
+
+[[agenda]]
+id = "WM-7"
+area = "Evaluation"
+question = "What evaluation suite and pass thresholds would show that one model learned physics, language, logic, math, and human and world concepts by observation, and remembers them over short and long horizons?"
+benchmarks = ["IntPhys 2", "Physion", "CLEVRER", "bAbI", "ARC-AGI", "BABILong", "LongMemEval"]
+test = "One row per capability: benchmark, metric, chance level, human baseline, best published model, and a pass threshold, every number from a data card or a cited hit; flag capabilities with no adequate benchmark."
+pass_if = "Every capability has a benchmark with chance level and a cited human or best-model reference."
+kill_if = "Not applicable: a gap is itself the finding and is reported."
+
+# -------------------------------------------------------------------------------------- seed sources
+# `id` is the source key (secret scanners flag `key = "..."` lines). Core papers first, all arXiv (open access); licenses as arXiv records them. OpenReview answers bots with a
+# challenge page (LeCun 2022, BZ5a1r-kVsf, 403 on 10 Dec 2026), so OpenReview papers enter through OpenAlex
+# abstracts in the crawl, never by working around the challenge.
+
+[[sources]]
+id = "arxiv-1803.10122"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/1803.10122"
+title = "Ha and Schmidhuber, World Models (2018)"
+license = "CC-BY-4.0"
+why = "The VAE + MDN-RNN world model and learning inside a dream."
+
+[[sources]]
+id = "arxiv-2301.08243"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2301.08243"
+title = "Assran et al., I-JEPA: Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture (2023)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Latent prediction without pixel reconstruction or hand-made augmentations."
+
+[[sources]]
+id = "arxiv-2404.08471"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2404.08471"
+title = "Bardes et al., V-JEPA: Revisiting Feature Prediction for Learning Visual Representations from Video (2024)"
+license = "CC-BY-4.0"
+why = "Video JEPA; frozen-probe results on Something-Something v2 and Kinetics."
+
+[[sources]]
+id = "arxiv-2506.09985"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2506.09985"
+title = "Assran et al., V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning (2025)"
+license = "CC-BY-4.0"
+why = "Scaled video JEPA, action-conditioned planning, intuitive-physics results."
+
+[[sources]]
+id = "arxiv-2502.11831"
+shelf = "physics"
+url = "https://arxiv.org/pdf/2502.11831"
+title = "Garrido et al., Intuitive physics understanding emerges from self-supervised pretraining on natural videos (2025)"
+license = "CC-BY-4.0"
+why = "Violation-of-expectation probes: latent prediction versus pixel generation and multimodal LLMs."
+
+[[sources]]
+id = "arxiv-2403.00504"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2403.00504"
+title = "Garrido et al., Learning and Leveraging World Models in Visual Representation Learning (2024)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Image World Models: when a JEPA predictor is a world model."
+
+[[sources]]
+id = "arxiv-2411.04983"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2411.04983"
+title = "Zhou et al., DINO-WM: World Models on Pre-trained Visual Features enable Zero-shot Planning (2024)"
+license = "CC-BY-4.0"
+why = "Planning in a frozen self-supervised latent space."
+
+[[sources]]
+id = "arxiv-1811.04551"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/1811.04551"
+title = "Hafner et al., PlaNet: Learning Latent Dynamics for Planning from Pixels (2018)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Recurrent state-space model: deterministic plus stochastic latent memory."
+
+[[sources]]
+id = "arxiv-1912.01603"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/1912.01603"
+title = "Hafner et al., Dreamer: Dream to Control (2019)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Learning behaviors in imagination from a latent world model."
+
+[[sources]]
+id = "arxiv-2301.04104"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2301.04104"
+title = "Hafner et al., DreamerV3: Mastering Diverse Domains through World Models (2023)"
+license = "CC-BY-4.0"
+why = "One configuration across domains; scaling with model size."
+
+[[sources]]
+id = "arxiv-1911.08265"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/1911.08265"
+title = "Schrittwieser et al., MuZero (2019)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Value-equivalent latent models: predict only what planning needs."
+
+[[sources]]
+id = "arxiv-2209.00588"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2209.00588"
+title = "Micheli et al., IRIS: Transformers are Sample-Efficient World Models (2022)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Discrete-token transformer world model."
+
+[[sources]]
+id = "arxiv-2310.16828"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2310.16828"
+title = "Hansen et al., TD-MPC2: Scalable, Robust World Models for Continuous Control (2023)"
+license = "CC-BY-4.0"
+why = "Decoder-free latent world model scaled across 80 tasks."
+
+[[sources]]
+id = "arxiv-2402.15391"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2402.15391"
+title = "Bruce et al., Genie: Generative Interactive Environments (2024)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Generative token world model with latent actions learned from unlabeled video."
+
+[[sources]]
+id = "arxiv-2501.03575"
+shelf = "architecture"
+url = "https://arxiv.org/pdf/2501.03575"
+title = "NVIDIA, Cosmos World Foundation Model Platform for Physical AI (2025)"
+license = "CC-BY-4.0"
+why = "Diffusion and autoregressive video world models at scale; data curation and tokenizers."
+
+[[sources]]
+id = "arxiv-2411.02385"
+shelf = "physics"
+url = "https://arxiv.org/pdf/2411.02385"
+title = "Kang et al., How Far is Video Generation from World Model: A Physical Law Perspective (2024)"
+license = "CC-BY-NC-ND-4.0"
+why = "Generative video models fail to extrapolate physical laws out of distribution."
+
+[[sources]]
+id = "arxiv-2210.13382"
+shelf = "grounding"
+url = "https://arxiv.org/pdf/2210.13382"
+title = "Li et al., Emergent World Representations (Othello-GPT) (2022)"
+license = "CC-BY-4.0"
+why = "A sequence model trained only on moves forms a probe-recoverable world state."
+
+[[sources]]
+id = "arxiv-2310.02207"
+shelf = "grounding"
+url = "https://arxiv.org/pdf/2310.02207"
+title = "Gurnee and Tegmark, Language Models Represent Space and Time (2023)"
+license = "CC-BY-4.0"
+why = "Linear probes for world concepts in language-only models."
+
+[[sources]]
+id = "arxiv-1410.5401"
+shelf = "memory"
+url = "https://arxiv.org/pdf/1410.5401"
+title = "Graves et al., Neural Turing Machines (2014)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Differentiable external memory with content and location addressing."
+
+[[sources]]
+id = "arxiv-2008.02217"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2008.02217"
+title = "Ramsauer et al., Hopfield Networks is All You Need (2020)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Attention as modern Hopfield retrieval; storage capacity."
+
+[[sources]]
+id = "arxiv-2203.08913"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2203.08913"
+title = "Wu et al., Memorizing Transformers (2022)"
+license = "CC-BY-4.0"
+why = "kNN retrieval over a non-differentiable episodic store of past keys and values."
+
+[[sources]]
+id = "arxiv-2207.06881"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2207.06881"
+title = "Bulatov et al., Recurrent Memory Transformer (2022)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Segment-level recurrence through memory tokens."
+
+[[sources]]
+id = "arxiv-2404.07143"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2404.07143"
+title = "Munkhdalai et al., Infini-attention (2024)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Compressive memory inside attention for unbounded context."
+
+[[sources]]
+id = "arxiv-2501.00663"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2501.00663"
+title = "Behrouz et al., Titans: Learning to Memorize at Test Time (2024)"
+license = "CC-BY-4.0"
+why = "Short-term attention plus a neural long-term memory updated by surprise at test time."
+
+[[sources]]
+id = "arxiv-2403.11901"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2403.11901"
+title = "Das et al., Larimar: Large Language Models with Episodic Memory Control (2024)"
+license = "CC-BY-4.0"
+why = "Brain-inspired episodic memory with one-shot writes and forgetting."
+
+[[sources]]
+id = "arxiv-2310.08560"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2310.08560"
+title = "Packer et al., MemGPT: Towards LLMs as Operating Systems (2023)"
+license = "CC-BY-4.0"
+why = "Tiered working and archival memory managed by the model."
+
+[[sources]]
+id = "arxiv-2304.03442"
+shelf = "memory"
+url = "https://arxiv.org/pdf/2304.03442"
+title = "Park et al., Generative Agents (2023)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Memory stream, retrieval by recency, importance and relevance, and reflection as consolidation."
+
+[[sources]]
+id = "arxiv-1604.00289"
+shelf = "cognition"
+url = "https://arxiv.org/pdf/1604.00289"
+title = "Lake et al., Building Machines That Learn and Think Like People (2016)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Intuitive physics and psychology as start-up software; compositionality; learning-to-learn."
+
+[[sources]]
+id = "arxiv-1911.01547"
+shelf = "evaluation"
+url = "https://arxiv.org/pdf/1911.01547"
+title = "Chollet, On the Measure of Intelligence (2019)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Skill-acquisition efficiency and the ARC benchmark."
+
+[[sources]]
+id = "arxiv-1706.06551"
+shelf = "grounding"
+url = "https://arxiv.org/pdf/1706.06551"
+title = "Hermann et al., Grounded Language Learning in a Simulated 3D World (2017)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Language grounded in perception and action in a 3D world."
+
+[[sources]]
+id = "arxiv-2103.00020"
+shelf = "grounding"
+url = "https://arxiv.org/pdf/2103.00020"
+title = "Radford et al., CLIP: Learning Transferable Visual Models From Natural Language Supervision (2021)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Contrastive language-image alignment at scale."
+
+[[sources]]
+id = "arxiv-2203.12602"
+shelf = "objectives"
+url = "https://arxiv.org/pdf/2203.12602"
+title = "Tong et al., VideoMAE (2022)"
+license = "CC-BY-4.0"
+why = "Masked video modeling: the pixel-reconstruction baseline for self-supervised video."
+
+[[sources]]
+id = "arxiv-2202.03555"
+shelf = "objectives"
+url = "https://arxiv.org/pdf/2202.03555"
+title = "Baevski et al., data2vec (2022)"
+license = "CC-BY-SA-4.0"
+why = "One latent-prediction objective across speech, vision and language."
+
+[[sources]]
+id = "arxiv-2001.08361"
+shelf = "scaling"
+url = "https://arxiv.org/pdf/2001.08361"
+title = "Kaplan et al., Scaling Laws for Neural Language Models (2020)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Power laws in parameters, data and compute; C ~ 6ND."
+
+[[sources]]
+id = "arxiv-2203.15556"
+shelf = "scaling"
+url = "https://arxiv.org/pdf/2203.15556"
+title = "Hoffmann et al., Training Compute-Optimal Large Language Models (Chinchilla) (2022)"
+license = "arXiv non-exclusive distribution license 1.0"
+why = "Compute-optimal allocation of parameters and tokens."
+
+[modeling]
+# The notebook gate runs a small falsifiable experiment on wmbench's synthetic generators (NumPy, offline);
+# it never trains a large model. Real benchmark numbers come from cited hits and data cards.
+library_preference = ["numpy-scipy"]
+test_systems = ["wmbench violation-of-expectation trajectories (object permanence, continuity)",
+                "wmbench episodic-recall stream (key-value events at increasing delay)"]
+outputs = ["surprise statistic on possible versus impossible clips, with a shuffled-time null",
+           "recall accuracy against delay for window, recurrent-state and retrieval memories",
+           "training FLOPs of the proposed prototype as 6 x parameters x tokens, inputs cited"]
+pass_criterion = "Reproduces the ordering the cited sources report, and the null model does not."
+
+[lean]
+# Only pure_math claims go to Lean. Candidate: the compute-optimal allocation step behind WM-6.
+target = """For L(N, D) = E + A / N^alpha + B / D^beta with A, B, alpha, beta > 0 and the constraint 6 N D = C, the minimizer satisfies N_opt proportional to C^(beta / (alpha + beta)) and D_opt proportional to C^(alpha / (alpha + beta))."""
+fallback = """Check, on exact rationals, that a stated (N, D) pair satisfies 6 N D = C and the first-order condition alpha A / N^alpha = beta B / D^beta for the cited exponents rounded to rationals."""
+allowed_axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[engineering]
+artifact = "World-model build and training plan"
+inputs = ["architecture choice with cited comparisons", "memory design", "objective and curriculum", "compute budget"]
+outputs = ["component diagram with a citation per component", "staged training curriculum", "evaluation suite with thresholds",
+           "the smallest falsifiable experiment and its cost from cited prices"]
+pilot_needs = ["open video datasets with licenses that allow training", "GPU budget approved by Illya", "held-out probe sets"]
+must_state = "A design rests on published measurements of other models; it is not evidence that the proposed model will work until the experiment runs."
+
+[decision]
+continue_if = [
+  "the sub-question's test can be answered from cited hits",
+  "the notebook reproduces the cited ordering and the null does not",
+]
+stop_if = "the corpus has no measurement that bears on the sub-question (record the missing experiment and move to the next one)"
+next_epoch = "world-models-002: the smallest falsifiable experiment from WM-7's suite, sized against Illya's GPU budget."

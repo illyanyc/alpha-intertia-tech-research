@@ -68,6 +68,8 @@ uv run research-api      # serves on 127.0.0.1:8710
 |---|---|
 | `negative-energy` | `negative-energy` |
 | `quantum` | `quantum-compute` |
+| `energy-grid` | `energy-grid` (primary topic: grid stability) |
+| `world-models` | `world-models` (second topic: self-supervised world models with memory) |
 | (agent notes) | `agent-memory` |
 
 `POST /items` stores rows the ingest worker already embedded (ids like `{paper key}#{n}`;

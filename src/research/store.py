@@ -36,6 +36,7 @@ CORPUS_NAMESPACES: dict[str, str] = {
     "negative-energy": "negative-energy",
     "quantum": "quantum-compute",
     "energy-grid": "energy-grid",
+    "world-models": "world-models",
 }
 MEMORY_NAMESPACE = "agent-memory"
 

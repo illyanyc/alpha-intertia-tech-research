@@ -133,9 +133,15 @@ def openalex_abstract(inverted: dict[str, list[int]] | None) -> str:
     return " ".join(word for _, word in positions)
 
 
+def valid_text(text: str) -> str:
+    """Join UTF-16 surrogate pairs and replace lone surrogates; pypdf emits them for math alphanumerics, and the
+    embedder's JSON body cannot encode them."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def pdf_pages(data: bytes) -> list[Page]:
     reader = PdfReader(io.BytesIO(data))
-    return [Page(page=i + 1, text=(pg.extract_text() or "")) for i, pg in enumerate(reader.pages)]
+    return [Page(page=i + 1, text=valid_text(pg.extract_text() or "")) for i, pg in enumerate(reader.pages)]
 
 
 def is_pdf(resp: httpx.Response) -> bool:

@@ -163,7 +163,7 @@ async def test_get_and_warm(tp):
     assert "vector" not in rec.attributes
     assert await store.get("quantum", "missing#0") is None
     names = await store.warm()
-    assert set(names) == {"negative-energy", "quantum-compute", "energy-grid", "agent-memory"}
+    assert set(names) == {"negative-energy", "quantum-compute", "energy-grid", "world-models", "agent-memory"}
     assert tp.namespace("agent-memory").warmed == 1
 
 
