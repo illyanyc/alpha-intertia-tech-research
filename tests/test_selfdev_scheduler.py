@@ -449,3 +449,50 @@ async def test_no_ready_config_submits_nothing(tmp_path):
     svc.presets = presets
     await s.tick(T0)
     assert svc.submitted == []
+
+
+WM = {"name": "world-models-001", "corpus": "world-models", "phenomenon": "world model physics"}
+
+
+async def test_continuous_mode_starts_the_next_epoch_as_soon_as_the_queue_is_free(tmp_path):
+    s, svc, *_ = make(tmp_path, continuous=True)
+    assert await s.tick(T0) == "running" and len(svc.submitted) == 1
+    await s.tick(T0 + timedelta(minutes=20))  # minutes later, not 8 hours: continuous
+    assert len(svc.submitted) == 2
+    svc.st["queue"]["running"] = "e2"
+    await s.tick(T0 + timedelta(minutes=21))
+    assert len(svc.submitted) == 2  # never while one runs
+
+
+async def test_a_used_pace_pauses_until_the_next_day(tmp_path):
+    s, svc, *_ = make(tmp_path, continuous=True)
+    svc.st["pace"] = {"can_start": False, "reason": "today's pace is used", "next_start": "2026-12-11T00:00:00-05:00"}
+    await s.tick(T0)
+    assert svc.submitted == [] and "paused until 2026-12-11" in s.store.status()["notes"][0]
+    svc.st["pace"]["can_start"] = True
+    await s.tick(T0 + timedelta(minutes=1))
+    assert len(svc.submitted) == 1
+
+
+async def test_a_pack_ingest_or_core_crawl_gives_its_topic_the_next_epoch(tmp_path):
+    s, svc, *_ = make(tmp_path, continuous=True, rotation=["grid-stability-001", "grid-stability-001",
+                                                           "world-models-001"])
+    svc.presets = lambda: _presets([PRESET, WM])  # noqa: E731 - both topics configured
+    svc.st["packs"] = {"energy-grid": "2026-12-10T17:00:00"}
+    svc.st["core_crawl"] = {"world-models": {"complete": True}}
+    svc.st["queue"]["running"] = "busy"
+    await s.tick(T0)  # first tick: records the current events, fires none
+    assert s.state.priority == []
+    svc.st["core_crawl"] = {"world-models": {"complete": True}, "energy-grid": {"complete": False}}
+    svc.st["packs"] = {"energy-grid": "2026-12-10T17:50:00"}  # a new pack ingest
+    await s.tick(T0 + timedelta(minutes=1))
+    assert s.state.priority == ["energy-grid"]
+    svc.st["queue"]["running"] = None
+    slot = s.state.rotation_index
+    await s.tick(T0 + timedelta(minutes=2))
+    assert svc.submitted[-1].corpus == "energy-grid" and s.state.rotation_index == slot  # no rotation slot used
+    assert "event pack:energy-grid" in (s.store.digest(T0.date().isoformat()) or "")
+
+
+async def _presets(items):
+    return items

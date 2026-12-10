@@ -62,6 +62,9 @@ class AutonomyConfig(BaseModel):
     enabled: bool = True
     tick_seconds: int = Field(default=60, ge=5)
     research_every_hours: float = Field(default=8.0, gt=0)
+    # Continuous: the next epoch starts as soon as the queue is free; the dollar caps and the spend pace
+    # (/status "pace") are the only brakes. research_every_hours applies only when this is off.
+    continuous: bool = False
     dev_cycle_after_epoch: bool = True
     nightly_eval: bool = True
     nightly_eval_hour: int = Field(default=3, ge=0, le=23)
@@ -101,6 +104,9 @@ class SchedulerState(BaseModel):
     rotation_index: int = 0
     focus_index: dict[str, int] = Field(default_factory=dict)  # config name -> agenda sub-questions run so far
     requeued: list[str] = Field(default_factory=list)  # parked epochs already requeued
+    events_seen: dict[str, str] = Field(default_factory=dict)  # "core:<corpus>" / "pack:<corpus>" -> last value
+    events_seeded: bool = False  # the first tick records the current events without firing them
+    priority: list[str] = Field(default_factory=list)  # corpora whose topic takes the next epoch (events)
     dev_done: list[str] = Field(default_factory=list)
     open_prs: list[TrackedPR] = Field(default_factory=list)
     merged: list[MergedChange] = Field(default_factory=list)
@@ -243,7 +249,9 @@ class Scheduler:
     def eval_run_usd(self) -> float:
         """Worst case for one full eval run: every epoch at the eval epoch cap, bounded by the day cap."""
         c = self.eval_caps
-        return min(c.day_usd, c.epochs_per_day * c.epoch_usd) if c else 0.0
+        if c is None:
+            return 0.0
+        return min(c.day_usd, c.epochs_per_day * c.epoch_usd) if c.epochs_per_day is not None else c.day_usd
 
     def _eval_budget_left(self, now: datetime) -> float:
         c = self.eval_caps
@@ -505,19 +513,40 @@ class Scheduler:
 
     # -- 7. research epoch ---------------------------------------------------------------------------
 
+    def _collect_events(self, status: dict[str, Any], now: datetime) -> None:
+        """A topic's core crawl finishing, or its reference pack being (re)ingested, gives that topic the next
+        epoch. The first tick only records the current state, so a restart never fires old events."""
+        current = {f"core:{c}": "complete" for c, p in (status.get("core_crawl") or {}).items() if p.get("complete")}
+        current |= {f"pack:{c}": str(at) for c, at in (status.get("packs") or {}).items()}
+        if self.state.events_seeded:
+            for key, value in current.items():
+                if self.state.events_seen.get(key) != value:
+                    corpus = key.split(":", 1)[1]
+                    if corpus not in self.state.priority:
+                        self.state.priority.append(corpus)
+                    self._digest(f"event {key} ({value}): the {corpus} topic takes the next epoch", now)
+        self.state.events_seen = current
+        self.state.events_seeded = True
+
     async def _maybe_epoch(self, now: datetime, status: dict[str, Any], records: list[EpochRecord]) -> None:
-        if self.state.last_epoch_at and now - self.state.last_epoch_at < timedelta(
-                hours=self.config.research_every_hours):
+        self._collect_events(status, now)
+        if not self.config.continuous and not self.state.priority and self.state.last_epoch_at and \
+                now - self.state.last_epoch_at < timedelta(hours=self.config.research_every_hours):
             return
         queue = status.get("queue", {})
         if queue.get("running") or queue.get("queued") or queue.get("paused"):
             self._note("epoch due; the queue is busy or paused")
             return
-        if status.get("epochs_today", 0) >= status.get("caps", {}).get("epochs_per_day", 0):
+        per_day = status.get("caps", {}).get("epochs_per_day")
+        if per_day is not None and status.get("epochs_today", 0) >= per_day:
             self._note("epoch due; epochs-per-day cap reached")
             return
         if not self._has_room(status):
             self._note("epoch due; spend cap reached, caps unconfirmed, or no provider keys")
+            return
+        pace = status.get("pace") or {}
+        if pace and not pace.get("can_start", True):
+            self._note(f"epoch due; paused until {pace.get('next_start')}: {pace.get('reason')}")
             return
         if any(m.deployed_at is None for m in self._unverified()):
             self._note("epoch due; waiting for the updater to deploy the last merge")
@@ -538,7 +567,13 @@ class Scheduler:
             self._note("epoch due; no epoch config passes its start gate")
             return
         preset, skipped = ready[0], presets[slot]
-        if preset is not skipped:
+        event = None
+        while self.state.priority and event is None:
+            corpus = self.state.priority.pop(0)
+            event = next((p for p in ready if p.get("corpus") == corpus), None)
+        if event is not None:
+            preset = event  # an event's epoch does not use a rotation slot
+        elif preset is not skipped:
             self._note(f"{skipped['name']} not ready ({skipped.get('ready_reason') or 'start gate'}); "
                        f"{preset['name']} takes the slot")
         phenomena = preset.get("phenomena") or []
@@ -549,7 +584,8 @@ class Scheduler:
             phenomenon = parked.spec.phenomenon
         epoch_id = await self.service.submit(EpochSpec(corpus=preset["corpus"], phenomenon=phenomenon,
                                                        config_name=preset["name"]))
-        self.state.rotation_index += 1
+        if event is None:
+            self.state.rotation_index += 1
         self.state.last_epoch_at, self.state.last_submitted = now, epoch_id
         if parked is not None:
             self.state.requeued = [*self.state.requeued, parked.epoch_id][-200:]

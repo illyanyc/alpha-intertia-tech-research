@@ -37,7 +37,9 @@ from research.library import LibraryClient, StoreLibraryClient, library_router
 from research.login import CODE_TTL_S, SESSION_TTL_S, LoginBroker
 from research.models import AddItemsRequest, AddItemsResponse, Corpus, ItemRecord, SearchRequest, SearchResponse
 from research.models_client import ModelClient, Routing
+from research.pace import compute_pace, typical_epoch_usd
 from research.queue import EpochManager, QueueState
+from research.refdata import pack_for
 from research.runtime import Runtime, build_runtime
 from research.selfdev.control import AutonomyStore, Checkpoint, Control
 from research.spend import CONFIG_DIR, Caps, PriceTable, SpendError, SpendLedger, TruncationRow
@@ -139,6 +141,33 @@ def summarize(r: EpochRecord) -> EpochSummary:
         finished_at=r.finished_at.isoformat() if r.finished_at else None,
         cost_usd=round(sum(u.cost_usd for u in r.usage), 6), failed_checks=sum(1 for c in r.checks if not c.passed),
     )
+
+
+async def epoch_pace(rt: Runtime, spend: dict[str, float]) -> dict[str, Any]:
+    """Today's spend pace (research.pace) from the live caps, the ledger, and recent epochs' costs."""
+    records = await rt.sink.list_records(10)
+    typical = typical_epoch_usd([sum(u.cost_usd for u in r.usage) for r in records if r.finished_at],
+                                rt.ledger.caps.epoch_usd)
+    return compute_pace(datetime.now(UTC), month_cap=rt.ledger.caps.month_usd, day_cap=rt.ledger.caps.day_usd,
+                        month_spent=spend["month_usd"], today_spent=spend["day_usd"], typical=typical).model_dump(
+                            mode="json")
+
+
+def pack_ingests(rt: Runtime) -> dict[str, str]:
+    """Corpus -> latest ingested_at among its reference pack's sources (an event the scheduler reacts to)."""
+    registry = getattr(rt.store, "registry", None)
+    out: dict[str, str] = {}
+    if registry is None:
+        return out
+    for corpus in CORPUS_NAMESPACES:
+        pack = pack_for(corpus)
+        if pack is None:
+            continue
+        docs = [registry.get(corpus, src.key) for src in pack.sources()]
+        times = [doc.ingested_at for doc in docs if doc is not None and doc.ingested_at]
+        if times:
+            out[corpus] = max(times)
+    return out
 
 
 def truncation_summary(rows: list[TruncationRow]) -> dict[str, int]:
@@ -359,9 +388,11 @@ def create_app(
             },
             "caps": rt.ledger.caps.model_dump(),
             "prices_confirmed": rt.ledger.prices.confirmed,
-            "spend": await rt.ledger.totals(),
+            "spend": (spend := await rt.ledger.totals()),
             "epochs_today": await rt.ledger.epochs_today(),
-            "truncations_today": truncation_summary(await rt.ledger.truncations(day=datetime.now(UTC).date())),
+            "pace": await epoch_pace(rt, spend),
+            "packs": pack_ingests(rt),
+            "truncations_today": truncation_summary(await rt.ledger.truncations(day=rt.ledger.today())),
             "queue": {"paused": q.paused, "running": q.running, "running_target": q.running_target,
                       "queued": len(q.queued), "last_error": q.last_error},
             "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},

@@ -152,7 +152,7 @@ class Budget(BaseModel):
     epoch_usd_reserved: float
     epoch_usd_spent: float
     epochs_today: int
-    epochs_per_day_cap: int
+    epochs_per_day_cap: int | None = None
 
 
 class EvidencePack(BaseModel):

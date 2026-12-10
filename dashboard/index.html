@@ -284,7 +284,7 @@
         <div><label for="cap-epoch">Epoch $</label><input id="cap-epoch" type="number" min="0" step="0.5"></div>
         <div><label for="cap-day">Day $</label><input id="cap-day" type="number" min="0" step="1"></div>
         <div><label for="cap-month">Month $</label><input id="cap-month" type="number" min="0" step="5"></div>
-        <div><label for="cap-epd">Epochs / day</label><input id="cap-epd" type="number" min="0" step="1"></div>
+        <div><label for="cap-epd">Epochs / day</label><input id="cap-epd" type="number" min="0" step="1" placeholder="no limit"></div>
       </div>
       <div class="row end" style="margin-top:14px"><button class="secondary" id="caps-save" style="flex:0 0 auto">Apply</button></div>
     </section>
@@ -424,11 +424,15 @@ function renderStatus(s) {
   put($("spend"),
     bar("Today", s.spend.day_usd, s.caps.day_usd),
     bar("This month", s.spend.month_usd, s.caps.month_usd),
-    h("div", { class: "small muted" }, `Epoch cap ${money(s.caps.epoch_usd)} · ${s.epochs_today} of ${s.caps.epochs_per_day} epochs today`),
+    h("div", { class: "small muted" }, `Epoch cap ${money(s.caps.epoch_usd)} · ${s.epochs_today} epoch(s) today` +
+      (s.caps.epochs_per_day != null ? ` of ${s.caps.epochs_per_day}` : " (no count limit)")),
+    s.pace ? h("div", { class: "small muted" }, `Pace: ${money(s.pace.allowance_today_usd)} today ` +
+      `(${money(s.pace.month_cap_usd - s.pace.month_spent_usd + s.pace.today_spent_usd)} left in the month over ` +
+      `${s.pace.days_left} day(s)) · about ${s.pace.epochs_per_day.toFixed(1)} epochs/day at ${money(s.pace.typical_epoch_usd)} each`) : null,
     q.last_error ? h("div", { class: "small err", style: "margin-top:6px" }, q.last_error) : null,
   );
   for (const [id, key] of [["cap-epoch", "epoch_usd"], ["cap-day", "day_usd"], ["cap-month", "month_usd"], ["cap-epd", "epochs_per_day"]]) {
-    if (document.activeElement !== $(id)) $(id).value = s.caps[key];
+    if (document.activeElement !== $(id)) $(id).value = s.caps[key] ?? "";
   }
   for (const sel of [$("corpus"), $("s-corpus")]) {
     if (!sel.options.length) for (const c of Object.keys(s.corpora)) sel.append(h("option", { value: c }, `${c} (${s.corpora[c]})`));
@@ -467,8 +471,11 @@ function renderOverview() {
   put($("kpis"),
     kpi("Spend today", money(s.spend.day_usd), `of ${money(s.caps.day_usd)} day cap`, { pct: pctOf(s.spend.day_usd, s.caps.day_usd), href: "#spend" }),
     kpi("This month", money(s.spend.month_usd), `of ${money(s.caps.month_usd)} month cap`, { pct: pctOf(s.spend.month_usd, s.caps.month_usd), href: "#spend" }),
-    kpi("Epochs today", h("span", {}, String(s.epochs_today), h("small", {}, ` / ${s.caps.epochs_per_day}`)),
-      `epoch cap ${money(s.caps.epoch_usd)}`, { href: "#epochs" }),
+    s.pace ? kpi("Pace", h("span", {}, s.pace.epochs_per_day.toFixed(1), h("small", {}, " epochs/day")),
+      s.pace.can_start ? (q.running || q.queued ? "next starts when this one finishes" : "next starts now")
+        : `paused until ${new Date(s.pace.next_start).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`,
+      { tone: s.pace.can_start ? "ok" : "warn", href: "#spend" })
+      : kpi("Epochs today", String(s.epochs_today), `epoch cap ${money(s.caps.epoch_usd)}`, { href: "#epochs" }),
     kpi("Queue", q.running ? "Running" : (q.paused ? "Paused" : "Idle"),
       q.running ? short(q.running, 30) + (q.running_target ? " on " + q.running_target : "") : `${q.queued} queued`,
       { tone: q.running ? "ok" : (q.paused ? "warn" : ""), href: "#epochs" }),
@@ -942,7 +949,7 @@ function wire() {
   };
   $("caps-save").onclick = async () => {
     const body = { epoch_usd: +$("cap-epoch").value, day_usd: +$("cap-day").value, month_usd: +$("cap-month").value,
-                   epochs_per_day: Math.floor(+$("cap-epd").value) };
+                   ...($("cap-epd").value !== "" ? { epochs_per_day: Math.floor(+$("cap-epd").value) } : {}) };
     try { await api("/caps", { method: "POST", body: JSON.stringify(body) }); toast("Caps applied"); refreshStatus(); }
     catch (e) { toast("Refused: " + e.message, true); }
   };
