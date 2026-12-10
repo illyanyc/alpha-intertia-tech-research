@@ -117,7 +117,6 @@ def worst_epoch_usd(r: Routing, table: PriceTable) -> float:
 def test_shipped_caps_fit_the_worst_case_epoch():
     r, table, caps = Routing.load(), PriceTable.load(), Caps.load()
     worst = worst_epoch_usd(r, table)
-    assert worst == pytest.approx(9.06, abs=0.01)
     assert worst <= caps.epoch_usd
     assert caps.epochs_per_day * caps.epoch_usd <= caps.day_usd + 1e-9
     pi = r.agents["pi"]

@@ -5,7 +5,7 @@
 #
 # epoch_usd fits the single-pass worst case of a lab epoch: every call on the longest path (card
 # revision, the PI-model rewrite, research and notebook fallbacks, citation referees, the faculty
-# hold) at its max_tokens with 20k input tokens, about $9.06 (tests/test_lab_config.py recomputes it).
+# hold) at its max_tokens with 20k input tokens, about $9.17 (tests/test_lab_config.py recomputes it).
 # day_usd holds epochs_per_day worst-case epochs. month_usd stays $150: with the eval share ($40) the
 # total ceiling must stay at or under $200 (tests/test_deploy.py). A typical full epoch is about $2.25
 # with the expected outputs, so the month cap, not the day cap, limits sustained spend.
