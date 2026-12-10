@@ -21,6 +21,7 @@ write_files:
     permissions: "0440"
     content: |
       research ALL=(root) NOPASSWD: /usr/bin/systemctl restart research-api, /usr/bin/systemctl restart research-reviewer, /usr/bin/systemctl restart research-scheduler, /usr/bin/systemctl restart research-bulk
+      research ALL=(root) NOPASSWD: /usr/local/sbin/research-install-units ""
   - path: /etc/research/README
     content: |
       service.env  : root:root 0600. TURBOPUFFER_API_KEY, provider keys, RESEARCH_API_TOKEN, RESEARCH_REVIEWER_TOKEN,
@@ -36,9 +37,10 @@ runcmd:
   - sudo -u research -H bash -lc 'mkdir -p /srv/research/app/state /srv/research/app/reviews /srv/research/hf-cache'
   - sudo -u research -H bash -lc '~/.local/bin/uv venv -p 3.12 /srv/research/embed-venv && ~/.local/bin/uv pip install -p /srv/research/embed-venv/bin/python -r /srv/research/app/embedder/requirements.txt'
   - chgrp -R research /srv/research/app && chmod -R g+rX /srv/research/app && chmod g+w /srv/research/app/reviews
-  - cp /srv/research/app/deploy/digitalocean/systemd/research-*.service /srv/research/app/deploy/digitalocean/systemd/research-*.timer /etc/systemd/system/
-  - rm -f /etc/systemd/system/research-sandbox-worker.service
-  - systemctl daemon-reload
+  # Units are installed (and later updated by deploy/update.sh) only through this root-owned helper.
+  - install -m 755 -o root -g root /srv/research/app/deploy/digitalocean/install-units.sh /usr/local/sbin/research-install-units
+  - install -m 644 -o root -g root /srv/research/app/deploy/digitalocean/50-research-eval.rules /etc/polkit-1/rules.d/50-research-eval.rules
+  - /usr/local/sbin/research-install-units
   # The embedder unit is installed but not enabled: service.env points EMBEDDER_URL at Modal.
   - systemctl enable research-update.timer
   - curl -fsSL https://tailscale.com/install.sh | sh

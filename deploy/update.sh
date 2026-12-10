@@ -40,6 +40,15 @@ for m in list(sys.modules.values()):
   grep -qxF -f <(echo "$modules") <<<"$changed"
 }
 
+# Unit files change with the code (an Environment= line, a new unit). The root-owned helper installs the
+# committed ones that changed and reloads systemd; it prints their names. Hosts without it (the home
+# machine) skip this.
+INSTALL_UNITS=/usr/local/sbin/research-install-units
+install_units() {
+  [ "$(uname -s)" = Linux ] && [ -x "$INSTALL_UNITS" ] || return 0
+  sudo -n "$INSTALL_UNITS" || log "unit install failed; services keep their old unit files"
+}
+
 restart_services() {
   local bulk="${1:-1}"
   case "$(uname -s)" in
@@ -78,7 +87,13 @@ fi
 log "updating $current -> $target"
 git merge --ff-only --quiet "$target"
 if "$UV" sync --locked --quiet && "$UV" run --quiet pytest -q -x >"$LOG_DIR/update-tests.log" 2>&1; then
-  if bulk_affected "$current" "$target"; then restart_services 1; else restart_services 0; fi
+  units=$(install_units)
+  [ -n "$units" ] && log "installed units: $(echo $units)"
+  if bulk_affected "$current" "$target" || grep -qx research-bulk.service <<<"$units"; then
+    restart_services 1
+  else
+    restart_services 0
+  fi
   log "now at $target"
 else
   log "tests failed on $target; rolling back to $current (see update-tests.log)"

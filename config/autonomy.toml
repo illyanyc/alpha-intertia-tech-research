@@ -29,12 +29,9 @@ max_consecutive_rollbacks = 3   # then a human checkpoint stops dev cycles and m
 nightly_eval = true
 nightly_eval_hour = 3
 nightly_eval_min_days = 7
-nightly_eval_cmd = [
-  "/bin/bash", "deploy/run-with-env.sh", "~/.config/research/service.env", "--",
-  "/usr/bin/env", "RESEARCH_STATE_DIR=state/eval-nightly", ".venv/bin/research-evals",
-  "--cases", "evals/cases.json", "--heldout", "evals/heldout.json",
-  "--caps", "config/eval-caps.toml", "--out", "{out}",
-]
+# deploy/run-evals.sh: eval caps and state/eval-nightly on every host. On the agent droplet it starts the
+# research-eval@<date> unit, which holds the provider keys the scheduler never sees.
+nightly_eval_cmd = ["/bin/bash", "deploy/run-evals.sh", "{out}"]
 
 # Graph job (research-graph's nightly): incremental concept extraction, rebuild, and Parquet backup once a
 # night, plus a free rebuild whenever the crawl adds papers. The scheduler only triggers it; the API runs it

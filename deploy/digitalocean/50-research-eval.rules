@@ -1,0 +1,10 @@
+// Installed at /etc/polkit-1/rules.d/50-research-eval.rules on the agent droplet.
+// The scheduler runs as `research` with NoNewPrivileges (no sudo) and no provider keys; it may start
+// exactly one kind of unit: a scheduled eval run named by date. Nothing else.
+polkit.addRule(function (action, subject) {
+  if (action.id === "org.freedesktop.systemd1.manage-units" && subject.user === "research" &&
+      action.lookup("verb") === "start" &&
+      /^research-eval@[0-9]{4}-[0-9]{2}-[0-9]{2}\.service$/.test(action.lookup("unit") || "")) {
+    return polkit.Result.YES;
+  }
+});
