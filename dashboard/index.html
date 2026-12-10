@@ -486,6 +486,9 @@ function renderOverview() {
   if (au && au.scheduler && au.scheduler.last_error) attn.push(h("div", { class: "list-item small err" }, "Scheduler: " + short(au.scheduler.last_error, 200)));
   if (blocking) attn.push(h("div", { class: "list-item small" }, h("span", { class: "chip bad" }, `${blocking} blocking`), " flagged citation(s) ",
     h("a", { href: "#citations" }, "Review")));
+  const tr = s.truncations_today;
+  if (tr && tr.unrecovered) attn.push(h("div", { class: "list-item small" }, h("span", { class: "chip warn" }, "output limit"),
+    ` ${tr.unrecovered} model repl${tr.unrecovered === 1 ? "y was" : "ies were"} cut off today and not recovered (${tr.recovered} recovered); see the epoch's Output limits.`));
   if (!(s.caps.confirmed && s.prices_confirmed)) attn.push(h("div", { class: "list-item small err" }, "Caps or prices are not confirmed; new epochs are refused."));
   if (s.sandbox === "unconfigured") attn.push(h("div", { class: "list-item small err" }, "The sandbox is not configured."));
   put($("ov-attention"), attn.length ? attn : h("div", { class: "empty" }, "Nothing needs you right now."));
@@ -604,11 +607,28 @@ function list(items, empty = "none") {
   return items && items.length ? h("ul", { class: "small" }, items.map((x) => h("li", {}, x))) : h("div", { class: "empty small" }, empty);
 }
 
+// Calls that hit their output limit, oldest first, with what the client did: an escalated retry, or why not.
+function outputLimits(rows) {
+  if (!rows || !rows.length) return null;
+  const items = rows.slice().reverse().map((t) => {
+    const label = t.truncated ? (t.truncated === "reasoning_only" ? "reasoning only" : "cut off") : "recovered";
+    const tone = t.truncated ? (t.escalated ? "bad" : "warn") : "ok";
+    return h("div", { class: "list-item small" },
+      h("span", { class: "chip " + tone }, label),
+      ` ${t.role || "?"} on ${t.model}: ${t.output_tokens} of ${t.max_tokens} tokens` +
+      (t.reasoning_tokens ? ` (${t.reasoning_tokens} reasoning)` : "") + (t.escalated ? " · escalated retry" : "") +
+      ` · $${Number(t.usd).toFixed(4)}`);
+  });
+  return h("details", { open: true }, h("summary", {}, `Output limits (${rows.filter((t) => t.truncated).length} hit)`), items);
+}
+
 async function openEpoch(id) {
   selected = id;
   history.replaceState(null, "", "#epoch=" + encodeURIComponent(id));
   Shell.route();
-  const [r, trace] = await Promise.all([api(`/epochs/${encodeURIComponent(id)}`), api(`/epochs/${encodeURIComponent(id)}/trace`).catch(() => [])]);
+  const [r, trace, cuts] = await Promise.all([api(`/epochs/${encodeURIComponent(id)}`),
+    api(`/epochs/${encodeURIComponent(id)}/trace`).catch(() => []),
+    api(`/epochs/${encodeURIComponent(id)}/truncations`).catch(() => [])]);
   const card = r.card, path = r.path, model = r.model, pack = r.pack;
   $("detail-wrap").classList.remove("hidden");
   put($("detail"),
@@ -620,6 +640,7 @@ async function openEpoch(id) {
       h("span", { class: "chip" }, r.spec.corpus)),
     h("p", {}, r.spec.phenomenon),
     r.error ? h("pre", { style: "border-color:var(--bad)" }, r.error) : null,
+    outputLimits(cuts),
     h("h4", {}, "Checks (computed by the runner)"),
     h("div", { class: "chips" },
       (r.checks || []).map((c) => h("span", { class: "chip " + (c.passed ? "ok" : "bad"), title: c.detail },

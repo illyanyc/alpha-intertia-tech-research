@@ -179,6 +179,20 @@ json_repair = 2
 lean_attempts = 2
 notebook_attempts = 2
 research_queries = 3
+# A reply cut off at its output limit (or with only reasoning) is retried this many times with a raised
+# limit: what it used plus a full answer budget, at least double, within the caps and output_limits.
+truncation = 1
+
+# Per-call output limits as each provider reports them (Anthropic Models API max_tokens; Modal
+# /v1/models max_output_length), checked 2026-12-10. A truncation retry never asks for more.
+[output_limits]
+"claude-fable-5-2" = 128000
+"claude-opus-5-5" = 128000
+"claude-sonnet-5-5" = 128000
+"claude-haiku-5-5" = 64000
+"moonshotai/Kimi-K3.1-Pro" = 1048576
+"deepseek-ai/DeepSeek-V4.1-Flash-1017" = 1048576
+"zai-org/GLM-5.3" = 1048576
 
 # ---------------------------------------------------------------- lab
 [lab]

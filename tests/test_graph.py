@@ -513,7 +513,8 @@ async def test_graph_api_and_page(tmp_path):
 
 
 async def test_unbuilt_graph_can_be_built_from_the_page(tmp_path):
-    """A host whose scheduler never ran the graph job has no build; the page offers a free build instead of blank panels."""
+    """A host whose scheduler never ran the graph job has no build; the page offers a free build instead of
+    blank panels."""
     settings = Settings(api_token=SecretStr(TOKEN), state_dir=tmp_path, repo_dir=tmp_path)
     job_store(tmp_path)
     store, _ = await seeded_store()
@@ -526,7 +527,7 @@ async def test_unbuilt_graph_can_be_built_from_the_page(tmp_path):
             job = c.get("/graph/jobs", headers=H).json()
             if job["status"] != "running":
                 break
-            time.sleep(0.05)
+            time.sleep(0.05)  # noqa: ASYNC251 - polls the sync TestClient
         assert job["status"] == "done" and job["concepts"] is None, job
         st = c.get("/graph/status", headers=H).json()
         assert st["built"] and st["info"]["in_corpus"] == "13"

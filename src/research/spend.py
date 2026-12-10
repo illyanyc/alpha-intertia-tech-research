@@ -124,6 +124,23 @@ class Reservation:
     input_tokens: int = 0
 
 
+class TruncationRow(BaseModel):
+    """A settled call that hit its output limit (``truncated``) or a retry sent with a raised one
+    (``escalated``). An escalated row with ``truncated`` empty is a recovery."""
+
+    epoch_id: str
+    role: str | None
+    model: str
+    at: str
+    max_tokens: int
+    output_tokens: int
+    reasoning_tokens: int
+    stop_reason: str | None
+    truncated: str | None
+    escalated: bool
+    usd: float
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS ledger (
     id TEXT PRIMARY KEY, epoch_id TEXT NOT NULL, model TEXT NOT NULL,
@@ -137,6 +154,10 @@ _MIGRATIONS = {
     "worst_usd": "ALTER TABLE ledger ADD COLUMN worst_usd REAL",
     "max_tokens": "ALTER TABLE ledger ADD COLUMN max_tokens INTEGER",
     "role": "ALTER TABLE ledger ADD COLUMN role TEXT",
+    "stop_reason": "ALTER TABLE ledger ADD COLUMN stop_reason TEXT",
+    "truncated": "ALTER TABLE ledger ADD COLUMN truncated TEXT",
+    "reasoning_tokens": "ALTER TABLE ledger ADD COLUMN reasoning_tokens INTEGER",
+    "escalated": "ALTER TABLE ledger ADD COLUMN escalated INTEGER",
 }
 # While reserved, a row counts at its worst case; rows from before the migration count at usd.
 _WORST = "CASE WHEN state = 'reserved' THEN MAX(usd, COALESCE(worst_usd, usd)) ELSE usd END"
@@ -281,15 +302,33 @@ class SpendLedger:
             await self.db.commit()
             return res
 
-    async def settle(self, res: Reservation, input_tokens: int, output_tokens: int) -> float:
+    async def settle(self, res: Reservation, input_tokens: int, output_tokens: int, *,
+                     stop_reason: str | None = None, truncated: str | None = None, reasoning_tokens: int = 0,
+                     escalated: bool = False) -> float:
+        """Settle to the actual cost. ``truncated`` names how the reply fell short of its limit, if it did;
+        ``escalated`` marks a retry sent with a raised limit after such a reply."""
         usd = self.prices.cost(res.model, input_tokens, output_tokens)
         async with self._lock:
             await self.db.execute(
-                "UPDATE ledger SET usd = ?, state = 'settled', input_tokens = ?, output_tokens = ? WHERE id = ?",
-                (usd, input_tokens, output_tokens, res.id),
+                "UPDATE ledger SET usd = ?, state = 'settled', input_tokens = ?, output_tokens = ?, stop_reason = ?, "
+                "truncated = ?, reasoning_tokens = ?, escalated = ? WHERE id = ?",
+                (usd, input_tokens, output_tokens, stop_reason, truncated, reasoning_tokens, int(escalated), res.id),
             )
             await self.db.commit()
         return usd
+
+    async def truncations(self, epoch_id: str | None = None, *, day: date | None = None,
+                          limit: int = 200) -> list[TruncationRow]:
+        """Calls that hit their output limit or were retried with a raised one, newest first."""
+        day_s = day.isoformat() if day else None
+        cur = await self.db.execute(
+            "SELECT epoch_id, role, model, created_at, max_tokens, output_tokens, COALESCE(reasoning_tokens, 0), "
+            "stop_reason, truncated, COALESCE(escalated, 0), usd FROM ledger "
+            "WHERE (truncated IS NOT NULL OR escalated = 1) AND (? IS NULL OR epoch_id = ?) AND (? IS NULL OR day = ?) "
+            "ORDER BY created_at DESC LIMIT ?", (epoch_id, epoch_id, day_s, day_s, limit))
+        return [TruncationRow(epoch_id=r[0], role=r[1], model=r[2], at=r[3], max_tokens=r[4] or 0,
+                              output_tokens=r[5] or 0, reasoning_tokens=r[6], stop_reason=r[7], truncated=r[8],
+                              escalated=bool(r[9]), usd=r[10]) for r in await cur.fetchall()]
 
     async def hold(self, epoch_id: str, label: str, usd: float, *, epoch_cap: float | None = None) -> Reservation:
         """Reserve a fixed amount with no model call behind it. Refused if it would pass a cap."""
