@@ -16,9 +16,13 @@
 # today divided by the days left (today included; America/New_York days), capped by day_usd, so underspend
 # carries forward. When today's allowance has no room for a typical epoch, new epochs wait for the next day.
 # Raising month_usd or day_usd here is the whole change.
+#
+# 2026-12-10: Illya set $3,000 a month for research epochs, about $100 per ET day with carry-over. day_usd is
+# $300 (three days of pace) so carried-over budget can be spent while one day can never take a tenth of the month.
+# epoch_usd stays $9.50. Evals (config/eval-caps.toml) and the crawl keep their own, separate caps.
 
 confirmed = true
 
 epoch_usd = 9.50
-day_usd = 28.50
-month_usd = 150.00
+day_usd = 300.00
+month_usd = 3000.00
