@@ -494,6 +494,8 @@ async function boot() {
   }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
   Shell.route();
+  await Shell.loadTopics();
+  $("f-corpus").value = $("w-corpus").value = Shell.topic();
   timers.forEach(clearInterval);
   refreshStats(); refreshJobs(); resetDocs(); loadWanted(false);
   const m = /^#doc=([^/]+)\/(.+)$/.exec(location.hash);
@@ -502,6 +504,7 @@ async function boot() {
 }
 
 wire();
+Shell.onTopic((topic) => { $("f-corpus").value = $("w-corpus").value = topic; resetDocs(); loadWanted(false); });
 boot();
 </script>
 </body>

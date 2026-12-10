@@ -5,6 +5,8 @@
 name = "grid-stability-001"
 corpus = "energy-grid"
 title = "Stability certificates for flexible AI data-center loads"
+topic = "Grid stability"
+primary_topic = true
 
 # The phenomenon text the epoch runs on, verbatim from the research question.
 phenomenon = """For a power network linearized around an operating point, with an AI training load at one bus acting as a band-limited periodic forcing input, what is a checkable upper bound on the resulting oscillation amplitude at every bus? And what is the smallest smoothing (band-stop on the load profile, or a battery buffer of size X MW / Y MWh) that keeps that bound below a stated limit?"""

@@ -54,6 +54,7 @@ class Work(BaseModel):
     cited_by: int = 0
     hop: int | None = None
     in_corpus: bool = False
+    corpus: str | None = None  # the ingest job's corpus (research topic)
     topic: str | None = None
     field: str | None = None
     refs: list[str] = Field(default_factory=list)
@@ -100,7 +101,7 @@ def _authorships(meta: dict[str, Any]) -> list[Authorship]:
     return out
 
 
-def work_from_meta(meta: dict[str, Any], *, hop: int | None, state: str) -> Work | None:
+def work_from_meta(meta: dict[str, Any], *, hop: int | None, state: str, corpus: str | None = None) -> Work | None:
     work_id = short_id(meta.get("openalex_id") or meta.get("id"))
     if not work_id:
         return None
@@ -108,7 +109,7 @@ def work_from_meta(meta: dict[str, Any], *, hop: int | None, state: str) -> Work
         work_id=work_id,
         doc_id=f"openalex:{work_id}" if state in INDEXED_STATES else None,
         doi=meta.get("doi"), title=meta.get("title") or "", year=meta.get("year"), venue=meta.get("venue"),
-        cited_by=int(meta.get("cited_by") or 0), hop=hop, in_corpus=state in CORPUS_STATES,
+        cited_by=int(meta.get("cited_by") or 0), hop=hop, in_corpus=state in CORPUS_STATES, corpus=corpus,
         topic=meta.get("topic"), field=meta.get("field"),
         refs=[r for r in (short_id(x) for x in meta.get("refs") or []) if r],
         abstract=meta.get("abstract") or "", authorships=_authorships(meta),
@@ -126,10 +127,13 @@ class JobStoreSource:
         con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         con.row_factory = sqlite3.Row
         try:
-            sql = "SELECT openalex_id, hop, state, meta FROM papers"
+            has_jobs = con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").fetchone()
+            sql = ("SELECT p.openalex_id, p.hop, p.state, p.meta, j.corpus FROM papers p "
+                   "LEFT JOIN jobs j ON j.job_id = p.job_id" if has_jobs else
+                   "SELECT openalex_id, hop, state, meta, NULL AS corpus FROM papers p")
             args: list[str] = []
             if self.job_ids:
-                sql += f" WHERE job_id IN ({', '.join('?' for _ in self.job_ids)})"
+                sql += f" WHERE p.job_id IN ({', '.join('?' for _ in self.job_ids)})"
                 args = list(self.job_ids)
             yield from con.execute(sql, args)
         finally:
@@ -155,7 +159,7 @@ class JobStoreSource:
         for row in self._rows():
             if not row["meta"]:
                 continue
-            work = work_from_meta(json.loads(row["meta"]), hop=row["hop"], state=row["state"])
+            work = work_from_meta(json.loads(row["meta"]), hop=row["hop"], state=row["state"], corpus=row["corpus"])
             if work is None:
                 continue
             rank = (_STATE_RANK.get(row["state"], 99), row["hop"] if row["hop"] is not None else 99)

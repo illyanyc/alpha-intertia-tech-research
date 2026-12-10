@@ -1,5 +1,6 @@
 // Shared shell for every dashboard page: theme, the left sidebar, and hash-routed sections.
 // Served at /ui/shell.js and loaded in <head>. Builds DOM with createElement only (no HTML strings).
+// The sidebar's topic switch filters epochs, rooms, the graph and the Library by research topic (corpus).
 // The theme choice lives in this tab's session storage, like the sign-in token.
 "use strict";
 (() => {
@@ -13,6 +14,13 @@
   }
   const storedTheme = () => sessionStorage.getItem(THEME_KEY) || "auto";
   applyTheme(storedTheme());
+
+  // Research topic filter (a corpus id, "" = all topics), shared by every page in this tab. Pages read
+  // Shell.topic() when they query and re-query on Shell.onTopic.
+  const TOPIC_KEY = "research-topic";
+  const storedTopic = () => sessionStorage.getItem(TOPIC_KEY) || "";
+  const topicListeners = [];
+  let topicList = [];
 
   const ICONS = {
     overview: [["rect", { x: 3, y: 3, width: 7, height: 9, rx: 1.5 }], ["rect", { x: 14, y: 3, width: 7, height: 5, rx: 1.5 }],
@@ -116,6 +124,33 @@
   }
   const themeListeners = [];
 
+  function topicSelect() {
+    const sel = el("select", { id: "topic-switch", "aria-label": "Research topic", title: "Filter by research topic",
+                               onchange: (ev) => setTopic(ev.target.value) },
+      el("option", { value: "" }, "All topics"),
+      topicList.map((t) => el("option", { value: t.corpus }, t.label + (t.primary ? " (primary)" : ""))));
+    sel.value = topicList.some((t) => t.corpus === storedTopic()) ? storedTopic() : "";
+    return el("div", { class: "topic-switch" }, el("label", { for: "topic-switch", class: "nav-label" }, "Topic"), sel);
+  }
+  function setTopic(corpus) {
+    sessionStorage.setItem(TOPIC_KEY, corpus || "");
+    const sel = document.getElementById("topic-switch");
+    if (sel && sel.value !== (corpus || "")) sel.value = corpus || "";
+    for (const fn of topicListeners) fn(corpus || "");
+  }
+  // The topics come from /status (one per corpus with an epoch config); call after sign-in.
+  async function loadTopics() {
+    const token = sessionStorage.getItem("research-token");
+    if (!token) return topicList;
+    try {
+      const res = await fetch("/status", { headers: { Authorization: "Bearer " + token } });
+      if (res.ok) topicList = (await res.json()).topics || [];
+    } catch (e) { return topicList; }
+    const old = document.querySelector(".topic-switch");
+    if (old) old.replaceWith(topicSelect());
+    return topicList;
+  }
+
   function render() {
     const host = document.getElementById("sidebar");
     if (!host) return;
@@ -132,6 +167,7 @@
     host.replaceChildren(
       el("div", { class: "brand" }, el("div", { class: "brand-mark", "aria-hidden": "true" }, "α"),
         el("div", {}, el("div", { class: "brand-name" }, "Alpha Inertia"), el("div", { class: "brand-sub" }, "Research lab"))),
+      topicSelect(),
       el("nav", { "aria-label": "Sections" }, groups),
       el("div", { class: "sidebar-foot" },
         el("button", { class: "ghost small", id: "theme-toggle", type: "button", title: themeLabel(storedTheme()),
@@ -158,6 +194,10 @@
     current: () => current,
     onShow: (fn) => listeners.push(fn),
     onTheme: (fn) => themeListeners.push(fn),
+    topic: () => (topicList.length && !topicList.some((t) => t.corpus === storedTopic()) ? "" : storedTopic()),
+    topics: () => topicList.slice(),
+    setTopic, loadTopics,
+    onTopic: (fn) => topicListeners.push(fn),
     go: (name) => { if (location.hash === "#" + name) route(); else location.hash = name; },
   };
 })();

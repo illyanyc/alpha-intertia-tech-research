@@ -70,8 +70,8 @@ def graph_router(auth: Sequence[Any]) -> APIRouter:
 
     @router.get("/search")
     def search(svc: Svc, q: Annotated[str, Query(min_length=1, max_length=300)],
-               limit: Annotated[int, Query(ge=1, le=50)] = 20) -> Listing[ViewNode]:
-        return Listing(items=guarded(svc.search_nodes, q, limit))
+               limit: Annotated[int, Query(ge=1, le=50)] = 20, corpus: str | None = None) -> Listing[ViewNode]:
+        return Listing(items=guarded(svc.search_nodes, q, limit, corpus))
 
     @router.get("/neighbourhood")
     def neighbourhood(svc: Svc, node: Annotated[str, Query(min_length=1, max_length=200)],
@@ -84,8 +84,9 @@ def graph_router(auth: Sequence[Any]) -> APIRouter:
         return Listing(items=guarded(svc.neighbors, work_id, kind, limit))
 
     @router.get("/clusters")
-    def clusters(svc: Svc, limit: Annotated[int, Query(ge=1, le=500)] = 50) -> Listing[ClusterView]:
-        return Listing(items=guarded(svc.clusters, limit))
+    def clusters(svc: Svc, limit: Annotated[int, Query(ge=1, le=500)] = 50,
+                 corpus: str | None = None) -> Listing[ClusterView]:
+        return Listing(items=guarded(svc.clusters, limit, corpus))
 
     @router.get("/bridges")
     def bridges(svc: Svc, a: Annotated[str, Query(min_length=1, max_length=200)],

@@ -32,7 +32,8 @@ CREATE TABLE papers (
     doc_id VARCHAR,                -- registry / Turbopuffer source key, NULL when not indexed
     doi VARCHAR, title VARCHAR, year INTEGER, venue VARCHAR, cited_by INTEGER,
     hop INTEGER, in_corpus BOOLEAN NOT NULL, topic VARCHAR, field VARCHAR,
-    cluster_id INTEGER, pagerank DOUBLE
+    cluster_id INTEGER, pagerank DOUBLE,
+    corpus VARCHAR                 -- research topic (the ingest job's corpus); NULL for stubs
 );
 CREATE TABLE authors (author_id VARCHAR PRIMARY KEY, name VARCHAR, orcid VARCHAR);
 CREATE TABLE institutions (inst_id VARCHAR PRIMARY KEY, name VARCHAR, ror VARCHAR, country VARCHAR);
@@ -41,7 +42,8 @@ CREATE TABLE concepts (
     aliases VARCHAR[], n_works INTEGER, first_year INTEGER
 );
 CREATE TABLE clusters (
-    cluster_id INTEGER PRIMARY KEY, size INTEGER, label VARCHAR, top_concepts VARCHAR[], top_topic VARCHAR
+    cluster_id INTEGER PRIMARY KEY, size INTEGER, label VARCHAR, top_concepts VARCHAR[], top_topic VARCHAR,
+    corpus VARCHAR                 -- the corpus most of the cluster's papers belong to
 );
 CREATE TABLE cites (src VARCHAR NOT NULL, dst VARCHAR NOT NULL);
 CREATE TABLE authored_by (work_id VARCHAR NOT NULL, author_id VARCHAR NOT NULL, position INTEGER);

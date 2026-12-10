@@ -221,7 +221,7 @@ class RoomRunner:
             participants=[p.name for p in spec.participants], epoch_id=spec.epoch_id, status="running",
             budget_usd=self.room_budget(spec), origin=spec.origin,
             policy=spec.model_dump(mode="json", include={"policy", "moderator_role", "max_turns", "stop_on_consensus",
-                                                         "participants", "evidence_ids"}),
+                                                         "participants", "evidence_ids", "corpus"}),
         ))
         origin = spec.origin
         if origin is not None and origin.source != "manual":
