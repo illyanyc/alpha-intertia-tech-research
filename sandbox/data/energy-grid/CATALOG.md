@@ -7,6 +7,8 @@ Benchmark grid models and load data for this corpus. Each has a data card in the
 - AI load profiles: `gb.training_profile(duration_s, dt_s, p_nominal_mw, seed=...)` (Ko and Zhu TPWRS 2026 training-workload model; card gridbench-ai-load-models), `gb.trapezoid_harmonics(...)`, `gb.spectrum(...)`, `gb.load_models()`.
 - Limits: `gb.default_limit()` is the declared default L = 0.036 Hz peak bus-frequency deviation; `gb.limits()["alternates"]` holds 25 MW peak to peak (ATC, NERC Level 2), IESO +/-2.5 MW or 0.25 %, 3 % voltage, Pst 0.35, 5 % minimum damping; card gridbench-amplitude-limit.
 - Mode bands and measured North American modes with damping: `gb.mode_bands()`; card gridbench-oscillation-modes; source documents nerc-oscillation-analysis-2019, nerc-forced-oscillation-guideline-2017, nerc-oscillation-trd-2026.
+- Generator controls and machine dynamics: `gb.dynamics(case)` gives per-unit governor (TGOV1/TGOV1N), exciter (SEXS, AVRTypeII, EXDC2, ESST3A, IEEEX1) and PSS (IEEEST) parameters with machine data for kundur_two_area, ieee14 and ieee39 (ieee9: machine and exciter only); card gridbench-controller-dynamics.
+- Storage: `gb.storage_specs()` gives Li-ion BESS installed costs ($/kWh, $/kW), round-trip efficiency, response time (1 s, PCS-limited), cycle life, and ultracapacitor costs and life; card gridbench-storage-specs (sources PNNL 2022, PNNL 2019, NREL ATB 2024, DOE/EPRI handbook). No open numeric data-center smoothing or UPS parameters.
 - `gb.sources()` maps every source key to its title, URL and license.
 
 A value is evidence only through a store hit id. This list and the package are not citations; a number a card's inputs use must come from a hit (the data cards state them).

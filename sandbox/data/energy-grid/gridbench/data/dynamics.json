@@ -1,0 +1,1599 @@
+{
+ "_about": "Governor, exciter, PSS and machine dynamic data per generator bus; per-block source and license. Card: gridbench-controller-dynamics.",
+ "kundur_two_area": {
+  "units": [
+   {
+    "bus": 1,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Tpd0": 8.0,
+      "Tppd0": 0.03,
+      "Tppq0": 0.05,
+      "H": 6.5,
+      "Xd": 1.8,
+      "Xq": 1.7,
+      "Xpd": 0.3,
+      "Xppd": 0.25,
+      "Xppq": 0.25,
+      "Xl": 0.2,
+      "R_a": 0.0025,
+      "D": 0.02,
+      "S12": 0.802,
+      "S10": 0.186,
+      "M_b": 900000000.0,
+      "Xpq": 0.55,
+      "Tpq0": 0.4
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/TwoAreas/Groups/PSSE/AVR/G1.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "R": 0.05,
+      "wref0": 1.0,
+      "VMAX": 33.0,
+      "VMIN": 0.4,
+      "T1": 0.49,
+      "T2": 2.1,
+      "T3": 7.0,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/kundur/kundur_ieeest.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "SEXS",
+     "params": {
+      "T_AT_B": 1.0,
+      "T_B": 1.0,
+      "K": 200.0,
+      "T_E": 0.01,
+      "E_MIN": 0.0,
+      "E_MAX": 4.0
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/TwoAreas/Groups/PSSE/AVR/G1.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 1.0,
+      "A2": 1.0,
+      "A3": 1.0,
+      "A4": 1.0,
+      "A5": 1.0,
+      "A6": 1.0,
+      "T1": 1.0,
+      "T2": 1.0,
+      "T3": 1.0,
+      "T4": 1.0,
+      "T5": 1.0,
+      "T6": 1.0,
+      "KS": 1.0,
+      "LSMAX": 0.2,
+      "LSMIN": -0.2,
+      "VCU": 1.2,
+      "VCL": 0.8
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/kundur/kundur_ieeest.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 2,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Tpd0": 8.0,
+      "Tppd0": 0.03,
+      "Tppq0": 0.05,
+      "H": 6.5,
+      "Xd": 1.8,
+      "Xq": 1.7,
+      "Xpd": 0.3,
+      "Xppd": 0.25,
+      "Xppq": 0.25,
+      "Xl": 0.2,
+      "R_a": 0.0025,
+      "D": 0.02,
+      "S12": 0.802,
+      "S10": 0.186,
+      "M_b": 900000000.0,
+      "Xpq": 0.55,
+      "Tpq0": 0.4
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/TwoAreas/Groups/PSSE/AVR/G2.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "R": 0.05,
+      "wref0": 1.0,
+      "VMAX": 33.0,
+      "VMIN": 0.4,
+      "T1": 0.49,
+      "T2": 2.1,
+      "T3": 7.0,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/kundur/kundur_ieeest.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "EXDC2",
+     "params": {
+      "TR": 0.02,
+      "TA": 0.02,
+      "TC": 1.0,
+      "TB": 1.0,
+      "TE": 0.83,
+      "TF1": 1.246,
+      "KF1": 0.0754,
+      "KA": 20.0,
+      "KE": 1.0,
+      "VRMAX": 5.2,
+      "VRMIN": -4.16,
+      "E1": 0.0,
+      "SE1": 0.0,
+      "E2": 1.0,
+      "SE2": 1.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/kundur/kundur_ieeest.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 3,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Tpd0": 8.0,
+      "Tppd0": 0.03,
+      "Tppq0": 0.05,
+      "D": 0.0,
+      "Xd": 1.8,
+      "Xq": 1.7,
+      "Xpd": 0.3,
+      "Xppd": 0.25,
+      "Xppq": 0.25,
+      "Xl": 0.2,
+      "H": 6.175,
+      "R_a": 0.0025,
+      "S12": 0.802,
+      "S10": 0.186,
+      "M_b": 900000000.0,
+      "Xpq": 0.55,
+      "Tpq0": 0.4
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/TwoAreas/Groups/PSSE/AVR/G3.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "R": 0.05,
+      "wref0": 1.0,
+      "VMAX": 33.0,
+      "VMIN": 0.4,
+      "T1": 0.49,
+      "T2": 2.1,
+      "T3": 7.0,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/kundur/kundur_ieeest.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "SEXS",
+     "params": {
+      "T_AT_B": 0.1,
+      "T_B": 10.0,
+      "K": 200.0,
+      "T_E": 0.1,
+      "E_MIN": 0.0,
+      "E_MAX": 4.0
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/TwoAreas/Groups/PSSE/AVR/G3.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   },
+   {
+    "bus": 4,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Tpd0": 8.0,
+      "Tppd0": 0.03,
+      "Tppq0": 0.05,
+      "H": 6.175,
+      "Xd": 1.8,
+      "Xq": 1.7,
+      "Xpd": 0.3,
+      "Xppd": 0.25,
+      "Xppq": 0.25,
+      "Xl": 0.2,
+      "R_a": 0.0025,
+      "D": 0.02,
+      "S12": 0.802,
+      "S10": 0.186,
+      "Xpq": 0.55,
+      "Tpq0": 0.4,
+      "M_b": 900000000.0
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/TwoAreas/Groups/PSSE/AVR/G4.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "R": 0.05,
+      "wref0": 1.0,
+      "VMAX": 33.0,
+      "VMIN": 0.4,
+      "T1": 0.49,
+      "T2": 2.1,
+      "T3": 7.0,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/kundur/kundur_ieeest.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "EXDC2",
+     "params": {
+      "TR": 0.02,
+      "TA": 0.02,
+      "TC": 1.0,
+      "TB": 1.0,
+      "TE": 0.83,
+      "TF1": 1.246,
+      "KF1": 0.0754,
+      "KA": 20.0,
+      "KE": 1.0,
+      "VRMAX": 5.2,
+      "VRMIN": -4.16,
+      "E1": 0.0,
+      "SE1": 0.0,
+      "E2": 1.0,
+      "SE2": 1.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/kundur/kundur_ieeest.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   }
+  ]
+ },
+ "ieee9": {
+  "units": [
+   {
+    "bus": 1,
+    "machine": {
+     "model": "Order4",
+     "params": {
+      "Sn": 100000000.0,
+      "Vn": 18000.0,
+      "ra": 0.0,
+      "xd": 0.8958,
+      "xq": 0.8645,
+      "x1d": 0.1198,
+      "x1q": 0.1969,
+      "T1d0": 6.0,
+      "T1q0": 0.535,
+      "M": 12.8,
+      "D": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE9/Generation_Groups/Gen1.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "vrmin": -5.0,
+      "vrmax": 5.0,
+      "Ka": 20.0,
+      "Ta": 0.2,
+      "Kf": 0.063,
+      "Tf": 0.35,
+      "Ke": 1.0,
+      "Te": 0.314,
+      "Tr": 0.001,
+      "Ae": 0.0039,
+      "Be": 1.555
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE9/Generation_Groups/Gen1.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   },
+   {
+    "bus": 2,
+    "machine": {
+     "model": "Order4",
+     "params": {
+      "Sn": 100000000.0,
+      "Vn": 13800.0,
+      "ra": 0.0,
+      "xd": 1.3125,
+      "x1d": 0.1813,
+      "x1q": 0.25,
+      "T1d0": 5.89,
+      "T1q0": 0.6,
+      "M": 6.02,
+      "D": 0.0,
+      "xq": 1.2578
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE9/Generation_Groups/Gen2.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "vrmin": -5.0,
+      "vrmax": 5.0,
+      "Ka": 20.0,
+      "Ta": 0.2,
+      "Kf": 0.063,
+      "Tf": 0.35,
+      "Ke": 1.0,
+      "Te": 0.314,
+      "Tr": 0.001,
+      "Ae": 0.0039,
+      "Be": 1.555
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE9/Generation_Groups/Gen2.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   },
+   {
+    "bus": 3,
+    "machine": {
+     "model": "Order4",
+     "params": {
+      "Sn": 100000000.0,
+      "ra": 0.0,
+      "xd": 0.146,
+      "xq": 0.0969,
+      "x1d": 0.0608,
+      "x1q": 0.0969,
+      "T1d0": 8.96,
+      "T1q0": 0.31,
+      "M": 47.28,
+      "D": 0.0,
+      "Vn": 16500.0
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE9/Generation_Groups/Gen3.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "vrmin": -5.0,
+      "vrmax": 5.0,
+      "Ka": 20.0,
+      "Ta": 0.2,
+      "Kf": 0.063,
+      "Tf": 0.35,
+      "Ke": 1.0,
+      "Te": 0.314,
+      "Tr": 0.001,
+      "Ae": 0.0039,
+      "Be": 1.555
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE9/Generation_Groups/Gen3.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   }
+  ]
+ },
+ "ieee14": {
+  "units": [
+   {
+    "bus": 1,
+    "machine": {
+     "model": "Order5_Type2",
+     "params": {
+      "Sn": 615000000.0,
+      "Vn": 69000.0,
+      "fn": 60.0,
+      "ra": 0.0,
+      "xd": 0.8979,
+      "xq": 0.646,
+      "x1d": 0.2998,
+      "x2d": 0.23,
+      "x2q": 0.4,
+      "T1d0": 7.4,
+      "T2d0": 0.03,
+      "T2q0": 0.033,
+      "M": 10.296,
+      "D": 2.0
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus1.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.3,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee14/ieee14_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "Ta": 0.02,
+      "Kf": 0.002,
+      "Tf": 1.0,
+      "Ke": 1.0,
+      "Te": 0.2,
+      "Tr": 0.001,
+      "vrmax": 7.32,
+      "vrmin": 0.0,
+      "Ka": 200.0
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus1.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   },
+   {
+    "bus": 2,
+    "machine": {
+     "model": "Order6",
+     "params": {
+      "Sn": 60000000.0,
+      "Vn": 69000.0,
+      "fn": 60.0,
+      "ra": 0.0031,
+      "xq": 0.98,
+      "x1d": 0.185,
+      "x1q": 0.36,
+      "x2d": 0.13,
+      "x2q": 0.13,
+      "T1d0": 6.1,
+      "T1q0": 0.3,
+      "T2q0": 0.099,
+      "M": 13.08,
+      "D": 2.0,
+      "xd": 1.05
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus2.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.2,
+      "VMIN": 0.0,
+      "T1": 0.1,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee14/ieee14_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "Ta": 0.02,
+      "Tf": 1.0,
+      "Ke": 1.0,
+      "Tr": 0.001,
+      "Ka": 20.0,
+      "Kf": 0.001,
+      "Te": 1.98,
+      "vrmin": 0.0,
+      "vrmax": 4.38
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus2.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   },
+   {
+    "bus": 3,
+    "machine": {
+     "model": "Order6",
+     "params": {
+      "Sn": 60000000.0,
+      "Vn": 69000.0,
+      "fn": 60.0,
+      "ra": 0.0031,
+      "xq": 0.98,
+      "x1d": 0.185,
+      "x1q": 0.36,
+      "x2d": 0.13,
+      "x2q": 0.13,
+      "T1d0": 6.1,
+      "T1q0": 0.3,
+      "T2q0": 0.099,
+      "M": 13.08,
+      "D": 2.0,
+      "xd": 1.05
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus3.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.2,
+      "VMIN": 0.0,
+      "T1": 0.1,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee14/ieee14_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "Ta": 0.02,
+      "Tf": 1.0,
+      "Ke": 1.0,
+      "Tr": 0.001,
+      "Ka": 20.0,
+      "Kf": 0.001,
+      "Te": 1.98,
+      "vrmin": 0.0,
+      "vrmax": 4.38
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus3.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   },
+   {
+    "bus": 6,
+    "machine": {
+     "model": "Order6",
+     "params": {
+      "fn": 60.0,
+      "D": 2.0,
+      "Sn": 25000000.0,
+      "xd": 1.25,
+      "xq": 1.22,
+      "x1d": 0.232,
+      "x1q": 0.715,
+      "x2d": 0.12,
+      "x2q": 0.12,
+      "T1d0": 4.75,
+      "T1q0": 1.5,
+      "T2d0": 0.06,
+      "T2q0": 0.21,
+      "M": 10.12,
+      "Vn": 13800.0,
+      "ra": 0.0041
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus6.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.3,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee14/ieee14_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "Ta": 0.02,
+      "Tf": 1.0,
+      "Ke": 1.0,
+      "Tr": 0.001,
+      "Ka": 20.0,
+      "Kf": 0.001,
+      "Te": 0.7,
+      "vrmin": 1.395,
+      "vrmax": 6.81
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus6.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   },
+   {
+    "bus": 8,
+    "machine": {
+     "model": "Order6",
+     "params": {
+      "fn": 60.0,
+      "D": 2.0,
+      "Sn": 25000000.0,
+      "Vn": 18000.0,
+      "xd": 1.25,
+      "xq": 1.22,
+      "x1d": 0.232,
+      "x1q": 0.715,
+      "x2d": 0.12,
+      "x2q": 0.12,
+      "T1d0": 4.75,
+      "T1q0": 1.5,
+      "T2d0": 0.06,
+      "T2q0": 0.21,
+      "M": 10.12,
+      "ra": 0.0041
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus8.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    },
+    "governor": {
+     "model": "TGOV1",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.3,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee14/ieee14_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "AVRTypeII",
+     "params": {
+      "Ta": 0.02,
+      "Tf": 1.0,
+      "Ke": 1.0,
+      "Tr": 0.001,
+      "Ka": 20.0,
+      "Kf": 0.001,
+      "Te": 0.7,
+      "vrmin": 1.395,
+      "vrmax": 6.81
+     },
+     "source": "https://raw.githubusercontent.com/OpenIPSL/OpenIPSL/982f5ea6b069e087b5d898359b959edf9c144e9e/OpenIPSL/Examples/IEEE14/Generation_Groups/GroupBus8.mo",
+     "license": "BSD-3-Clause (OpenIPSL)"
+    }
+   }
+  ]
+ },
+ "ieee39": {
+  "units": [
+   {
+    "bus": 30,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 1040.0,
+      "Vn": 34.5,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 8.4,
+      "ra": 0.0014,
+      "xl": 0.125,
+      "xd1": 0.31,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 1.0,
+      "xq": 0.69,
+      "xd2": 0.00792,
+      "xq1": 0.31,
+      "xq2": 0.00792,
+      "Td10": 10.2,
+      "Td20": 0.03,
+      "Tq10": 1.5,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.01,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.06,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.25,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 10.1,
+      "KE": -0.05,
+      "VRMAX": 8.0,
+      "VRMIN": -8.0,
+      "E1": 1.7,
+      "SE1": 0.5,
+      "E2": 3.0,
+      "SE2": 2.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 31,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 836.0,
+      "Vn": 34.5,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 6.06,
+      "ra": 0.027,
+      "xl": 0.35,
+      "xd1": 0.697,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 2.95,
+      "xq": 2.82,
+      "xd2": 0.29779,
+      "xq1": 0.697,
+      "xq2": 0.29779,
+      "Td10": 6.56,
+      "Td20": 0.03,
+      "Tq10": 1.5,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.05,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.41,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 10.1,
+      "KE": -0.05,
+      "VRMAX": 5.2,
+      "VRMIN": -5.0,
+      "E1": 3.0,
+      "SE1": 0.66,
+      "E2": 4.0,
+      "SE2": 0.88
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 32,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 843.7,
+      "Vn": 21.0,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 7.16,
+      "ra": 0.00386,
+      "xl": 0.304,
+      "xd1": 0.531,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 2.495,
+      "xq": 2.37,
+      "xd2": 0.02566,
+      "xq1": 0.531,
+      "xq2": 0.02566,
+      "Td10": 5.7,
+      "Td20": 0.03,
+      "Tq10": 1.5,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.06,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.5,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 10.1,
+      "KE": -0.02,
+      "VRMAX": 5.0,
+      "VRMIN": -5.0,
+      "E1": 3.0,
+      "SE1": 0.13,
+      "E2": 4.0,
+      "SE2": 0.34
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 33,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 1174.8,
+      "Vn": 21.0,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 5.72,
+      "ra": 0.00222,
+      "xl": 0.295,
+      "xd1": 0.436,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 2.62,
+      "xq": 2.58,
+      "xd2": 0.00803,
+      "xq1": 0.436,
+      "xq2": 0.00803,
+      "Td10": 5.69,
+      "Td20": 0.03,
+      "Tq10": 1.5,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.06,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.5,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 10.1,
+      "KE": -0.05,
+      "VRMAX": 5.0,
+      "VRMIN": -5.0,
+      "E1": 3.0,
+      "SE1": 0.08,
+      "E2": 4.0,
+      "SE2": 0.31
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 34,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 1080.2,
+      "Vn": 15.5,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 5.2,
+      "ra": 0.0014,
+      "xl": 0.54,
+      "xd1": 1.32,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 6.7,
+      "xq": 6.2,
+      "xd2": 0.00571,
+      "xq1": 1.32,
+      "xq2": 0.00571,
+      "Td10": 5.4,
+      "Td20": 0.03,
+      "Tq10": 0.44,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.02,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.785,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 40.0,
+      "KE": -0.04,
+      "VRMAX": 9.9,
+      "VRMIN": -9.9,
+      "E1": 3.0,
+      "SE1": 0.03,
+      "E2": 4.0,
+      "SE2": 0.91
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 35,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 1085.7,
+      "Vn": 15.5,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 6.96,
+      "ra": 0.0615,
+      "xl": 0.224,
+      "xd1": 0.5,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 2.54,
+      "xq": 2.41,
+      "xd2": 0.46538,
+      "xq1": 0.5,
+      "xq2": 0.46538,
+      "Td10": 7.3,
+      "Td20": 0.03,
+      "Tq10": 0.4,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.02,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.471,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 10.1,
+      "KE": 1.0,
+      "VRMAX": 5.0,
+      "VRMIN": -5.0,
+      "E1": 3.0,
+      "SE1": 0.08,
+      "E2": 4.0,
+      "SE2": 0.25
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 36,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 1025.2,
+      "Vn": 12.5,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 5.28,
+      "ra": 0.00268,
+      "xl": 0.322,
+      "xd1": 0.49,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 2.95,
+      "xq": 2.92,
+      "xd2": 0.02141,
+      "xq1": 0.49,
+      "xq2": 0.02141,
+      "Td10": 5.66,
+      "Td20": 0.03,
+      "Tq10": 1.5,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.02,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.73,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 40.0,
+      "KE": 1.0,
+      "VRMAX": 6.5,
+      "VRMIN": -6.5,
+      "E1": 3.0,
+      "SE1": 0.03,
+      "E2": 4.0,
+      "SE2": 0.74
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 37,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 970.2,
+      "Vn": 12.5,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 4.86,
+      "ra": 0.00686,
+      "xl": 0.28,
+      "xd1": 0.57,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 2.9,
+      "xq": 2.8,
+      "xd2": 0.06076,
+      "xq1": 0.57,
+      "xq2": 0.06076,
+      "Td10": 6.7,
+      "Td20": 0.03,
+      "Tq10": 0.41,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.02,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.528,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 10.1,
+      "KE": -0.05,
+      "VRMAX": 5.0,
+      "VRMIN": -5.0,
+      "E1": 3.0,
+      "SE1": 0.09,
+      "E2": 4.0,
+      "SE2": 0.28
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 38,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 1684.1,
+      "Vn": 34.5,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 6.9,
+      "ra": 0.003,
+      "xl": 0.298,
+      "xd1": 0.57,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 2.106,
+      "xq": 2.05,
+      "xd2": 0.01174,
+      "xq1": 0.57,
+      "xq2": 0.01174,
+      "Td10": 4.79,
+      "Td20": 0.03,
+      "Tq10": 1.96,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.02,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.95,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 40.0,
+      "KE": 1.0,
+      "VRMAX": 9.9,
+      "VRMIN": -9.9,
+      "E1": 3.0,
+      "SE1": 0.03,
+      "E2": 4.0,
+      "SE2": 0.85
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   },
+   {
+    "bus": 39,
+    "machine": {
+     "model": "GENROU",
+     "params": {
+      "Sn": 1199.0,
+      "Vn": 345.0,
+      "fn": 60.0,
+      "D": 0.0,
+      "M": 100.0,
+      "ra": 0.001,
+      "xl": 0.03,
+      "xd1": 0.06,
+      "kp": 0.0,
+      "kw": 0.0,
+      "S10": 0.0,
+      "S12": 0.0,
+      "xd": 0.2,
+      "xq": 0.19,
+      "xd2": 0.0026,
+      "xq1": 0.06,
+      "xq2": 0.0026,
+      "Td10": 7.0,
+      "Td20": 0.03,
+      "Tq10": 0.7,
+      "Tq20": 0.04
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "governor": {
+     "model": "TGOV1N",
+     "params": {
+      "wref0": 1.0,
+      "R": 0.05,
+      "VMAX": 1.05,
+      "VMIN": 0.1,
+      "T1": 0.05,
+      "T2": 1.0,
+      "T3": 2.1,
+      "Dt": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "exciter": {
+     "model": "IEEEX1",
+     "params": {
+      "TR": 0.0,
+      "TA": 0.02,
+      "TC": 0.0,
+      "TB": 0.0,
+      "TE": 0.95,
+      "TF1": 1.3,
+      "KF1": 0.23,
+      "KA": 10.1,
+      "KE": 1.0,
+      "VRMAX": 9.9,
+      "VRMIN": -9.9,
+      "E1": 3.0,
+      "SE1": 0.03,
+      "E2": 4.0,
+      "SE2": 0.85
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    },
+    "pss": {
+     "model": "IEEEST",
+     "params": {
+      "A1": 0.0,
+      "A2": 0.0,
+      "A3": 0.0,
+      "A4": 0.0,
+      "A5": 0.0,
+      "A6": 0.0,
+      "T1": 0.0,
+      "T2": 0.0,
+      "T3": 0.0,
+      "T4": 0.75,
+      "T5": 1.0,
+      "T6": 4.2,
+      "KS": -2.0,
+      "LSMAX": 0.1,
+      "LSMIN": -0.1,
+      "VCU": 0.0,
+      "VCL": 0.0
+     },
+     "source": "https://raw.githubusercontent.com/CURENT/andes/9341e6270cec68ebf118e67e612d28c85bc000b8/andes/cases/ieee39/ieee39_full.xlsx",
+     "license": "GPL-3.0-or-later (ANDES case data)"
+    }
+   }
+  ]
+ }
+}
