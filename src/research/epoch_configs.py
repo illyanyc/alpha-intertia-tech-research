@@ -46,6 +46,8 @@ class SubQuestion(BaseModel):
 
     def text(self) -> str:
         lines = [f"Sub-question {self.id} ({self.area}): {self.question}", f"Test: {self.test}"]
+        if self.benchmarks:
+            lines.append(f"Benchmarks: {', '.join(self.benchmarks)}")
         if self.pass_if:
             lines.append(f"Pass if: {self.pass_if}")
         if self.kill_if:

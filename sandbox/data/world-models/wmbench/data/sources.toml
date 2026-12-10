@@ -1,0 +1,271 @@
+# Every source the world-models reference pack rests on. `research-seed-ingest --pack world-models` writes the ones
+# with `ingest = true` into the world-models namespace (rows `{id}#{n}`, recorded in the citations manifest);
+# `ingest = false` marks sources already seeded from epochs/world-models-001.toml. `path` is relative to
+# sandbox/data/world-models. `aliases` are how an agenda names a benchmark: the research step always retrieves
+# the card of every benchmark the phenomenon or the PI's question names (research.refdata.named_sources).
+
+# Data cards written for this pack: what each benchmark measures, its size, metric, baselines, and license.
+
+[[sources]]
+id = "wmbench-intphys"
+aliases = ["IntPhys", "IntPhys 2019"]
+shelf = "physics"
+title = "IntPhys: intuitive-physics violation-of-expectation benchmark (wmbench data card)"
+path = "cards/intphys.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/intphys.md"
+upstream = "https://intphys.cognitive-ml.fr/"
+license = "CC-BY-4.0 (this card); dataset CC-BY-4.0, generation code GPL-3.0"
+ingest = true
+
+[[sources]]
+id = "wmbench-intphys2"
+aliases = ["IntPhys 2", "IntPhys2", "IntPhys-2"]
+shelf = "physics"
+title = "IntPhys 2: intuitive physics in complex synthetic scenes (wmbench data card)"
+path = "cards/intphys2.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/intphys2.md"
+upstream = "https://github.com/facebookresearch/IntPhys2"
+license = "CC-BY-4.0 (this card); dataset CC-BY-NC-4.0, evaluation use only"
+ingest = true
+
+[[sources]]
+id = "wmbench-physion"
+aliases = ["Physion", "object contact prediction"]
+shelf = "physics"
+title = "Physion: physical prediction in humans and machines (wmbench data card)"
+path = "cards/physion.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/physion.md"
+upstream = "https://github.com/cogtoolslab/physics-benchmarking-neurips2021"
+license = "CC-BY-4.0 (this card); code and data MIT"
+ingest = true
+
+[[sources]]
+id = "wmbench-clevrer"
+aliases = ["CLEVRER", "counterfactual video QA"]
+shelf = "grounding"
+title = "CLEVRER: collision events for video representation and reasoning (wmbench data card)"
+path = "cards/clevrer.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/clevrer.md"
+upstream = "http://clevrer.csail.mit.edu/"
+license = "CC-BY-4.0 (this card); dataset CC0-1.0"
+ingest = true
+
+[[sources]]
+id = "wmbench-ssv2"
+aliases = ["Something-Something v2", "Something-Something", "SSv2", "SSv2 metadata"]
+shelf = "evaluation"
+title = "Something-Something v2: metadata and license (wmbench data card; no data shipped)"
+path = "cards/ssv2.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/ssv2.md"
+upstream = "https://www.qualcomm.com/developer/software/something-something-v-2-dataset"
+license = "CC-BY-4.0 (this card); dataset Qualcomm research-use license, not redistributable"
+ingest = true
+
+[[sources]]
+id = "wmbench-babi"
+aliases = ["bAbI", "bAbI tasks"]
+shelf = "grounding"
+title = "bAbI: 20 prerequisite toy tasks for reasoning (wmbench data card)"
+path = "cards/babi.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/babi.md"
+upstream = "https://huggingface.co/datasets/facebook/babi_qa"
+license = "CC-BY-4.0 (this card); dataset CC-BY-3.0"
+ingest = true
+
+[[sources]]
+id = "wmbench-arc-agi"
+aliases = ["ARC-AGI", "ARC-AGI-1", "ARC-AGI-2", "Abstraction and Reasoning Corpus"]
+shelf = "evaluation"
+title = "ARC-AGI-1 and ARC-AGI-2: abstraction and reasoning (wmbench data card)"
+path = "cards/arc-agi.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/arc-agi.md"
+upstream = "https://github.com/arcprize/ARC-AGI-2"
+license = "CC-BY-4.0 (this card); tasks Apache-2.0"
+ingest = true
+
+[[sources]]
+id = "wmbench-babilong"
+aliases = ["BABILong"]
+shelf = "memory"
+title = "BABILong: reasoning-in-a-haystack up to 10M tokens (wmbench data card)"
+path = "cards/babilong.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/babilong.md"
+upstream = "https://github.com/booydar/babilong"
+license = "CC-BY-4.0 (this card); code Apache-2.0"
+ingest = true
+
+[[sources]]
+id = "wmbench-longmemeval"
+aliases = ["LongMemEval"]
+shelf = "memory"
+title = "LongMemEval: long-term interactive memory of chat assistants (wmbench data card)"
+path = "cards/longmemeval.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/longmemeval.md"
+upstream = "https://github.com/xiaowu0162/LongMemEval"
+license = "CC-BY-4.0 (this card); dataset MIT"
+ingest = true
+
+[[sources]]
+id = "wmbench-locomo"
+aliases = ["LoCoMo"]
+shelf = "memory"
+title = "LoCoMo: very long-term conversational memory (wmbench data card)"
+path = "cards/locomo.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/locomo.md"
+upstream = "https://github.com/snap-research/locomo"
+license = "CC-BY-4.0 (this card); dataset CC-BY-NC-4.0"
+ingest = true
+
+[[sources]]
+id = "wmbench-piqa"
+aliases = ["PIQA", "physical commonsense"]
+shelf = "grounding"
+title = "PIQA: physical commonsense reasoning in natural language (wmbench data card)"
+path = "cards/piqa.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/piqa.md"
+upstream = "https://yonatanbisk.com/piqa/"
+license = "CC-BY-4.0 (this card); dataset license not stated by the authors"
+ingest = true
+
+[[sources]]
+id = "wmbench-synthetic-probes"
+aliases = ["violation of expectation", "episodic recall", "voe_pairs", "episodic_stream", "long-horizon memory"]
+shelf = "evaluation"
+title = "wmbench synthetic probes: violation-of-expectation clips and an episodic-recall stream (wmbench data card)"
+path = "cards/synthetic-probes.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/synthetic-probes.md"
+license = "CC-BY-4.0 (this card); generators are original code in this repository"
+ingest = true
+
+[[sources]]
+id = "wmbench-scaling"
+aliases = ["scaling law", "scaling laws", "training_flops", "compute-optimal"]
+shelf = "scaling"
+title = "Compute scaling for world models: C ~ 6ND and compute-optimal allocation (wmbench data card)"
+path = "cards/scaling.md"
+url = "https://github.com/illyanyc/alpha-intertia-tech-research/blob/main/sandbox/data/world-models/cards/scaling.md"
+upstream = "https://arxiv.org/abs/2203.15556"
+license = "CC-BY-4.0 (this card); values attributed to their cited sources"
+ingest = true
+
+# The benchmark papers, fetched from arXiv and chunked as published.
+
+[[sources]]
+id = "arxiv-1803.07616"
+shelf = "physics"
+title = "Riochet et al., IntPhys: A Framework and Benchmark for Visual Intuitive Physics Reasoning (arXiv 1803.07616)"
+url = "https://arxiv.org/pdf/1803.07616"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2506.09849"
+shelf = "physics"
+title = "Bordes et al., IntPhys 2: Benchmarking Intuitive Physics Understanding In Complex Synthetic Environments (arXiv 2506.09849)"
+url = "https://arxiv.org/pdf/2506.09849"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2106.08261"
+shelf = "physics"
+title = "Bear et al., Physion: Evaluating Physical Prediction from Vision in Humans and Machines (arXiv 2106.08261)"
+url = "https://arxiv.org/pdf/2106.08261"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-1910.01442"
+shelf = "grounding"
+title = "Yi et al., CLEVRER: CoLlision Events for Video REpresentation and Reasoning (arXiv 1910.01442)"
+url = "https://arxiv.org/pdf/1910.01442"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-1706.04261"
+shelf = "evaluation"
+title = "Goyal et al., The something something video database (arXiv 1706.04261)"
+url = "https://arxiv.org/pdf/1706.04261"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-1502.05698"
+shelf = "grounding"
+title = "Weston et al., Towards AI-Complete Question Answering: A Set of Prerequisite Toy Tasks (arXiv 1502.05698)"
+url = "https://arxiv.org/pdf/1502.05698"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2505.11831"
+shelf = "evaluation"
+title = "Chollet et al., ARC-AGI-2: A New Challenge for Frontier AI Reasoning Systems (arXiv 2505.11831)"
+url = "https://arxiv.org/pdf/2505.11831"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2406.10149"
+shelf = "memory"
+title = "Kuratov et al., BABILong: Testing the Limits of LLMs with Long Context Reasoning-in-a-Haystack (arXiv 2406.10149)"
+url = "https://arxiv.org/pdf/2406.10149"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2410.10813"
+shelf = "memory"
+title = "Wu et al., LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory (arXiv 2410.10813)"
+url = "https://arxiv.org/pdf/2410.10813"
+license = "CC-BY-4.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2402.17753"
+shelf = "memory"
+title = "Maharana et al., Evaluating Very Long-Term Conversational Memory of LLM Agents (LoCoMo, arXiv 2402.17753)"
+url = "https://arxiv.org/pdf/2402.17753"
+license = "CC-BY-NC-SA-4.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-1911.11641"
+shelf = "grounding"
+title = "Bisk et al., PIQA: Reasoning about Physical Commonsense in Natural Language (arXiv 1911.11641)"
+url = "https://arxiv.org/pdf/1911.11641"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = true
+
+[[sources]]
+id = "arxiv-2502.11831"
+shelf = "physics"
+title = "Garrido et al., Intuitive physics understanding emerges from self-supervised pretraining on natural videos (arXiv 2502.11831)"
+url = "https://arxiv.org/pdf/2502.11831"
+license = "CC-BY-4.0"
+ingest = false
+
+[[sources]]
+id = "arxiv-1911.01547"
+shelf = "evaluation"
+title = "Chollet, On the Measure of Intelligence (arXiv 1911.01547)"
+url = "https://arxiv.org/pdf/1911.01547"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = false
+
+[[sources]]
+id = "arxiv-2001.08361"
+shelf = "scaling"
+title = "Kaplan et al., Scaling Laws for Neural Language Models (arXiv 2001.08361)"
+url = "https://arxiv.org/pdf/2001.08361"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = false
+
+[[sources]]
+id = "arxiv-2203.15556"
+shelf = "scaling"
+title = "Hoffmann et al., Training Compute-Optimal Large Language Models (arXiv 2203.15556)"
+url = "https://arxiv.org/pdf/2203.15556"
+license = "arXiv non-exclusive distribution license 1.0"
+ingest = false
