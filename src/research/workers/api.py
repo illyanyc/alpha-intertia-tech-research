@@ -259,7 +259,7 @@ def worker_router() -> APIRouter:  # noqa: C901 - one small handler per worker c
         try:
             return await worker_models(request, rt).complete(
                 job.id, body.role, body.system, body.user, attempt=body.attempt, model=body.model,
-                epoch_cap=body.epoch_cap)
+                epoch_cap=body.epoch_cap, min_tokens=body.min_tokens)
         except SpendError as exc:
             raise spend_error(exc) from exc
         except ValueError as exc:  # a model the role may not use

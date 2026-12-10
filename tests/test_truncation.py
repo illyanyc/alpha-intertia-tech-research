@@ -113,7 +113,7 @@ async def test_truncated_reply_is_retried_with_an_escalated_limit_and_recorded(t
     mc = await make(tmp_path, provider)
     out = await mc.complete_json("e1", "solver", "sys", "go", Out)
     assert out.answer == 7
-    assert provider.limits == [1000, 2000]  # used 1000 + a full 1000 answer budget, at least double
+    assert provider.limits == [1000, 4000]  # thinking took the whole budget: four times
     rows = await mc.ledger.truncations("e1")
     assert [(r.truncated, r.escalated) for r in reversed(rows)] == [("length", False), (None, True)]
     assert rows[-1].reasoning_tokens == 1000
@@ -125,7 +125,14 @@ async def test_completion_carries_the_recovery(tmp_path):
     mc = await make(tmp_path, Scripted(cut(1000), ok()))
     completion = await mc.complete("e1", "solver", "sys", "go")
     assert completion.truncation is None
-    assert [(t.kind, t.action, t.next_max_tokens) for t in completion.recovered] == [("length", "escalated", 2000)]
+    assert [(t.kind, t.action, t.next_max_tokens) for t in completion.recovered] == [("length", "escalated", 4000)]
+
+
+async def test_a_cut_off_answer_with_little_thinking_doubles(tmp_path):
+    provider = Scripted(cut(1000, text='{"answer": ', reasoning_tokens=100), ok())
+    mc = await make(tmp_path, provider)
+    await mc.complete("e1", "solver", "sys", "go")
+    assert provider.limits == [1000, 2000]
 
 
 async def test_escalation_never_passes_the_model_limit(tmp_path):
@@ -154,10 +161,13 @@ async def test_caps_refuse_the_escalation_without_failing_the_call(tmp_path):
 
 
 async def test_one_escalation_then_the_schema_repair_takes_over(tmp_path):
-    provider = Scripted(cut(1000), cut(2000, text='{"answer": '), ok())
+    # Live on 2026-12-10, Sonnet thought through 600 and then 1200 tokens; the repair attempt must not
+    # start back at 600.
+    provider = Scripted(cut(1000), cut(4000, text='{"answer": ', reasoning_tokens=500), ok())
     mc = await make(tmp_path, provider)
     out = await mc.complete_json("e1", "solver", "sys", "go", Out)
-    assert out.answer == 7 and provider.limits[:2] == [1000, 2000]
+    assert out.answer == 7
+    assert provider.limits == [1000, 4000, 8000]  # the repair starts at the next escalation, not at 1000
     assert len([r for r in await mc.ledger.truncations("e1") if r.truncated]) == 2
 
 
