@@ -97,24 +97,40 @@ async def worker(settings: Settings, config: IngestConfig, once: bool = False) -
         return
     ingest, http = await build(settings, config)
     ingest.snapshot_dir = settings.state_dir / "snapshots"
+    running: dict[str, asyncio.Task[str]] = {}
+
+    async def run_job(job_id: str, name: str) -> str:
+        log.info("running job %s (%s)", job_id, name)
+        # Keep a Mac awake only while a job runs; the assertion ends with this process or the job.
+        awake = (subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])  # noqa: S603, ASYNC220
+                 if sys.platform == "darwin" else None)
+        try:
+            status = await ingest.run(job_id)
+        finally:
+            if awake is not None:
+                awake.terminate()
+        log.info("job %s -> %s", job_id, status)
+        return status
+
+    # Runnable jobs run concurrently; they share the fetcher's per-host rate limits and the embedder.
     try:
         while True:
-            runnable = [j for j in ingest.jobs.list_jobs() if j.status in ("queued", "running")]
-            for job in runnable:
-                log.info("running job %s (%s)", job.job_id, job.name)
-                # Keep a Mac awake only while a job runs; the assertion ends with this process or the job.
-                awake = (subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])  # noqa: S603, ASYNC220
-                         if sys.platform == "darwin" else None)
-                try:
-                    status = await ingest.run(job.job_id)
-                finally:
-                    if awake is not None:
-                        awake.terminate()
-                log.info("job %s -> %s", job.job_id, status)
+            for job_id, task in list(running.items()):
+                if task.done():
+                    del running[job_id]
+                    if not task.cancelled() and task.exception() is not None:
+                        log.error("job %s crashed", job_id, exc_info=task.exception())
+            for job in ingest.jobs.list_jobs():
+                if job.status in ("queued", "running") and job.job_id not in running:
+                    running[job.job_id] = asyncio.create_task(run_job(job.job_id, job.name))
             if once:
+                await asyncio.gather(*running.values(), return_exceptions=True)
                 return
             await asyncio.sleep(15)
     finally:
+        for task in running.values():
+            task.cancel()
+        await asyncio.gather(*running.values(), return_exceptions=True)
         await http.aclose()
 
 

@@ -1,3 +1,4 @@
+import asyncio
 import fcntl
 import gzip
 import io
@@ -925,3 +926,32 @@ async def test_bulk_worker_records_what_it_writes_in_the_citation_manifest(tmp_p
         assert await db.in_manifest("energy-grid", "openalex:W1")
     finally:
         await db.close()
+
+
+async def test_worker_runs_runnable_jobs_concurrently(tmp_path, monkeypatch):
+    jobs = JobStore(tmp_path / "ingest.sqlite")
+    a = jobs.create("grid", "energy-grid", {}, 10.0)
+    b = jobs.create("wm", "energy-grid", {}, 10.0)
+    both_started = asyncio.Event()
+    started: list[str] = []
+
+    class Ingest:
+        def __init__(self) -> None:
+            self.jobs = jobs
+            self.snapshot_dir = None
+
+        async def run(self, job_id: str) -> str:
+            started.append(job_id)
+            if len(started) == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), timeout=2)  # times out if the jobs ran one after another
+            jobs.set(job_id, status="done")
+            return "done"
+
+    async def fake_build(settings, config):
+        return Ingest(), httpx.AsyncClient()
+
+    monkeypatch.setattr(cli, "build", fake_build)
+    await cli.worker(Settings(state_dir=tmp_path), IngestConfig.load(), once=True)
+    assert sorted(started) == sorted([a, b])
+    assert {j.status for j in jobs.list_jobs()} == {"done"}
