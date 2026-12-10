@@ -65,10 +65,13 @@ description = "Faculty reader: independent, authors nothing; approval required"
 "leanstral-1.5" = "mistral"
 
 # ---------------------------------------------------------------- agents
+# PI and researcher: 32k output each (both models allow more). Anthropic calls stream, because the SDK
+# refuses a non-streaming request above about 21k max_tokens. Measured outputs so far: PI 2.7k-3.7k,
+# solver 2.4k-9.5k (12/9).
 [agents.pi]
 tier = "pi"
-max_tokens = 6000
-expected_output_tokens = 3000
+max_tokens = 32000
+expected_output_tokens = 4000
 
 [agents.research]
 tier = "undergrad"
@@ -95,8 +98,8 @@ expected_output_tokens = 800
 
 [agents.solver]
 tier = "researcher"
-max_tokens = 12000
-expected_output_tokens = 8000
+max_tokens = 32000
+expected_output_tokens = 10000
 
 [agents.formalizer]
 tier = "postdoc_formal"
@@ -181,7 +184,8 @@ research_queries = 3
 [lab]
 enabled = true
 # Pre-reserved at epoch start, before any worker runs, so workers cannot spend the audit's money.
-pi_decision_hold_usd = 0.44
+# The PI hold is the decision call's worst case: 25k input x $8/M + 32k output x $40/M.
+pi_decision_hold_usd = 1.48
 faculty_hold_usd = 0.35
 card_revisions = 1
 

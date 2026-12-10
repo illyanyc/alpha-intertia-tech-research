@@ -1,12 +1,20 @@
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
 
 from agentfakes import client
 from research.models import MechanismCard
-from research.models_client import JSONRepairFailed, Routing, build_providers, parse_json, schema_block
+from research.models_client import (
+    AnthropicProvider,
+    JSONRepairFailed,
+    Routing,
+    build_providers,
+    parse_json,
+    schema_block,
+)
 from research.spend import BudgetExceeded, PriceTable
 
 
@@ -109,3 +117,42 @@ def test_roles_on_modal_reasoning_models_leave_room_for_the_answer():
         model = agent.get("model") or tiers.get(agent.get("tier"), {}).get("model")
         if model and prices.models[model].provider == "modal" and "DeepSeek" not in model:
             assert agent["max_tokens"] >= 12000, f"{role} on {model}: thinking alone used 6000 tokens"
+
+
+class _FakeStream:
+    def __init__(self, message):
+        self.message = message
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def get_final_message(self):
+        return self.message
+
+
+async def test_anthropic_provider_streams_large_output_budgets():
+    msg = SimpleNamespace(
+        content=[SimpleNamespace(type="thinking", thinking="plan"), SimpleNamespace(type="text", text='{"a": 1}')],
+        usage=SimpleNamespace(input_tokens=900, output_tokens=31000), stop_reason="end_turn")
+    calls = []
+
+    def stream(**kwargs):
+        calls.append(kwargs)
+        return _FakeStream(msg)
+
+    provider = AnthropicProvider("test-key-not-real")
+    provider._client = SimpleNamespace(messages=SimpleNamespace(stream=stream))
+    reply = await provider.complete(model="claude-opus-5-5", system="s", user="u", max_tokens=32000)
+    assert calls[0]["max_tokens"] == 32000
+    assert reply.text == '{"a": 1}' and reply.reasoning == "plan" and reply.output_tokens == 31000
+
+
+def test_pi_and_researcher_tier_get_32k_output():
+    routing = Routing.load()
+    researchers = [role for role, route in routing.agents.items() if route.tier == "researcher"]
+    assert researchers
+    for role in ("pi", *researchers):
+        assert routing.agents[role].max_tokens >= 32000, role
