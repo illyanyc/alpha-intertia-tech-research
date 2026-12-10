@@ -15,6 +15,33 @@ phenomenon = """For a power network linearized around an operating point, with a
 # reviewer; the solver sees only the evidence pack.
 framing = """The load is an input u(t) with power concentrated in a band [f1, f2]. The network is a stable LTI system G(s) from that bus to the bus voltages and angles. The steady-state amplitude is bounded by sup over the band of |G(jw)| times the input amplitude. A bounded-real (KYP) certificate, a positive-definite matrix P satisfying one LMI, proves the gain bound. A certificate proves things about the declared model, not the physical grid; every output says so."""
 
+# ----------------------------------------------------------------------------------------------- PI agenda
+# Each scheduled grid epoch appends one sub-question (in order, wrapping). `benchmarks` are names the energy-grid
+# pack resolves (aliases in sandbox/data/energy-grid/gridbench/data/sources.toml), so their data cards land whole.
+# Damping (both items): the case's own machine D from the data cards where they give one (Kundur D = 0.02 on the
+# machine base, gridbench-kundur-two-area#3; IEEE 14 D = 2.0), never a proxy measured on another grid. In the
+# classical model that D leaves the Kundur modes almost undamped (zeta about 0.0002), because the governors,
+# exciters and PSS that damp the real case are not modelled, so a native-D result is a worst case and says so.
+# IEEE 39 and IEEE 9 give D = 0: flag it, and report a declared-zeta sweep labelled as a sensitivity.
+
+[[agenda]]
+id = "G-1"
+area = "Tighter certificate"
+question = "The uniform bound B = (max over the band of |G_i|) times the sum of the harmonic amplitudes |a_k| was 2.7x loose on Kundur in an earlier notebook check (not evidence): 0.058 Hz against a 0.021 Hz simulated steady-state peak. Can a per-harmonic bound, max over buses of the sum over k of |G_i(j 2 pi k f0)| |a_k|, or a mode-resolved bound (modal residues at the inter-area and local modes), certify every bus within 1.25x of the simulated peak, with a checkable certificate?"
+benchmarks = ["Kundur", "IEEE 39-bus", "training load", "amplitude limit", "mode band", "controller gains"]
+test = "On the gridbench Kundur and IEEE 39 classical models forced at a load bus by the training profile, compute the uniform, per-harmonic and mode-resolved bounds over the profile's duty and f0 ranges, and compare each with the time-domain steady-state peak (transients discarded). Damping: each case's own machine D from the data cards (Kundur D = 0.02 on the machine base; IEEE 14 D = 2.0), never a proxy measured on another grid. The classical model leaves out the governors, exciters and PSS that damp the real case, so native-D results are a worst case and say so. IEEE 39 and IEEE 9 give D = 0: flag it and report a declared-zeta sweep labelled as a sensitivity. Lean target: the per-harmonic triangle-inequality step on exact rationals."
+pass_if = "A tighter bound is within 1.25x of the simulated peak on both cases and never below it."
+kill_if = "No tighter bound improves on the uniform one by more than 10% on either case."
+
+[[agenda]]
+id = "G-2"
+area = "Critical load"
+question = "At what training-load job size, swing and dominant frequency does the steady-state peak bus-frequency deviation first cross L = 0.036 Hz, on Kundur and IEEE 39 and on weak or low-inertia variants of each, and what battery X MW / Y MWh brings it back to L there? An earlier notebook check (not evidence) found Kundur at a 100 MW job with a 30 MW swing below L, so the crossing lies elsewhere: larger jobs, weaker networks, or a fundamental near the inter-area mode."
+benchmarks = ["Kundur", "IEEE 39-bus", "training load", "amplitude limit", "mode band", "battery", "controller gains"]
+test = "Sweep job size 50 to 1000 MW, swing 0.1 to 0.5 of the job, and f0 over the training-profile range plus a fine grid within 0.05 Hz of each case's computed inter-area mode (Kundur about 0.53 Hz). Declared variants, labelled as model choices: every machine H times 0.5 and 0.25; Kundur tie-line reactance times 1.5. Report the smallest job size that crosses L per f0 and variant, confirm each crossing in the time domain, and size the smallest X and Y there (gain-weighted per harmonic, not uniform), checking response time against the storage card. Damping: each case's own machine D from the data cards (Kundur D = 0.02 on the machine base; IEEE 14 D = 2.0), never a proxy measured on another grid. The classical model leaves out the governors, exciters and PSS that damp the real case, so native-D results are a worst case and say so. IEEE 39 and IEEE 9 give D = 0: flag it and report a declared-zeta sweep labelled as a sensitivity. Show native-D and declared-zeta results side by side."
+pass_if = "A crossing inside the swept range is confirmed in the time domain for at least one case and variant, and its X and Y are below the job's MW rating."
+kill_if = "No case or variant crosses L in the swept range (report the smallest margin as the negative result)."
+
 [budget]
 # Caps stay in config/caps.toml and are Illya's decision. This is the per-epoch ceiling the
 # dashboard should lower to for this config; it can only lower, never raise.
