@@ -133,7 +133,8 @@ def test_autonomy_config_defaults_are_safe():
     assert eval_caps.epochs_per_day * eval_caps.epoch_usd <= eval_caps.month_usd  # a full run fits the month
     assert cfg.nightly_eval_min_days == 7
     main_caps = Caps.load(ROOT / "config" / "caps.toml")
-    # The month and day caps are one config value each (raised by editing caps.toml alone); evals stay a share.
+    # Illya's approved ceiling (2026-12-10): $3,000 a month for research epochs plus the $50 eval cap.
+    assert main_caps.month_usd + eval_caps.month_usd <= 3050
     assert eval_caps.month_usd <= main_caps.month_usd
     routing = Routing.load(ROOT / "config" / "models.toml")
     holds = routing.lab.pi_decision_hold_usd + routing.lab.faculty_hold_usd
