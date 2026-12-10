@@ -12,6 +12,7 @@ from pathlib import Path
 from turbopuffer import AsyncTurbopuffer
 
 from research.bulk.registry import DocRegistry
+from research.chat.audit import reconcile
 from research.chat.broker import RoomBroker, RoomSettings
 from research.chat.room import RoomManager, RoomRunner
 from research.chat.service import ConversationService, open_conversation_service
@@ -57,11 +58,28 @@ class Runtime:
     citation_db: CitationDB | None = None
     graph: GraphService | None = None
     _sweeper: asyncio.Task[None] | None = None
+    _auditor: asyncio.Task[None] | None = None
 
     def start_background(self) -> None:
-        """The citation sweep, every ``sweep_interval_s``, while the API runs."""
+        """The citation sweep, every ``sweep_interval_s``, while the API runs; one audit reconcile at start."""
         if self.citations is not None and self._sweeper is None:
             self._sweeper = asyncio.create_task(self._sweep_loop(), name="citation-sweep")
+        if self.conversations.audit is not None and self._auditor is None:
+            self._auditor = asyncio.create_task(self._audit_reconcile(), name="audit-reconcile")
+
+    async def _audit_reconcile(self) -> None:
+        """Re-send every stored conversation once (the writer skips what it has); retried until it succeeds."""
+        assert self.conversations.audit is not None
+        delay = 30.0
+        while True:
+            try:
+                result = await reconcile(self.conversations.audit, self.conversations.db, self.conversations.files)
+                log.info("audit reconcile: %s", result.model_dump())
+                return
+            except Exception:  # noqa: BLE001 - the writer may be restarting
+                log.warning("audit reconcile failed; retrying in %.0fs", delay, exc_info=True)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 1800.0)
 
     async def _sweep_loop(self) -> None:
         assert self.citations is not None
@@ -82,11 +100,12 @@ class Runtime:
     async def close(self) -> None:
         if self.graph is not None:
             self.graph.close()
-        if self._sweeper is not None:
-            self._sweeper.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._sweeper
-            self._sweeper = None
+        for task in (self._sweeper, self._auditor):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        self._sweeper = self._auditor = None
         await self.rooms.stop_all()
         await self.conversations.close()
         if self.discovery is not None:
@@ -178,7 +197,8 @@ async def build_runtime(
         gates, sandbox_mode = build_gates(settings)
     discovery = discovery or await build_discovery(settings, store, ledger=ledger)
     conversations = await open_conversation_service(settings.chat_db_url, settings.state_dir, store,
-                                                    index_memory=settings.chat_memory_index)
+                                                    index_memory=settings.chat_memory_index,
+                                                    audit_socket=settings.audit_socket)
     # Rooms get their own trace-free client on the same ledger and providers, so a room running
     # beside an epoch is never written into that epoch's trace.
     background = ModelClient(ledger, models.routing, models.providers)

@@ -266,6 +266,9 @@ def test_unit_installer_installs_committed_changes_only(tmp_path):
     "[Service]\nUser=research\nExecStart=+/bin/true\n",       # privileged exec prefix
     "[Service]\nUser=research\nAmbientCapabilities=CAP_SYS_ADMIN\nExecStart=/bin/true\n",
     "[Service]\nUser=research\nSupplementaryGroups=sudo\nExecStart=/bin/true\n",
+    "[Service]\nUser=research-audit\nExecStart=/bin/true\n",     # would become the audit log's owner
+    "[Service]\nUser=nobody\nExecStart=/bin/true\n",             # any user outside the allowlist
+    "[Service]\nUser=research\nGroup=research-audit\nExecStart=/bin/true\n",
 ])
 def test_unit_installer_refuses_units_that_would_run_privileged(tmp_path, body):
     repo, dest, _, git, run = _units_repo(tmp_path)

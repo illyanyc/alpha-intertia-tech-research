@@ -1,0 +1,32 @@
+[Unit]
+Description=Research audit Slack mirror (reads the log, posts to private channels over Socket Mode; never edits or deletes)
+After=network-online.target research-audit.service
+Wants=network-online.target
+
+[Service]
+User=research-audit
+Group=research-audit
+Environment=PYTHONPATH=/opt/research-audit/current/src
+Environment=AUDIT_STATE_DIR=/var/lib/research-audit
+# Root-owned, mode 600: SLACK_BOT_TOKEN, SLACK_APP_TOKEN, AUDIT_SLACK_INVITE (written by research-audit-slack-setup).
+LoadCredential=slack.env:/etc/research-audit/slack.env
+ExecStart=/opt/research-audit/current/venv/bin/python -m research.audit.cli mirror
+Restart=always
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/research-audit
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

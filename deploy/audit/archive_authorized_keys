@@ -1,0 +1,1 @@
+restrict,command="/usr/bin/rrsync -ro /var/lib/research-audit-exports/" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEx6D49wtcnbFdp0Cm125fNUKM7e9iVFkwqpbQGiNWwN illya-macbook audit-archive pull

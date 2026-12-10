@@ -1,0 +1,22 @@
+{
+  "display_information": {
+    "name": "Research Audit",
+    "description": "Read-only mirror of the research agents' conversations, from the append-only audit log.",
+    "background_color": "#1f2933"
+  },
+  "features": {
+    "bot_user": {"display_name": "research-audit", "always_online": true},
+    "slash_commands": [
+      {"command": "/audit", "description": "Recompute the audit log's hash chain now", "should_escape": false}
+    ]
+  },
+  "oauth_config": {
+    "scopes": {"bot": ["chat:write", "chat:write.customize", "groups:write", "groups:read", "commands"]}
+  },
+  "settings": {
+    "socket_mode_enabled": true,
+    "interactivity": {"is_enabled": false},
+    "org_deploy_enabled": false,
+    "token_rotation_enabled": false
+  }
+}

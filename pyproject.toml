@@ -19,6 +19,8 @@ dependencies = [
     "scipy>=1.18,<2",
     "pyarrow>=18,<23",
     "igraph>=0.11,<2",
+    "cryptography>=44",
+    "websockets>=13",
 ]
 
 [project.scripts]
@@ -36,6 +38,8 @@ research-developer = "research.selfdev.developer:main"
 research-scheduler = "research.selfdev.scheduler:main"
 research-citations = "research.citations.cli:main"
 research-worker = "research.workers.cli:main"
+research-audit = "research.audit.cli:main"
+research-audit-backfill = "research.chat.audit:main"
 
 [dependency-groups]
 dev = [

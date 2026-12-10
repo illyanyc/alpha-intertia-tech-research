@@ -81,6 +81,7 @@ a:hover { text-decoration: underline; }
 .nav-badge.bad { background: var(--bad-soft); color: var(--bad); }
 .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); display: flex; gap: 6px; }
 .sidebar-foot button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.sidebar-foot .audit-badge { border: 0; cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sidebar-foot svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.6; }
 
 .content { min-width: 0; display: flex; flex-direction: column; }

@@ -42,6 +42,10 @@ runcmd:
   - install -m 644 -o root -g root /srv/research/app/deploy/digitalocean/50-research-eval.rules /etc/polkit-1/rules.d/50-research-eval.rules
   - install -m 644 -o root -g root /srv/research/app/deploy/digitalocean/50-research-graph.rules /etc/polkit-1/rules.d/50-research-graph.rules
   - /usr/local/sbin/research-install-units
+  # Audit log, Slack mirror and nightly export: root-owned install from GitHub main (deploy/audit), kept current
+  # by research-audit-update.timer. Slack tokens: `research-audit-slack-setup` (interactive, run once).
+  - install -m 755 -o root -g root /srv/research/app/deploy/audit/install-audit.sh /usr/local/sbin/research-install-audit
+  - /usr/local/sbin/research-install-audit
   # The embedder unit is installed but not enabled: service.env points EMBEDDER_URL at Modal.
   - systemctl enable research-update.timer
   - curl -fsSL https://tailscale.com/install.sh | sh

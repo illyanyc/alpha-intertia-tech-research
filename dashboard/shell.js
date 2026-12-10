@@ -170,11 +170,40 @@
       topicSelect(),
       el("nav", { "aria-label": "Sections" }, groups),
       el("div", { class: "sidebar-foot" },
+        el("button", { class: "chip audit-badge", id: "audit-badge", type: "button", title: "Audit log: not checked yet",
+          onclick: () => loadAudit(true) }, "Audit …"),
         el("button", { class: "ghost small", id: "theme-toggle", type: "button", title: themeLabel(storedTheme()),
           onclick: () => setTheme(order[(order.indexOf(storedTheme()) + 1) % order.length]) }, icon("theme"), " Theme")));
     for (const [key, v] of Object.entries(pendingBadges)) badge(key, ...v);
     route();
+    loadAudit(false);
   }
+
+  // Audit-log badge: the writer recomputes the hash chain (click for a fresh check) and reports Slack mirror lag.
+  function auditView(s) {
+    if (!s.configured) return ["Audit off", "", "The audit writer is not configured (AUDIT_SOCKET unset)"];
+    if (!s.reachable) return ["Audit offline", "bad", `Audit writer unreachable (${s.error}); ${s.pending} records pending`];
+    const r = s.report, m = s.mirror || {};
+    const lines = [r.ok ? "Hash chain verified" : `Hash chain FAILED: ${r.problems.length} problems`,
+      `${r.events} events, head #${r.head_seq}, checked ${r.checked_at.slice(0, 19).replace("T", " ")} UTC`,
+      `Signed checkpoints: ${r.checkpoints} (last #${r.last_checkpoint_seq}, ${r.unsigned_tail} events after it)`,
+      `Rewrite attempts recorded: ${r.conflicts}`,
+      m.configured === false ? "Slack mirror: no token yet" : `Slack mirror: ${m.lag ?? "?"} behind` + (m.last_error ? ` (${m.last_error})` : "")];
+    for (const p of r.problems.slice(0, 5)) lines.push(`${p.kind}${p.seq != null ? " at #" + p.seq : ""}: ${p.detail}`);
+    const tone = !r.ok ? "bad" : (r.conflicts || (m.lag || 0) > 50 || m.last_error ? "warn" : "ok");
+    return [r.ok ? `Audit ✓ ${r.head_seq}` : "Audit ✗", tone, lines.join("\n")];
+  }
+  async function loadAudit(fresh) {
+    const b = document.getElementById("audit-badge"), token = sessionStorage.getItem("research-token");
+    if (!b || !token) return;
+    try {
+      const res = await fetch("/chat/audit" + (fresh ? "?fresh=true" : ""), { headers: { Authorization: "Bearer " + token } });
+      if (!res.ok) return;
+      const [text, tone, title] = auditView(await res.json());
+      b.textContent = text; b.title = title; b.className = "chip audit-badge" + (tone ? " " + tone : "");
+    } catch (e) { b.textContent = "Audit ?"; }
+  }
+  setInterval(() => loadAudit(false), 60000);
 
   const pendingBadges = {};
   function badge(key, text, tone) {

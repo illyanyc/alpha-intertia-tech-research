@@ -1,4 +1,5 @@
-"""Conversation service: every write goes to the database and to the conversation's JSONL file."""
+"""Conversation service: every write goes to the database, the conversation's JSONL file, and (when
+configured) the append-only audit log."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, SecretStr
 
+from research.chat.audit import AuditSink
 from research.chat.graph import ConversationGraph, build_graph
 from research.chat.jsonlog import JsonlConversationLog
 from research.chat.memory import ConversationMemory
@@ -34,10 +36,11 @@ class ImportResult(BaseModel):
 
 class ConversationService:
     def __init__(self, db: SqlConversationStore, files: JsonlConversationLog,
-                 memory: ConversationMemory | None = None) -> None:
+                 memory: ConversationMemory | None = None, audit: AuditSink | None = None) -> None:
         self.db = db
         self.files = files
         self.memory = memory
+        self.audit = audit
         self._lock = asyncio.Lock()
 
     async def close(self) -> None:
@@ -48,6 +51,8 @@ class ConversationService:
         async with self._lock:
             await self.db.upsert_conversation(c)
             await self.files.append_conversation(c)
+        if self.audit is not None:
+            await self.audit.record("conversation", c)
         return c
 
     async def post(self, m: Message) -> Message:
@@ -56,6 +61,8 @@ class ConversationService:
             m = m.model_copy(update={"seq": await self.db.next_seq(m.conversation_id)})
             await self.db.insert_message(m)
             await self.files.append_message(m)
+        if self.audit is not None:
+            await self.audit.record("message", m)
         return m
 
     async def finish(self, conversation_id: str, status: ConversationStatus, stop_reason: str | None) -> Conversation:
@@ -107,9 +114,11 @@ class ConversationService:
     async def import_(self, doc: ConversationExport) -> ImportResult:
         """Idempotent: known message ids are skipped; a clashing ``seq`` is moved to the end."""
         added = skipped = 0
+        audited: list[Conversation | Message] = []
         async with self._lock:
             for thread in doc.conversations:
                 await self.db.upsert_conversation(thread.conversation)
+                audited.append(thread.conversation)
                 used = {m.seq for m in await self.db.messages([thread.conversation.id])}
                 for m in sorted(thread.messages, key=lambda m: m.seq):
                     if m.conversation_id != thread.conversation.id:
@@ -121,16 +130,22 @@ class ConversationService:
                         m = m.model_copy(update={"seq": max(used, default=0) + 1})
                     used.add(m.seq)
                     await self.db.insert_message(m)
+                    audited.append(m)
                     added += 1
                 merged = ConversationThread(conversation=thread.conversation,
                                             messages=await self.db.messages([thread.conversation.id]))
                 await self.files.rewrite(merged)
+        if self.audit is not None:
+            for record in audited:
+                await self.audit.record("conversation" if isinstance(record, Conversation) else "message", record)
         return ImportResult(conversations=len(doc.conversations), messages_added=added, messages_skipped=skipped)
 
 
 async def open_conversation_service(
-    db_url: SecretStr | None, state_dir: Path, store: Store | None, *, index_memory: bool = False
+    db_url: SecretStr | None, state_dir: Path, store: Store | None, *, index_memory: bool = False,
+    audit_socket: Path | None = None,
 ) -> ConversationService:
     db = await open_conversation_store(db_url.get_secret_value() if db_url else None, state_dir / "chat.sqlite")
     memory = ConversationMemory(store) if (index_memory and store is not None) else None
-    return ConversationService(db, JsonlConversationLog(state_dir / "conversations"), memory)
+    audit = AuditSink(audit_socket) if audit_socket is not None else None
+    return ConversationService(db, JsonlConversationLog(state_dir / "conversations"), memory, audit)
