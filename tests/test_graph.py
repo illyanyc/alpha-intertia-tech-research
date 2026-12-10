@@ -7,6 +7,7 @@ stored data model. No network calls (the conftest guard fails any).
 import inspect
 import io
 import json
+import time
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -509,6 +510,30 @@ async def test_graph_api_and_page(tmp_path):
     source = GRAPH_PAGE.read_text()
     assert "innerHTML" not in source and "insertAdjacentHTML" not in source and "eval(" not in source
     assert "localStorage" not in source and "hints, not evidence" in source
+
+
+async def test_unbuilt_graph_can_be_built_from_the_page(tmp_path):
+    """A host whose scheduler never ran the graph job has no build; the page offers a free build instead of blank panels."""
+    settings = Settings(api_token=SecretStr(TOKEN), state_dir=tmp_path, repo_dir=tmp_path)
+    job_store(tmp_path)
+    store, _ = await seeded_store()
+    with TestClient(create_app(settings, store=store)) as c:
+        assert c.get("/graph/status", headers=H).json()["built"] is False
+        assert c.get("/graph/jobs", headers=H).json() is None
+        started = c.post("/graph/jobs", json={"concepts": False, "backup": False}, headers=H).json()["started"]
+        assert started["status"] == "running"
+        for _ in range(200):
+            job = c.get("/graph/jobs", headers=H).json()
+            if job["status"] != "running":
+                break
+            time.sleep(0.05)
+        assert job["status"] == "done" and job["concepts"] is None, job
+        st = c.get("/graph/status", headers=H).json()
+        assert st["built"] and st["info"]["in_corpus"] == "13"
+        assert c.get("/graph/clusters", headers=H).json()["items"]
+    page = GRAPH_PAGE.read_text()
+    assert 'id="unbuilt"' in page and "Build graph now" in page
+    assert 'api("/graph/jobs", { method: "POST", body: JSON.stringify({ concepts: false }) })' in page
 
 
 def test_graph_caps_are_separate_and_confirmed():
