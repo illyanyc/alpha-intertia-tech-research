@@ -100,8 +100,11 @@ expected_output_tokens = 8000
 
 [agents.formalizer]
 tier = "postdoc_formal"
-max_tokens = 4096
-expected_output_tokens = 2500
+# 4096 ran out with no text on 2026-12-10 (epoch 20261210T000026Z-b7f112): one Lean statement per
+# claim for a five-claim card needs more, and Sonnet's own reasoning draws on the same budget.
+max_tokens = 16000
+expected_output_tokens = 6000
+min_output_tokens = 8000
 
 [agents.lean]
 tier = "postdoc_formal"
