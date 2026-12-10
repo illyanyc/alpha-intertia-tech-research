@@ -208,15 +208,17 @@ class MechanismCard(BaseModel):
     phenomenon: str
     refused: bool
     statement: str
-    steps: list[str]
-    constraints: list[str]
-    supported_by: list[str]  # hit ids
-    ruled_out_by: list[str]
-    falsifier: str
-    math_claims: list[MathClaim]
-    inputs: list[InputParam]  # values the notebook is allowed to see
-    predictions: dict[str, float]  # hidden from the modeling agent
-    prediction_units: dict[str, str]
+    # Empty by default: a refusal has none of these, and a model that leaves an empty list out of a
+    # long card should not cost a repair call (epoch 20261209T163259Z-8f63fa failed three times that way).
+    steps: list[str] = Field(default_factory=list)
+    constraints: list[str] = Field(default_factory=list)
+    supported_by: list[str] = Field(default_factory=list)  # hit ids
+    ruled_out_by: list[str] = Field(default_factory=list)
+    falsifier: str = ""
+    math_claims: list[MathClaim] = Field(default_factory=list)
+    inputs: list[InputParam] = Field(default_factory=list)  # values the notebook is allowed to see
+    predictions: dict[str, float] = Field(default_factory=dict)  # hidden from the modeling agent
+    prediction_units: dict[str, str] = Field(default_factory=dict)
     confidence: Literal["high", "low", "none"]
     not_tested: list[str] = Field(default_factory=list, max_length=20,
                                   description="What this card asserts or assumes that no step of the epoch tests.")
@@ -228,6 +230,8 @@ class MechanismCard(BaseModel):
                 raise ValueError("a refused card has confidence none, no predictions, and no math claims")
         elif set(self.predictions) != set(self.prediction_units):
             raise ValueError("every prediction needs a unit, and every unit a prediction")
+        elif not self.falsifier.strip():
+            raise ValueError("a mechanism card (refused false) needs a falsifier")
         return self
 
 

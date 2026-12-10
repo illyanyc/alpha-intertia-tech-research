@@ -108,6 +108,7 @@ class AgentDeps:
         model: str | None = None,
         rooms_min: int = 0,
         allow_rooms: bool = True,
+        fill: dict[str, Any] | None = None,
     ) -> T:
         """``prompt`` picks the template when several roles share one; ``model`` must be the role's
         tier fallback or the escalation model (the client enforces it).
@@ -122,9 +123,9 @@ class AgentDeps:
             wrapped = await self.rooms.action_schema(schema, role, self.epoch_id, rooms_min)
         if wrapped is None:
             return await self.models.complete_json(self.epoch_id, role, system, user, schema, validate=validate,
-                                                   model=model)
+                                                   model=model, fill=fill)
         reply = await self.models.complete_json(self.epoch_id, role, system, user, wrapped, validate=validate,
-                                                model=model)
+                                                model=model, fill=fill)
         await self._open_rooms(role, ctx, getattr(reply, "open_rooms", []))
         return schema.model_validate(reply.model_dump(exclude={"open_rooms"}))
 

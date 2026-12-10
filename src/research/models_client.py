@@ -474,11 +474,15 @@ class ModelClient:
         *,
         validate: Callable[[T], None] | None = None,
         model: str | None = None,
+        fill: dict[str, Any] | None = None,
     ) -> T:
         """Call, parse, validate. On a bad reply, retry with the error appended, up to the repair limit.
 
         The model is shown the exact JSON Schema of ``schema``: a prompt that only names the model
-        ("Return JSON matching MechanismCard") lets it guess field names and types.
+        ("Return JSON matching MechanismCard") lets it guess field names and types. ``fill`` holds
+        fields the runner already knows (a card's corpus and phenomenon); they override the reply's.
+        A repair attempt sees its previous reply and the exact missing fields, so it fixes that object
+        instead of rewriting it and dropping others.
         """
         retries = self.routing.retry("json_repair", 2)
         shape = schema_block(schema)
@@ -494,7 +498,10 @@ class ModelClient:
                 floor = escalated_limit(completion.max_tokens, completion, self.routing.agents[role].max_tokens,
                                         self.routing.output_limit(completion.model))
             try:
-                obj = schema.model_validate(parse_json(completion.text))
+                data = parse_json(completion.text)
+                if fill and isinstance(data, dict):
+                    data = {**data, **fill}
+                obj = schema.model_validate(data)
                 if validate is not None:
                     validate(obj)
                 return obj
@@ -502,13 +509,27 @@ class ModelClient:
                 failure = describe_failure(completion, str(exc))
                 failures.append(failure)
                 log.warning("%s attempt %d on %s: %s", role, attempt, completion.model, failure.error)
-                prompt = (
-                    f"{user}\n\n{shape}\n\nYour previous reply was rejected:\n{failure.error}\n"
-                    f"Return only JSON matching {schema.__name__}, with every required field."
-                )
+                prompt = repair_prompt(user, shape, schema.__name__, failure.error, completion.text, exc)
         detail = "; ".join(f"attempt {f.attempt}: {f.error}" for f in failures)
         raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {detail}"[:4000],
                                failures)
+
+
+REPAIR_ECHO_CHARS = 12_000
+
+
+def repair_prompt(user: str, shape: str, name: str, error: str, previous: str, exc: Exception) -> str:
+    """The retry prompt: the task, the schema, the rejection, the exact missing fields, and the previous
+    reply to correct (models asked to "return the object again" drop fields they had)."""
+    missing = sorted({str(e["loc"][0]) for e in exc.errors() if e.get("type") == "missing" and e.get("loc")}) \
+        if isinstance(exc, ValidationError) else []
+    parts = [user, shape, f"Your previous reply was rejected:\n{error}"]
+    if missing:
+        parts.append(f"Missing required fields: {', '.join(missing)}. Add them; keep every field you already had.")
+    if previous.strip():
+        parts.append(f"Your previous reply, to correct rather than rewrite:\n{previous[:REPAIR_ECHO_CHARS]}")
+    parts.append(f"Return only JSON matching {name}, with every required field.")
+    return "\n\n".join(parts)
 
 
 def max_json_tokens(schema: type[BaseModel]) -> int:

@@ -29,4 +29,5 @@ async def run_solver(deps: AgentDeps, pack: EvidencePack, *, task: str | None = 
     """``task`` carries the PI's question or a referee's objections; ``model`` is the escalation model
     for the one rewrite the PI may buy."""
     ctx = await deps.context(pack.corpus, pack.phenomenon, scratch=pack, task=task)
-    return await deps.call_json("solver", ctx, MechanismCard, validate=lambda c: check_card(c, pack), model=model)
+    return await deps.call_json("solver", ctx, MechanismCard, validate=lambda c: check_card(c, pack), model=model,
+                                fill={"corpus": pack.corpus, "phenomenon": pack.phenomenon})
