@@ -18,6 +18,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from research.models import CoreProgress
+
 JobStatus = Literal["queued", "running", "paused", "done", "failed", "capped"]
 PAPER_STATES = ("discovered", "kept", "pruned", "stored", "wanted", "failed", "duplicate", "abstract")
 
@@ -201,3 +203,27 @@ class JobStore:
     def update_meta(self, job_id: str, openalex_id: str, meta: dict[str, Any]) -> None:
         self._exec("UPDATE papers SET meta = ?, doi = ?, updated_at = ? WHERE job_id = ? AND openalex_id = ?",
                    (json.dumps(meta), meta.get("doi"), now(), job_id, openalex_id))
+
+
+# Core papers in these states still wait for the crawl; every other state (stored, wanted, failed, duplicate,
+# pruned) has been processed.
+CORE_PENDING_STATES = ("discovered", "kept")
+
+
+def core_progress(db: Path, corpus: str) -> CoreProgress | None:
+    """The corpus's core (hop 0) crawl progress across its jobs, read-only; None when it has no crawl."""
+    if not db.exists():
+        return None
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT p.state, COUNT(DISTINCT p.openalex_id) FROM papers p JOIN jobs j "
+                           "ON j.job_id = p.job_id WHERE j.corpus = ? AND p.hop = 0 GROUP BY p.state",
+                           (corpus,)).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        con.close()
+    total = sum(n for _, n in rows)
+    if not total:
+        return None
+    return CoreProgress(corpus=corpus, done=sum(n for st, n in rows if st not in CORE_PENDING_STATES), total=total)

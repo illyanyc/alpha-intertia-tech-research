@@ -7,10 +7,12 @@ import contextlib
 import logging
 import os
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from turbopuffer import AsyncTurbopuffer
 
+from research.bulk.jobs import core_progress
 from research.bulk.registry import DocRegistry
 from research.chat.audit import reconcile
 from research.chat.broker import RoomBroker, RoomSettings
@@ -211,7 +213,8 @@ async def build_runtime(
                          scratch_root=settings.state_dir / "scratch", repo_dir=settings.repo_dir,
                          gates=gates, memory=VectorMemory(store), discovery=discovery, conversations=conversations,
                          lean_queue=LeanBatchQueue(settings.state_dir / "lean-batch"), citations=citations,
-                         graph=graph, rooms=broker)
+                         graph=graph, rooms=broker,
+                         core_progress=partial(core_progress, settings.state_dir / "ingest.sqlite"))
     return Runtime(settings=settings, store=store, ledger=ledger, models=models, prompts=prompts, sink=sink,
                    runner=runner, sandbox_mode=sandbox_mode, conversations=conversations, rooms=rooms,
                    broker=broker,

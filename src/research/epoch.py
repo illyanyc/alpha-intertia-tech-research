@@ -59,6 +59,7 @@ from research.ledger import CitationVerdicts, ClaimLedger, build_ledger, check_l
 from research.memory import VectorMemory, make_lesson
 from research.models import (
     Budget,
+    CoreProgress,
     Corpus,
     EvidencePack,
     LabRecord,
@@ -301,6 +302,8 @@ class EpochRunner:
     citations: CitationAgent | None = None
     graph: GraphService | None = None
     rooms: RoomBroker | None = None
+    # corpus -> its bulk crawl's core progress (None: no crawl); a kill is parked while the core is incomplete.
+    core_progress: Callable[[str], CoreProgress | None] | None = None
 
     @property
     def lab_enabled(self) -> bool:

@@ -320,7 +320,8 @@ class ReviewProposal(BaseModel):
 Verdict = Literal["accept", "minor", "major", "reject"]
 APPROVING_VERDICTS: frozenset[str] = frozenset({"accept", "minor"})
 Artifact = Literal["card", "work"]  # work = the blinded notebook plus the product path
-Decision = Literal["continue", "kill", "ship-candidate"]
+# "parked" is never the PI's choice: the runner turns a kill into it while the corpus's core crawl is incomplete.
+Decision = Literal["continue", "kill", "ship-candidate", "parked"]
 
 
 class Agenda(BaseModel):
@@ -397,12 +398,28 @@ class FacultyVerdict(BaseModel):
     findings: list[str] = Field(default_factory=list)
 
 
+class CoreProgress(BaseModel):
+    """How far a corpus's bulk crawl has processed its core (hop 0) papers."""
+
+    corpus: str
+    done: int
+    total: int
+
+    @property
+    def complete(self) -> bool:
+        return self.total > 0 and self.done >= self.total
+
+    def line(self) -> str:
+        return f"{self.done:,} of {self.total:,} core papers ({100 * self.done // max(self.total, 1)}%)"
+
+
 class LabRecord(BaseModel):
     """What the lab tiers added to one epoch."""
 
     agenda: Agenda | None = None
     referees: list[RefereeReport] = Field(default_factory=list)
     decision: EpochDecision | None = None
+    parked_at: CoreProgress | None = None  # the core crawl when a kill was parked
     authors: dict[str, str] = Field(default_factory=dict)  # artifact -> author model
     escalations: list[str] = Field(default_factory=list)
     lean_batch_queued: list[str] = Field(default_factory=list)

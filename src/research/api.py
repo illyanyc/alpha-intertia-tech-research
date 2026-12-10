@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
 from research.bulk.backfill import backfill_registry
-from research.bulk.jobs import JobStore
+from research.bulk.jobs import JobStore, core_progress
 from research.bulk.library_client import BulkLibraryClient
 from research.bulk.rawstore import raw_store_from_settings
 from research.chat.api import chat_router
@@ -367,6 +367,8 @@ def create_app(
             "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},
             "corpora": CORPUS_NAMESPACES,
             "topics": [t.model_dump() for t in topics()],
+            "core_crawl": {c: {"done": p.done, "total": p.total, "complete": p.complete} for c in CORPUS_NAMESPACES
+                           if (p := core_progress(rt.settings.state_dir / "ingest.sqlite", c))},
             "github": {"repo": f"https://github.com/{GITHUB_REPO}",
                        "pulls": f"https://github.com/{GITHUB_REPO}/pulls"},
         }

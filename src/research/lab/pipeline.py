@@ -24,7 +24,14 @@ from research.agents.research import run_research
 from research.agents.solver import run_solver
 from research.chat.handoffs import HandoffLog
 from research.checks import check_pack, check_refusal, compute_checks
-from research.lab.agents import latest_reports, revision_task, run_agenda, run_decision, run_referee
+from research.lab.agents import (
+    latest_reports,
+    park_if_incomplete,
+    revision_task,
+    run_agenda,
+    run_decision,
+    run_referee,
+)
 from research.lab.escalation import (
     EscalationBudget,
     card_rewrite_wanted,
@@ -98,6 +105,11 @@ async def run_lab_stages(
                                           referees=latest_reports(lab.referees), checks=checks,
                                           model_run=record.model, corpus=spec.corpus, phenomenon=spec.phenomenon,
                                           rooms=record.rooms, rooms_refused=record.rooms_refused)
+        if lab.decision is not None and lab.decision.decision == "kill" and runner.core_progress is not None:
+            progress = runner.core_progress(spec.corpus)
+            lab.decision = park_if_incomplete(lab.decision, progress)
+            if lab.decision is not None and lab.decision.decision == "parked":
+                lab.parked_at = progress
         await runner._stage(scratch, "decision", lab.decision)
         await handoffs.record(PI, "faculty", lab.decision, record.usage)
         lab.escalations = list(escalation.used)

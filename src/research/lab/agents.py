@@ -18,6 +18,7 @@ from research.checks import CheckResult
 from research.models import (
     Agenda,
     Artifact,
+    CoreProgress,
     EpochDecision,
     EvidencePack,
     MechanismCard,
@@ -142,5 +143,17 @@ async def run_decision(
         blocked = any(not c.passed for c in checks) or any(r.verdict == "reject" for r in referees)
         if d.decision == "ship-candidate" and blocked:
             raise ValueError("a failed runner check or a referee reject rules out ship-candidate")
+        if d.decision == "parked":
+            raise ValueError("decision is continue, kill or ship-candidate; the runner sets parked")
 
     return await deps.call_json("pi", ctx, EpochDecision, validate=validate, allow_rooms=False)
+
+
+def park_if_incomplete(decision: EpochDecision | None, progress: CoreProgress | None) -> EpochDecision | None:
+    """A kill decided while the corpus's core crawl is incomplete is parked, not final: the evidence base was
+    partial, and the scheduler requeues the phenomenon once the core finishes."""
+    if decision is None or decision.decision != "kill" or progress is None or progress.complete:
+        return decision
+    note = (f"Parked: the PI decided kill while the {progress.corpus} core crawl had processed {progress.line()}; "
+            "the scheduler requeues this phenomenon when the core finishes. PI rationale: ")
+    return decision.model_copy(update={"decision": "parked", "rationale": (note + decision.rationale)[:3000]})
