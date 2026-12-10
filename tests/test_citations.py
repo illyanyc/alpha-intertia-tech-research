@@ -528,3 +528,26 @@ def test_reports_from_before_the_arxiv_doi_fix_are_rechecked():
                          issues=[Issue(code="identifier_not_found", severity="block", evidence_id="arxiv-x#1",
                                        detail="10.48550/arXiv.2501.00001")])
     assert CHECKER_VERSION >= 3 and needs_retry(old)
+
+
+def test_a_recheck_replaces_the_stale_citations_check():
+    """After #66 re-checked WM-1, its report passed but the epoch's Citations check still showed the old block."""
+    from datetime import UTC, datetime  # noqa: PLC0415 - only this test builds a record
+
+    from research.checks import CheckResult  # noqa: PLC0415
+    from research.citations.agent import refresh_citation_check, stale_citation_check  # noqa: PLC0415
+    from research.epoch import EpochRecord, EpochSpec  # noqa: PLC0415
+
+    record = EpochRecord(
+        epoch_id="20261210T160147Z-76b707", spec=EpochSpec(corpus="energy-grid", phenomenon="world models"),
+        prompt_version=1, git_rev="abc", started_at=datetime(2026, 12, 10, 16, tzinfo=UTC),
+        checks=[CheckResult(name="Pack", passed=True),
+                CheckResult(name="Citations", passed=False, detail="3 blocking (identifier_not_found)")])
+    record.citations = CitationReport(report_id="cit-wm1", artifact_kind="epoch", artifact_key="e:epoch",
+                                      artifact_sha256="s", passed=True)
+    assert stale_citation_check(record)
+    refresh_citation_check(record)
+    assert not stale_citation_check(record)
+    cit = [c for c in record.checks if c.name == "Citations"]
+    assert len(cit) == 1 and cit[0].passed and "re-checked" in cit[0].detail
+    assert [c.name for c in record.checks] == ["Pack", "Citations"]
