@@ -564,7 +564,8 @@ def test_a_failing_recheck_with_a_different_summary_is_also_refreshed():
     record = EpochRecord(
         epoch_id="20261210T000026Z-b7f112", spec=EpochSpec(corpus="energy-grid", phenomenon="grid resonance"),
         prompt_version=1, git_rev="abc", started_at=datetime(2026, 12, 10, tzinfo=UTC),
-        checks=[CheckResult(name="Citations", passed=False, detail="15 claims, 7 sources; 70 blocking (not_in_manifest)")])
+        checks=[CheckResult(name="Citations", passed=False,
+                            detail="15 claims, 7 sources; 70 blocking (not_in_manifest)")])
     record.citations = CitationReport(report_id="cit-b7", artifact_kind="epoch", artifact_key="e:epoch",
                                       artifact_sha256="s", passed=False)
     assert stale_citation_check(record)
