@@ -1,6 +1,12 @@
-"""The scheduled graph job, run inside the API process (which holds the model keys and the bucket credentials).
+"""The scheduled graph job. ``POST /graph/jobs`` starts it, from the dashboard or ``research-scheduler``.
 
-``research-scheduler`` triggers it over HTTP wherever the scheduler runs (home machine or DigitalOcean):
+Where ``research-graph@.service`` is installed (the agent droplet) each job runs as its own unit,
+``research-graph@<job id>.service``, which loads the model keys and bucket credentials itself, so an API
+restart (every deploy) does not kill a build; polkit lets the ``research`` user start only those instances.
+The API writes the request to ``graph/requests/<job id>.json`` and the running job to ``graph/running.json``;
+the unit writes the result. Elsewhere (the home machine) the job runs inside the API process.
+
+The scheduler triggers it wherever it runs (home machine or DigitalOcean):
 
 * nightly, ``concepts=True``: incremental concept extraction behind the automated spot-check, then a rebuild
   and a Parquet backup to the bucket if anything changed;
@@ -16,6 +22,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import subprocess  # noqa: S404 - fixed systemctl argv, the unit name is validated
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +42,9 @@ from research.models_client import ModelClient
 
 log = logging.getLogger("research.graph.nightly")
 ModelsFactory = Callable[[], Awaitable[ModelClient]]
+UNIT_TEMPLATE = Path("/etc/systemd/system/research-graph@.service")
+JOB_ID = re.compile(r"^[0-9]{8}T[0-9]{12}Z$")  # new_build_id(); the polkit rule allows exactly these
+START_GRACE_S = 60  # a just-started unit may not be "activating" yet
 
 
 class GraphJobRequest(BaseModel):
@@ -92,12 +103,44 @@ def build_fingerprint(paths: GraphPaths) -> str | None:
     return row[0] if row else None
 
 
+class GraphUnit:
+    """Starts ``research-graph@<job id>.service`` and reports whether it is still running."""
+
+    def __init__(self, template: Path | None = None, systemctl: str = "systemctl") -> None:
+        self.template, self.systemctl = template or UNIT_TEMPLATE, systemctl
+
+    @property
+    def available(self) -> bool:
+        return self.template.exists()
+
+    @staticmethod
+    def name(job_id: str) -> str:
+        if not JOB_ID.match(job_id):
+            raise ValueError(f"not a graph job id: {job_id!r}")
+        return f"research-graph@{job_id}.service"
+
+    def start(self, job_id: str) -> None:
+        proc = subprocess.run([self.systemctl, "start", "--no-block", self.name(job_id)],  # noqa: S603
+                              capture_output=True, text=True, timeout=30, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(f"systemctl start {self.name(job_id)}: {proc.stderr.strip()[-300:]}")
+
+    def running(self, job_id: str) -> bool:
+        proc = subprocess.run([self.systemctl, "show", "-p", "ActiveState", "--value", self.name(job_id)],  # noqa: S603
+                              capture_output=True, text=True, timeout=10, check=False)
+        return proc.stdout.strip() in ("activating", "active", "reloading", "deactivating")
+
+
 class GraphJobs:
     def __init__(self, paths: GraphPaths, ingest_db: Path, *, models: ModelsFactory | None = None,
-                 raw: RawStore | None = None, settings: ExtractionSettings | None = None) -> None:
+                 raw: RawStore | None = None, settings: ExtractionSettings | None = None,
+                 unit: GraphUnit | None = None) -> None:
         self.paths, self.ingest_db, self.models, self.raw = paths, ingest_db, models, raw
         self.settings = settings
+        self.unit = unit if unit is not None and unit.available else None
         self._state = paths.root / "jobs.json"
+        self._running = paths.root / "running.json"
+        self.requests = paths.root / "requests"
         self._task: asyncio.Task[GraphJobResult] | None = None
         self._current: GraphJobResult | None = None
 
@@ -114,9 +157,57 @@ class GraphJobs:
 
     @property
     def running(self) -> GraphJobResult | None:
+        if self.unit is not None:
+            return self._unit_running()
         return self._current if self._task is not None and not self._task.done() else None
 
+    def _unit_running(self) -> GraphJobResult | None:
+        """The job in ``running.json`` while its unit runs; once it ends, a unit that wrote no result is failed."""
+        assert self.unit is not None
+        if not self._running.exists():
+            return None
+        current = GraphJobResult.model_validate_json(self._running.read_text())
+        last = self.last()
+        if last is None or last.job_id != current.job_id:
+            started = datetime.fromisoformat(current.started_at)
+            if self.unit.running(current.job_id) or (datetime.now(UTC) - started).total_seconds() < START_GRACE_S:
+                return current
+            current.status, current.finished_at = "failed", _now()
+            current.reason = f"{self.unit.name(current.job_id)} ended without a result (journalctl -u it)"
+            self._save(current)
+        self._running.unlink(missing_ok=True)
+        return None
+
+    def _trigger_unit(self, req: GraphJobRequest) -> GraphJobTrigger:
+        assert self.unit is not None
+        if (current := self._unit_running()) is not None:
+            return GraphJobTrigger(started=current, previous=self.last())
+        previous = self.last()
+        result = GraphJobResult(job_id=new_build_id(), status="running", request=req, started_at=_now())
+        self.requests.mkdir(parents=True, exist_ok=True)
+        (self.requests / f"{result.job_id}.json").write_text(req.model_dump_json())
+        self._running.write_text(result.model_dump_json(indent=1))
+        try:
+            self.unit.start(result.job_id)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            result.status, result.reason, result.finished_at = "failed", f"{type(exc).__name__}: {exc}"[:500], _now()
+            self._save(result)
+            self._running.unlink(missing_ok=True)
+        return GraphJobTrigger(started=result, previous=previous)
+
+    async def run_unit_job(self, job_id: str) -> GraphJobResult:
+        """The body of ``research-graph@<job id>.service``: run the request the API wrote, save the result."""
+        GraphUnit.name(job_id)
+        path = self.requests / f"{job_id}.json"
+        req = GraphJobRequest.model_validate_json(path.read_text())
+        try:
+            return await self.run(req, GraphJobResult(job_id=job_id, status="running", request=req, started_at=_now()))
+        finally:
+            path.unlink(missing_ok=True)
+
     def trigger(self, req: GraphJobRequest) -> GraphJobTrigger:
+        if self.unit is not None:
+            return self._trigger_unit(req)
         if (current := self.running) is not None:
             return GraphJobTrigger(started=current, previous=self.last())
         previous = self.last()

@@ -25,7 +25,7 @@ from research.bulk.jobs import JobStore
 from research.bulk.rawstore import LocalRawStore
 from research.config import Settings
 from research.epoch import EpochRecord, EpochSpec
-from research.graph import algo
+from research.graph import algo, nightly
 from research.graph.backup import backup_build
 from research.graph.build import _clusters, _title_terms, build_graph
 from research.graph.claims import ClaimStore
@@ -38,9 +38,10 @@ from research.graph.concepts import (
     clean,
     extract,
 )
+from research.graph.nightly import GraphJobRequest, GraphJobs, GraphUnit
 from research.graph.service import GraphNotBuilt, GraphService, UnknownNode
 from research.graph.source import JobStoreSource, MetaListSource, Work
-from research.graph.store import GraphPaths
+from research.graph.store import GraphPaths, new_build_id
 from research.models import (
     AddItemsRequest,
     EvidencePack,
@@ -575,6 +576,70 @@ async def test_unbuilt_graph_can_be_built_from_the_page(tmp_path):
     page = GRAPH_PAGE.read_text()
     assert 'id="unbuilt"' in page and "Build graph now" in page
     assert 'api("/graph/jobs", { method: "POST", body: JSON.stringify({ concepts: false }) })' in page
+
+
+class FakeUnit:
+    """Stands in for systemd: started instances run until the test ends them."""
+
+    available = True
+    name = staticmethod(GraphUnit.name)
+
+    def __init__(self, *, refuse: bool = False) -> None:
+        self.started: list[str] = []
+        self.active: set[str] = set()
+        self.refuse = refuse
+
+    def start(self, job_id: str) -> None:
+        if self.refuse:
+            raise RuntimeError("Interactive authentication required.")
+        self.name(job_id)
+        self.started.append(job_id)
+        self.active.add(job_id)
+
+    def running(self, job_id: str) -> bool:
+        return job_id in self.active
+
+
+async def test_graph_jobs_run_as_units_and_outlive_an_api_restart(tmp_path):
+    db, paths, unit = job_store(tmp_path), GraphPaths(tmp_path), FakeUnit()
+    started = GraphJobs(paths, db, unit=unit).trigger(GraphJobRequest(concepts=False, backup=False)).started
+    job_id = started.job_id
+    assert started.status == "running" and unit.started == [job_id]
+    request = (paths.root / "requests" / f"{job_id}.json").read_text()
+    assert GraphJobRequest.model_validate_json(request).concepts is False
+    # a deploy restarts the API: the new process still sees the unit's job and does not start a second one
+    restarted = GraphJobs(paths, db, unit=unit)
+    assert restarted.running is not None and restarted.running.job_id == job_id
+    assert restarted.trigger(GraphJobRequest()).started.job_id == job_id and unit.started == [job_id]
+    # the unit's process (research-graph unit-job) runs the request and writes the result
+    result = await GraphJobs(paths, db).run_unit_job(job_id)
+    unit.active.discard(job_id)
+    assert result.status == "done" and result.build is not None and paths.current() == result.build.build_id
+    assert not (paths.root / "requests" / f"{job_id}.json").exists()
+    assert restarted.running is None and restarted.last().job_id == job_id
+
+
+async def test_graph_unit_that_dies_or_cannot_start_is_reported_failed(tmp_path, monkeypatch):
+    db, paths = job_store(tmp_path), GraphPaths(tmp_path)
+    refused = GraphJobs(paths, db, unit=FakeUnit(refuse=True)).trigger(GraphJobRequest(concepts=False)).started
+    assert refused.status == "failed" and "authentication" in refused.reason
+    unit = FakeUnit()
+    jobs = GraphJobs(paths, db, unit=unit)
+    job_id = jobs.trigger(GraphJobRequest(concepts=False)).started.job_id
+    unit.active.clear()  # killed (OOM, reboot) before writing a result
+    assert jobs.running is not None  # still inside the start grace
+    monkeypatch.setattr(nightly, "START_GRACE_S", 0)
+    assert jobs.running is None
+    last = jobs.last()
+    assert last.job_id == job_id and last.status == "failed" and "ended without a result" in last.reason
+
+
+def test_graph_unit_names_are_job_ids_only():
+    assert GraphUnit.name(new_build_id()).startswith("research-graph@")
+    for bad in ("2026-12-10", "../x", "20261210T020834022638Z.service x", ""):
+        with pytest.raises(ValueError):
+            GraphUnit.name(bad)
+    assert not GraphUnit().available  # tests never see the droplet's template (conftest)
 
 
 def test_graph_caps_are_separate_and_confirmed():

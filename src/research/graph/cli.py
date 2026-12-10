@@ -3,6 +3,7 @@
     research-graph build [--job JOB_ID ...] [--no-concepts] [--backup]   # free: no model or API calls
     research-graph concepts [--limit N] [--reaudit] [--job JOB_ID ...]     # undergrad tier, automated spot-check
     research-graph job [--no-concepts] [--force]                          # the scheduled job, run by hand
+    research-graph unit-job JOB_ID                                        # body of research-graph@JOB_ID.service
     research-graph backup [BUILD_ID]                                      # Parquet to the private bucket
     research-graph status
     research-graph gaps [--concept LABEL] [--cluster N] [-n 20]
@@ -27,7 +28,7 @@ from research.graph.audit import extract_checked
 from research.graph.backup import backup_build
 from research.graph.build import build_from_paths
 from research.graph.concepts import ConceptStore, load_settings
-from research.graph.nightly import GraphJobRequest, GraphJobs
+from research.graph.nightly import GraphJobRequest, GraphJobResult, GraphJobs
 from research.graph.service import GraphService
 from research.graph.source import JobStoreSource
 from research.graph.store import GraphPaths, new_build_id
@@ -65,12 +66,21 @@ async def run_concepts(settings: Settings, args: argparse.Namespace) -> None:
     print(report.model_dump_json(indent=1))
 
 
-async def run_job(settings: Settings, args: argparse.Namespace) -> None:
+def cli_jobs(settings: Settings) -> GraphJobs:
     paths = GraphPaths(settings.state_dir)
-    jobs = GraphJobs(paths, settings.state_dir / "ingest.sqlite", models=lambda: graph_models(settings, paths),
+    return GraphJobs(paths, settings.state_dir / "ingest.sqlite", models=lambda: graph_models(settings, paths),
                      raw=raw_store_from_settings(settings))
-    result = await jobs.run(GraphJobRequest(concepts=not args.no_concepts, force=args.force))
+
+
+async def run_job(settings: Settings, args: argparse.Namespace) -> None:
+    result = await cli_jobs(settings).run(GraphJobRequest(concepts=not args.no_concepts, force=args.force))
     print(result.model_dump_json(indent=1))
+
+
+async def run_unit_job(settings: Settings, job_id: str) -> GraphJobResult:
+    result = await cli_jobs(settings).run_unit_job(job_id)
+    print(result.model_dump_json(indent=1))
+    return result
 
 
 async def run_backup(settings: Settings, build_id: str | None) -> None:
@@ -97,6 +107,8 @@ def main() -> None:
     j = sub.add_parser("job")
     j.add_argument("--no-concepts", action="store_true")
     j.add_argument("--force", action="store_true")
+    u = sub.add_parser("unit-job")
+    u.add_argument("job_id")
     bk = sub.add_parser("backup")
     bk.add_argument("build_id", nargs="?")
     sub.add_parser("status")
@@ -118,6 +130,9 @@ def main() -> None:
             asyncio.run(run_concepts(settings, args))
         case "job":
             asyncio.run(run_job(settings, args))
+        case "unit-job":
+            if asyncio.run(run_unit_job(settings, args.job_id)).status == "failed":
+                sys.exit(1)
         case "backup":
             asyncio.run(run_backup(settings, args.build_id))
         case "status":
