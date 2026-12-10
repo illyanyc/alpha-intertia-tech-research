@@ -22,18 +22,39 @@ if ! mkdir "$lock" 2>/dev/null; then
 fi
 trap 'rmdir "$lock"' EXIT
 
+# The bulk worker holds a crawl window in flight; restarting it drops that window, so it only restarts when a
+# file it imports (or its dependencies, ingest config or run wrapper) changed.
+bulk_affected() {
+  local changed modules
+  changed=$(git diff --name-only "$1" "$2")
+  echo "$changed" | grep -qE '^(uv\.lock|pyproject\.toml|config/ingest\.toml|deploy/run-with-env\.sh)$' && return 0
+  modules=$("$UV" run --quiet python -c '
+import pathlib, sys
+import research.bulk.cli
+root = pathlib.Path.cwd()
+for m in list(sys.modules.values()):
+    f = getattr(m, "__file__", None)
+    if f and m.__name__.startswith("research"):
+        print(pathlib.Path(f).resolve().relative_to(root))
+') || return 0
+  grep -qxF -f <(echo "$modules") <<<"$changed"
+}
+
 restart_services() {
+  local bulk="${1:-1}"
   case "$(uname -s)" in
     Darwin)
       for svc in api sandbox reviewer scheduler bulk worker; do
+        [ "$svc" = bulk ] && [ "$bulk" = 0 ] && continue
         launchctl kickstart -k "gui/$(id -u)/com.alphainertia.research.$svc" 2>/dev/null || true
       done ;;
     Linux)
       for svc in research-api research-reviewer research-scheduler research-bulk; do
+        [ "$svc" = research-bulk ] && [ "$bulk" = 0 ] && continue
         sudo -n systemctl restart "$svc" 2>/dev/null || systemctl --user restart "$svc" 2>/dev/null || true
       done ;;
   esac
-  log "services restarted"
+  [ "$bulk" = 0 ] && log "services restarted (bulk worker unaffected, left running)" || log "services restarted"
 }
 
 if ! git fetch --quiet origin "$BRANCH"; then
@@ -57,7 +78,7 @@ fi
 log "updating $current -> $target"
 git merge --ff-only --quiet "$target"
 if "$UV" sync --locked --quiet && "$UV" run --quiet pytest -q -x >"$LOG_DIR/update-tests.log" 2>&1; then
-  restart_services
+  if bulk_affected "$current" "$target"; then restart_services 1; else restart_services 0; fi
   log "now at $target"
 else
   log "tests failed on $target; rolling back to $current (see update-tests.log)"
