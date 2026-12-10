@@ -68,17 +68,35 @@ async def gather_hits(deps: AgentDeps, corpus: Corpus, queries: list[str]) -> li
     return sorted(best.values(), key=lambda h: -h.score)
 
 
+CARD_ROWS = 20  # a data card is a few chunks; fetch all of them
+
+
+async def named_card_hits(deps: AgentDeps, corpus: Corpus, named: list[PackSource]) -> list[Hit]:
+    """Every row of each named data card (a key-filtered search), so the card lands whole: epoch
+    20261210T180932Z-6515ea had four of the Kundur card's five chunks and missed the one with its loads."""
+    out: list[Hit] = []
+    for src in named:
+        resp = await deps.store.search(SearchRequest(corpus=corpus, query=src.title, k=CARD_ROWS,
+                                                     filters=SearchFilters(key=src.key)))
+        out += [h for h in resp.hits if h.id.split("#", 1)[0] == src.key]
+    return out
+
+
+def merge_hits(hits: list[Hit], extra: list[Hit]) -> list[Hit]:
+    seen = {h.id for h in hits}
+    return [*hits, *(h for h in extra if h.id not in seen and not seen.add(h.id))]
+
+
 def with_named(hits: list[Hit], labels: ResearchLabels, named: list[PackSource]) -> ResearchLabels:
-    """Every named case or dataset lands in the pack: its best hit goes to context if the labels left it
-    out, and a named source the store did not return becomes a gap."""
+    """Every named case or dataset lands in the pack whole: each of its chunks the labels left out goes to
+    context, and a named source the store did not return becomes a gap."""
     placed = set(labels.support + labels.contradict + labels.context)
     context, gaps = list(labels.context), list(labels.gaps)
     for src in named:
         own = [h for h in hits if h.id.split("#", 1)[0] == src.key]
         if not own:
             gaps.append(f"named source {src.key} ({src.title}) returned no hits")
-        elif not placed & {h.id for h in own}:
-            context.append(max(own, key=lambda h: h.score).id)
+        context += [h.id for h in own if h.id not in placed and h.id not in context]
     return labels.model_copy(update={"context": context, "gaps": gaps})
 
 
@@ -117,6 +135,7 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, mode
     queries += [src.title for src in named if src.title not in queries]
 
     hits = await deps.graph_rerank(await gather_hits(deps, corpus, queries))
+    hits = merge_hits(hits, await named_card_hits(deps, corpus, named))
     if not hits:
         return build_pack(corpus, phenomenon, [],
                           with_named([], ResearchLabels(gaps=[f"no hits for: {q}" for q in queries]), named))

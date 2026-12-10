@@ -218,7 +218,12 @@ class Routing(BaseModel):
         return self.retries.get(name, default)
 
     def output_limit(self, model: str) -> int | None:
-        return self.output_limits.get(model)
+        """The most a truncation retry may ask for: the model's real limit, lowered by
+        ``retries.truncation_max_tokens`` (a reply that thinks past that rarely finishes; epoch
+        20261210T181433Z-d1f757's Lean prover spent 128k tokens twice with no text)."""
+        limit = self.output_limits.get(model)
+        cap = self.retries.get("truncation_max_tokens")
+        return min(limit, cap) if limit and cap else limit or cap
 
     def call_limit(self, role: str, model: str) -> int:
         """max_tokens for the call: the answer budget plus any reasoning allowance, within the model's limit."""
@@ -493,10 +498,15 @@ class ModelClient:
             completion = await self.complete(epoch_id, role, system, prompt, attempt=attempt, model=model,
                                              min_tokens=floor)
             if completion.truncation in ESCALATE:
+                ceiling = self.routing.output_limit(completion.model)
+                if ceiling and completion.max_tokens >= ceiling:
+                    # Cut off at the ceiling: another attempt would pay for the same runaway reply.
+                    failures.append(describe_failure(completion, "cut off at the escalation ceiling"))
+                    break
                 # Still cut off after its own escalation: the repair attempt starts where the next
                 # escalation would have gone, rather than back at the route's budget.
                 floor = escalated_limit(completion.max_tokens, completion, self.routing.agents[role].max_tokens,
-                                        self.routing.output_limit(completion.model))
+                                        ceiling)
             try:
                 data = parse_json(completion.text)
                 if fill and isinstance(data, dict):
@@ -511,7 +521,7 @@ class ModelClient:
                 log.warning("%s attempt %d on %s: %s", role, attempt, completion.model, failure.error)
                 prompt = repair_prompt(user, shape, schema.__name__, failure.error, completion.text, exc)
         detail = "; ".join(f"attempt {f.attempt}: {f.error}" for f in failures)
-        raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {retries + 1} attempts: {detail}"[:4000],
+        raise JSONRepairFailed(f"{role}: {schema.__name__} invalid after {len(failures)} attempts: {detail}"[:4000],
                                failures)
 
 

@@ -182,6 +182,9 @@ research_queries = 3
 # A reply cut off at its output limit (or with only reasoning) is retried this many times with a raised
 # limit: what it used plus a full answer budget, at least double, within the caps and output_limits.
 truncation = 1
+# Ceiling for truncation retries and the repair floor, below the models' real limits: a reply still thinking at
+# 64k tokens rarely finishes, and the JSON repair stops there instead of paying for more maximum-budget attempts.
+truncation_max_tokens = 65536
 
 # Per-call output limits as each provider reports them (Anthropic Models API max_tokens; Modal
 # /v1/models max_output_length), checked 2026-12-10. A truncation retry never asks for more.

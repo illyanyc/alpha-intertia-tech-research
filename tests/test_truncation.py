@@ -4,12 +4,14 @@ import json
 from types import SimpleNamespace
 
 import httpx
+import pytest
 from pydantic import BaseModel
 
 from agentfakes import ledger
 from research.api import truncation_summary
 from research.models_client import (
     AnthropicProvider,
+    JSONRepairFailed,
     ModalModelProvider,
     ModelClient,
     ProviderReply,
@@ -202,3 +204,15 @@ def test_status_summary_counts_hits_recoveries_and_leftovers():
 
     rows = [row("length", False), row(None, True), row("reasoning_only", False), row("empty", False)]
     assert truncation_summary(rows) == {"hits": 2, "recovered": 1, "unrecovered": 1}
+
+
+async def test_a_runaway_reply_stops_at_the_escalation_ceiling(tmp_path):
+    """Epoch 20261210T181433Z-d1f757: the Lean prover thought through 32k, then 128k twice, with no text ($5.87)."""
+    provider = Scripted(*(cut(n, reasoning_tokens=n) for n in (32768, 65536, 65536, 65536)))
+    routing = Routing(agents={"solver": Route(model="fake-model", max_tokens=32768)},
+                      retries={"json_repair": 2, "truncation": 1, "truncation_max_tokens": 65536},
+                      output_limits={"fake-model": 128000})
+    mc = ModelClient(await ledger(tmp_path, epoch_usd=50, day_usd=100, month_usd=1000), routing, {"fake": provider})
+    with pytest.raises(JSONRepairFailed, match="invalid after 1 attempts"):
+        await mc.complete_json("e1", "solver", "sys", "go", Out)
+    assert provider.limits == [32768, 65536]  # one escalation to the ceiling, then no paid repair attempts

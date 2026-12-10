@@ -83,6 +83,10 @@ async def test_replayed_agenda_puts_the_kundur_card_in_the_evidence_pack(tmp_pat
     pack = await run_research(deps, "energy-grid", PHENOMENON, agenda=AGENDA)
     ids = [h.id for h in pack.support + pack.contradict + pack.context]
     assert any(i.startswith(KUNDUR + "#") for i in ids), ids
+    # The whole card lands (epoch 20261210T180932Z-6515ea missed the chunk holding the Kundur loads).
+    rows = len([p for p in (pack_for("energy-grid").root / "cards/kundur-two-area.md").read_text().split("\n\n")
+                if p.strip() and not p.startswith("#")][:3])
+    assert sorted(i for i in ids if i.startswith(KUNDUR + "#")) == [f"{KUNDUR}#{n}" for n in range(rows)]
     assert any(i.startswith("gridbench-oscillation-modes#") for i in ids)
     assert "The PI's question" in seen[0] and "Kundur two-area" in seen[0]  # the planner sees the agenda
 
