@@ -168,10 +168,15 @@ def numeric_literals(source: str) -> list[str]:
     return _NUMBER.findall(source)
 
 
-def predicted_literals(source: str, predictions: dict[str, float]) -> list[str]:
-    """Numeric literals in the source equal (to 1e-9 relative) to a nonzero predicted value."""
+def predicted_literals(source: str, predictions: dict[str, float],
+                       inputs: dict[str, float] | None = None) -> list[str]:
+    """Numeric literals in the source equal (to 1e-9 relative) to a nonzero predicted value. A prediction
+    that equals a declared input (a null model at the chance level the card cites) is given to the notebook
+    anyway, so writing it is not a leak."""
     found = []
-    targets = [abs(v) for v in predictions.values() if v != 0]
+    given = [abs(v) for v in (inputs or {}).values()]
+    targets = [abs(v) for v in predictions.values()
+               if v != 0 and not any(abs(abs(v) - g) <= 1e-9 * abs(v) for g in given)]
     for token in numeric_literals(source):
         value = float(token)
         if any(abs(value - t) <= 1e-9 * t for t in targets):
@@ -299,7 +304,7 @@ class SandboxGates:
         for model in notebook_models(deps.models.routing):
             draft = await run_modeling(deps, task, feedback, model=model)
             library, nb = draft.library, notebook_json(draft.cells)
-            if literals := predicted_literals("\n".join(draft.cells), predicted):
+            if literals := predicted_literals("\n".join(draft.cells), predicted, inputs):
                 log = f"rejected: notebook contains predicted literals {literals[:3]}"
                 break  # do not iterate toward hidden numbers
             pname, perturbed = perturbed_inputs(inputs)
