@@ -5,6 +5,7 @@ import plistlib
 import py_compile
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -60,8 +61,30 @@ def test_api_unit_loads_keys_as_a_credential_not_environment():
 def test_update_script_only_fast_forwards_and_tests_before_restart():
     script = (DEPLOY / "update.sh").read_text()
     assert "merge --ff-only" in script and "--is-ancestor" in script
-    assert script.index("pytest") < script.index("restart_services\n  log \"now at")
+    assert script.index("pytest") < script.index("restart_services 1; else restart_services 0; fi\n  log \"now at")
     assert "rolling back" in script
+
+
+def test_update_script_restarts_bulk_only_when_its_imports_change(tmp_path):
+    script = (DEPLOY / "update.sh").read_text()
+    fn = script[script.index("bulk_affected() {"):script.index("\n}\n", script.index("bulk_affected() {")) + 3]
+    repo = Path(__file__).resolve().parents[1]
+    fake_uv = tmp_path / "uv"
+    fake_uv.write_text(f'#!/bin/sh\nshift 2\nshift\nexec {sys.executable} "$@"\n')  # drop "run --quiet python"
+    fake_uv.chmod(0o755)
+    probe = tmp_path / "probe.sh"
+    probe.write_text(f'set -euo pipefail\nUV={fake_uv}\n{fn}\n'
+                     'git() { printf "%s\\n" $CHANGED; }\n'
+                     'if bulk_affected a b; then echo yes; else echo no; fi\n')
+
+    def affected(*changed: str) -> str:
+        env = {**os.environ, "CHANGED": " ".join(changed)}
+        return subprocess.run(["bash", str(probe)], cwd=repo, env=env, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    assert affected("src/research/bulk/pipeline.py") == "yes"
+    assert affected("config/ingest.toml") == "yes"
+    assert affected("dashboard/README.md", "tests/test_deploy.py") == "no"
 
 
 def test_scheduler_is_restarted_by_the_updater_and_never_reads_service_env():
