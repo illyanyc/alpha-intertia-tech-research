@@ -35,6 +35,7 @@ from research.bulk.sources import (
     UnpaywallSource,
     open_access_landings,
 )
+from research.citations.db import CitationDB
 from research.config import Settings
 from research.models import AddItemsRequest, ItemRow
 from research.store import Store
@@ -905,3 +906,22 @@ def test_kept_papers_come_lower_hop_first(tmp_path):
     for oid in ("W1", "W2", "W9"):
         jobs.mark(job, oid, "kept")
     assert [p["openalex_id"] for p in jobs.papers(job, states=("kept",), limit=2)] == ["W9", "W1"]
+
+
+async def test_bulk_worker_records_what_it_writes_in_the_citation_manifest(tmp_path, monkeypatch):
+    """Cited crawl papers were all 'not_in_manifest' (blocking) because only the API's store recorded sources."""
+    reg = DocRegistry(tmp_path / "library.sqlite")
+    store = Store(FakeTurbopuffer(), registry=reg)
+    monkeypatch.setattr(cli, "build_store", lambda settings: store)
+    settings = Settings(state_dir=tmp_path, embedder_bulk_url="https://embed.example")
+    ingest, http = await cli.build(settings, IngestConfig.load())
+    try:
+        await ingest.store.upsert(AddItemsRequest(corpus="energy-grid", source_key="openalex:W1", rows=[
+            ItemRow(id="openalex:W1#a", modality="abstract", vector=unit(1), title="T", text="abs", kind="seed")]))
+    finally:
+        await http.aclose()
+    db = await CitationDB(tmp_path / "citations.sqlite").open()
+    try:
+        assert await db.in_manifest("energy-grid", "openalex:W1")
+    finally:
+        await db.close()

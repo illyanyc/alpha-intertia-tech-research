@@ -278,6 +278,11 @@ def create_app(
             raise HTTPException(401, "login code is invalid, used, or expired; run research-dashboard again")
         return LoginSession(token=session, expires_in_s=SESSION_TTL_S)
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Response:
+        """No icon; answering keeps a 404 out of every page's console."""
+        return Response(status_code=204)
+
     @app.get("/healthz")
     async def healthz() -> dict[str, object]:
         return {"ok": True, "corpora": CORPUS_NAMESPACES}
