@@ -7,7 +7,7 @@ No network calls and no model calls: everything comes from the job store and ``c
 2. ``cites`` from in-corpus works, ``authored_by``, ``affiliated_with``;
 3. concepts merged by canonical label, ``mentions_concept``, ``concept_related`` (aggregated co-occurrence
    plus typed relations that carry their quoted span);
-4. clusters by label propagation over direct citations plus bibliographic coupling, ``in_cluster``;
+4. clusters by Leiden over direct citations plus sparsified bibliographic coupling, ``in_cluster``;
 5. PageRank over ``cites``; ``predicted_link``, the global gap list (unlinked concept pairs by Adamic-Adar).
 
 The new file is published by replacing ``graph/current`` only after every table is written.
@@ -16,16 +16,16 @@ The new file is published by replacing ``graph/current`` only after every table 
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
-from itertools import combinations
+from itertools import combinations, pairwise
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pyarrow as pa
 from pydantic import BaseModel
-from scipy import sparse
 
 from research.graph import algo
 from research.graph.concepts import ConceptStore, canonical, canonical_concepts, concept_id
@@ -35,6 +35,15 @@ from research.graph.store import GraphPaths, create_build, new_build_id
 MAX_GAP_CONCEPTS = 5000
 MAX_PREDICTED = 500
 COUPLING_MAX_CITERS = 500  # a reference cited by more corpus papers than this says little about topic
+CLUSTER_NEIGHBOURS = 15  # coupling links kept per paper before clustering
+DIRECT_CITATION_WEIGHT = 0.5  # on the coupling graph's cosine scale (0..1)
+# Modularity's resolution limit grows with the graph, so resolution grows as sqrt(papers / this): 1 up to 5,500
+# papers, ~3 at 50,000 (about 50 clusters on the energy-grid corpus).
+CLUSTER_RESOLUTION_PAPERS = 5500
+MIN_TERM_LIFT = 2.0  # a label term is at least this many times more common in its cluster than in the corpus
+TITLE_STOPWORDS = frozenset(
+    "a an and are as at based between by for from in into its of on or over the their to towards toward under "
+    "using via with without new novel study studies analysis approach method methods review case paper".split())
 
 
 class BuildSummary(BaseModel):
@@ -65,32 +74,67 @@ def _insert(con: Any, table: str, columns: dict[str, list[Any]], schema: pa.Sche
     return n
 
 
+def cluster_resolution(n: int) -> float:
+    return max(1.0, math.sqrt(n / CLUSTER_RESOLUTION_PAPERS))
+
+
 def _clusters(works: list[Work], idx: algo.NodeIndex) -> np.ndarray:
     """Cluster label per in-corpus work (same order as ``works``), -1 for unclustered."""
     corpus = [w for w in works if w.in_corpus]
     local = algo.NodeIndex(w.work_id for w in corpus)
     direct: list[tuple[int, int]] = []
-    citers: dict[str, list[int]] = defaultdict(list)
+    incidence: list[tuple[int, int]] = []
     for w in corpus:
         i = local.pos[w.work_id]
         for r in set(w.refs):
             if r in local.pos:
                 direct.append((i, local.pos[r]))
             if r in idx.pos:
-                citers[r].append(i)
-    s = algo.matrix(len(local), direct, symmetric=True)
-    rows, cols, vals = [], [], []
-    for group in citers.values():
-        if len(group) < 2 or len(group) > COUPLING_MAX_CITERS:
-            continue
-        w = 0.5 / math.log(len(group) + 1)
-        for a, b in combinations(sorted(group), 2):
-            rows += [a, b]
-            cols += [b, a]
-            vals += [w, w]
-    if rows:
-        s = (s + sparse.csr_matrix((vals, (rows, cols)), shape=s.shape)).tocsr()
-    return algo.compact_labels(algo.label_propagation(s))
+                incidence.append((i, idx.pos[r]))
+    links = algo.coupling_graph(len(local), len(idx), incidence, k=CLUSTER_NEIGHBOURS, max_citers=COUPLING_MAX_CITERS)
+    cites = algo.matrix(len(local), direct, symmetric=True)
+    cites.data[:] = DIRECT_CITATION_WEIGHT
+    return algo.compact_labels(algo.leiden((links + cites).tocsr(), resolution=cluster_resolution(len(local))))
+
+
+def _stems(term: str) -> set[str]:
+    return {w.removesuffix("s") for w in term.split()}
+
+
+def _title_terms(titles: dict[int, list[str]], n: int = 3) -> dict[int, list[str]]:
+    """Each cluster's most distinctive title words and bigrams, by class-based TF-IDF.
+
+    A term scores its share of the cluster's titles times log(1 + mean term mass per cluster / the term's
+    total count), so words common to the whole corpus ("power", "grid") lose to words specific to one cluster;
+    a tie goes to the shorter term.
+    Picked terms share no word (ignoring a plural "s") with each other.
+    """
+    counts: dict[int, Counter] = {}
+    for k, ts in titles.items():
+        c: Counter = Counter()
+        for t in ts:
+            words = [w if len(w) > 2 and w not in TITLE_STOPWORDS else None
+                     for w in re.findall(r"[a-z][a-z0-9-]+", (t or "").lower())]
+            c.update({w for w in words if w} | {f"{a} {b}" for a, b in pairwise(words) if a and b})
+        counts[k] = c
+    total: Counter = Counter()
+    for c in counts.values():
+        total.update(c)
+    mean = sum(total.values()) / max(1, len(counts))
+    n_titles = sum(len(ts) for ts in titles.values())
+    out: dict[int, list[str]] = {}
+    for k, c in counts.items():
+        size, floor = len(titles[k]), max(2, 0.03 * len(titles[k]))
+        scored = sorted((-cnt / size * math.log(1 + mean / total[t]), len(t.split()), t) for t, cnt in c.items()
+                        if cnt >= floor and cnt / size >= MIN_TERM_LIFT * total[t] / n_titles)
+        picked: list[str] = []
+        for _, _, t in scored:
+            if not any(_stems(t) & _stems(p) for p in picked):
+                picked.append(t)
+            if len(picked) == n:
+                break
+        out[k] = picked
+    return out
 
 
 def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore | None = None,
@@ -157,8 +201,10 @@ def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore
     cluster_concepts: dict[int, Counter] = defaultdict(Counter)
     cluster_topics: dict[int, Counter] = defaultdict(Counter)
     cluster_size: Counter = Counter()
+    cluster_titles: dict[int, list[str]] = defaultdict(list)
     for work_id, k in cluster_of.items():
         cluster_size[k] += 1
+        cluster_titles[k].append(known[work_id].title)
         cluster_concepts[k].update(by_work.get(work_id, ()))
         if known[work_id].topic:
             cluster_topics[k][known[work_id].topic] += 1
@@ -214,9 +260,11 @@ def build_graph(source: WorkSource, paths: GraphPaths, *, concepts: ConceptStore
         ks = sorted(cluster_size)
         tops = {k: [info[c]["label"] for c, _ in cluster_concepts[k].most_common(5) if c in info] for k in ks}
         topic = {k: (cluster_topics[k].most_common(1)[0][0] if cluster_topics[k] else None) for k in ks}
+        terms = _title_terms(cluster_titles)
         _insert(con, "clusters", {
             "cluster_id": ks, "size": [cluster_size[k] for k in ks],
-            "label": [", ".join(tops[k][:3]) or (f"topic {topic[k]}" if topic[k] else f"cluster {k}") for k in ks],
+            "label": [", ".join(tops[k][:3] or terms[k]) or (f"topic {topic[k]}" if topic[k] else f"cluster {k}")
+                      for k in ks],
             "top_concepts": [tops[k] for k in ks], "top_topic": [topic[k] for k in ks],
         }, pa.schema([("cluster_id", pa.int32()), ("size", pa.int32()), ("label", pa.string()),
                       ("top_concepts", pa.list_(pa.string())), ("top_topic", pa.string())]))
