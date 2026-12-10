@@ -9,7 +9,7 @@ from labfakes import lab_routing
 from research.lab.escalation import check_lab_routing
 from research.models_client import Routing
 from research.selfdev.guard import protected_kind
-from research.spend import PriceTable
+from research.spend import Caps, PriceTable
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,3 +89,36 @@ def test_lab_rules_catch_bad_configs():
                                   "src/research/lab/independence.py", "src/research/lab/escalation.py"])
 def test_selfdev_bot_cannot_edit_the_lab_audit(path):
     assert protected_kind(path) == "protected_core"
+
+
+WORST_INPUT_TOKENS = 20_000  # about twice the largest PI or solver prompt seen on 2026-12-09
+
+
+def worst_epoch_usd(r: Routing, table: PriceTable) -> float:
+    """Single-pass worst case of a lab epoch: every call on the longest path at its max_tokens."""
+    def cost(role: str, model: str | None = None) -> float:
+        return table.cost(model or r.agents[role].model, WORST_INPUT_TOKENS, r.agents[role].max_tokens)
+
+    escalation = r.escalation_model()
+    rounds = 1 + r.lab.card_revisions
+    return (
+        2 * cost("pi")  # agenda and decision
+        + 2 * (cost("research") + cost("research", r.fallback("research")))
+        + rounds * cost("solver") + cost("solver", escalation)  # the escalation's costliest use
+        + (rounds + 1) * cost("validator_card")
+        + cost("formalizer") + r.retry("lean_attempts", 2) * cost("lean")
+        + r.retry("notebook_attempts", 2) * cost("modeling") + cost("modeling", r.fallback("modeling"))
+        + cost("engineering") + cost("validator_work")
+        + 2 * cost("citation_check") + cost("citation_referee_card") + cost("citation_referee_work")
+        + r.lab.faculty_hold_usd
+    )
+
+
+def test_shipped_caps_fit_the_worst_case_epoch():
+    r, table, caps = Routing.load(), PriceTable.load(), Caps.load()
+    worst = worst_epoch_usd(r, table)
+    assert worst == pytest.approx(9.06, abs=0.01)
+    assert worst <= caps.epoch_usd
+    assert caps.epochs_per_day * caps.epoch_usd <= caps.day_usd + 1e-9
+    pi = r.agents["pi"]
+    assert r.lab.pi_decision_hold_usd >= table.cost(pi.model, 25_000, pi.max_tokens) - 1e-9

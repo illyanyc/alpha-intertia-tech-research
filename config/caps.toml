@@ -1,13 +1,19 @@
-# Spend caps in USD, set 2026-12-09 under Illya's delegation: conservative for phase one.
-# The dashboard and the reviewer can only lower these for the running process.
-# Lab routing (models.toml): a full epoch is estimated at about $1.91, a refused one at about $1.23.
+# Spend caps in USD, set under Illya's delegation (2026-12-09, raised 2026-12-10 for 32k-output PI
+# and researcher calls). The dashboard and the reviewer can only lower these for the running process.
 # Reservations price input at the input rate plus expected output at the output rate; max_tokens is
 # clamped per call so the worst case still fits these caps.
+#
+# epoch_usd fits the single-pass worst case of a lab epoch: every call on the longest path (card
+# revision, the PI-model rewrite, research and notebook fallbacks, citation referees, the faculty
+# hold) at its max_tokens with 20k input tokens, about $9.06 (tests/test_lab_config.py recomputes it).
+# day_usd holds epochs_per_day worst-case epochs. month_usd stays $150: with the eval share ($40) the
+# total ceiling must stay at or under $200 (tests/test_deploy.py). A typical full epoch is about $2.25
+# with the expected outputs, so the month cap, not the day cap, limits sustained spend.
 # The smoke epoch on 2026-12-09 cost $0.16.
 
 confirmed = true
 
-epoch_usd = 2.00
-day_usd = 10.00
+epoch_usd = 9.50
+day_usd = 28.50
 month_usd = 150.00
 epochs_per_day = 3

@@ -69,9 +69,12 @@ class AnthropicProvider:
         self._client = AsyncAnthropic(api_key=api_key)
 
     async def complete(self, *, model: str, system: str, user: str, max_tokens: int) -> ProviderReply:
-        msg = await self._client.messages.create(
+        # Streamed: the SDK refuses a non-streaming request whose max_tokens could run past 10 minutes
+        # (about 21k tokens).
+        async with self._client.messages.stream(
             model=model, max_tokens=max_tokens, system=system, messages=[{"role": "user", "content": user}]
-        )
+        ) as stream:
+            msg = await stream.get_final_message()
         text = "".join(getattr(b, "text", "") for b in msg.content if b.type == "text")
         thinking = "\n".join(getattr(b, "thinking", "") for b in msg.content if b.type == "thinking")
         return ProviderReply(
