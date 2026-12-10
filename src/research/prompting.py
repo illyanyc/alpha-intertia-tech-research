@@ -26,6 +26,9 @@ from pydantic import BaseModel, Field
 from research.models import Budget, EvidencePack, Hit, Lesson
 
 MAX_HITS = 12
+# A whole pack, since the stages after research may cite only what they are shown; a named data card
+# alone is several chunks. The prompt budget drops context hits before this cap matters.
+MAX_PACK_HITS = 96
 MAX_LESSONS = 5
 MAX_GRAPH_HINTS = 8
 MAX_FAILURES = 3
@@ -84,7 +87,7 @@ def trim_hits(hits: list[Hit], limit: int = MAX_HITS) -> list[Hit]:
     return hits[:limit]
 
 
-def trim_pack(pack: EvidencePack, limit: int = MAX_HITS, *, drop_context: bool = False) -> EvidencePack:
+def trim_pack(pack: EvidencePack, limit: int = MAX_PACK_HITS, *, drop_context: bool = False) -> EvidencePack:
     """Keep support and contradict first; context fills whatever room is left."""
     support = pack.support[:limit]
     contradict = pack.contradict[: max(0, limit - len(support))]

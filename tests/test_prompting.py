@@ -60,9 +60,18 @@ def test_research_agent_never_gets_hits_or_scratch():
     assert "quote 1" not in text and "Previous stage" not in text
 
 
-def test_hits_capped_at_twelve_support_first():
-    trimmed = trim_pack(pack(n_support=10, n_context=10))
+def test_pack_trim_keeps_support_first():
+    trimmed = trim_pack(pack(n_support=10, n_context=10), limit=12)
     assert len(trimmed.support) == 10 and len(trimmed.context) == 2
+
+
+def test_solver_sees_every_hit_of_a_grid_sized_pack():
+    """Epoch 22fe72 refused because the solver saw 12 of 61 pack hits: the case, damping, harmonic and
+    storage chunks were in the pack but cut from the prompt."""
+    big = pack(n_support=26, n_context=35)
+    text = assemble("solver", PromptContext(corpus="negative-energy", phenomenon="p", scratch=big))
+    for h in big.support + big.context:
+        assert f'"{h.id}"' in text
 
 
 def test_budget_drops_lessons_then_context_never_support():
