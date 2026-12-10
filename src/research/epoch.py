@@ -91,6 +91,9 @@ class EpochSpec(BaseModel):
     config_name: str | None = None
     # Where the epoch runs: "cloud" (this process) or a registered worker's name. None: the dashboard default.
     target: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
+    # Re-certify an earlier epoch's card: reuse its agenda, pack and accepted card, and run only the
+    # formalizer, Lean, notebook, product and work-referee stages (lab mode only).
+    seed_epoch: str | None = Field(default=None, pattern=r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
 
 
 class UsageLine(BaseModel):
@@ -446,6 +449,8 @@ class EpochRunner:
     async def _stages(
         self, deps: AgentDeps, spec: EpochSpec, record: EpochRecord, scratch: Scratch, handoffs: HandoffLog
     ) -> None:
+        if spec.seed_epoch:
+            raise ValueError("re-certifying a seed epoch needs the lab pipeline ([lab] enabled = true)")
         record.pack = await run_research(deps, spec.corpus, spec.phenomenon)
         await self._stage(scratch, "pack", record.pack)
         await handoffs.record("research", "solver", record.pack, record.usage)
