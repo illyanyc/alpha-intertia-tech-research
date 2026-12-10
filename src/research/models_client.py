@@ -30,11 +30,15 @@ from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from research.lab.settings import EscalationSettings, LabSettings, LeanBatchSettings
-from research.spend import CONFIG_DIR, SpendLedger, estimate_tokens
+from research.spend import CONFIG_DIR, Reservation, SpendError, SpendLedger, estimate_tokens
 
 log = logging.getLogger("research.models_client")
 
 ReasoningKind = Literal["raw", "summarized", "none"]
+# length: stopped at the output limit. reasoning_only: no answer text, only reasoning (the budget went to
+# thinking). empty: no text and no reasoning on a normal stop (a provider fault; not a budget problem).
+TruncationKind = Literal["length", "reasoning_only", "empty"]
+TruncationAction = Literal["escalated", "refused_by_caps", "at_model_limit", "retries_used"]
 MEASURED_AFTER_EPOCHS = 10
 
 
@@ -45,6 +49,20 @@ class ProviderReply(BaseModel):
     reasoning: str | None = None
     reasoning_kind: ReasoningKind = "none"
     stop_reason: str | None = None  # as the provider reports it: end_turn, max_tokens, stop, length, ...
+    reasoning_tokens: int = 0  # part of output_tokens the provider reports as reasoning/thinking
+
+
+class Truncation(BaseModel):
+    """One reply that hit its budget, and what the client did about it."""
+
+    kind: TruncationKind
+    model: str
+    max_tokens: int
+    output_tokens: int
+    reasoning_tokens: int
+    stop_reason: str | None
+    action: TruncationAction
+    next_max_tokens: int | None = None
 
 
 class Completion(ProviderReply):
@@ -54,6 +72,8 @@ class Completion(ProviderReply):
     cost_usd: float
     attempt: int = 1
     max_tokens: int = 0
+    truncation: TruncationKind | None = None  # of this reply, after any recovery
+    recovered: list[Truncation] = Field(default_factory=list)  # earlier replies in this call that hit the limit
 
 
 class Provider(Protocol):
@@ -77,6 +97,9 @@ class AnthropicProvider:
             msg = await stream.get_final_message()
         text = "".join(getattr(b, "text", "") for b in msg.content if b.type == "text")
         thinking = "\n".join(getattr(b, "thinking", "") for b in msg.content if b.type == "thinking")
+        # Claude 5.x thinks adaptively (it cannot be turned off or capped separately) and may omit the
+        # thinking text; usage still counts it, inside output_tokens.
+        details = getattr(msg.usage, "output_tokens_details", None)
         return ProviderReply(
             text=text,
             input_tokens=msg.usage.input_tokens,
@@ -84,6 +107,7 @@ class AnthropicProvider:
             reasoning=thinking or None,
             reasoning_kind="summarized" if thinking else "none",
             stop_reason=msg.stop_reason,
+            reasoning_tokens=int(getattr(details, "thinking_tokens", 0) or 0),
         )
 
 
@@ -120,6 +144,7 @@ class ModalModelProvider:
         message = choice["message"]
         usage = body.get("usage") or {}
         reasoning = message.get("reasoning_content") or None
+        details = usage.get("completion_tokens_details") or {}
         return ProviderReply(
             text=message.get("content") or "",
             input_tokens=int(usage.get("prompt_tokens", 0)),
@@ -127,6 +152,7 @@ class ModalModelProvider:
             reasoning=reasoning,
             reasoning_kind="raw" if reasoning else "none",
             stop_reason=choice.get("finish_reason"),
+            reasoning_tokens=int(details.get("reasoning_tokens") or usage.get("reasoning_tokens") or 0),
         )
 
 
@@ -144,6 +170,9 @@ class Route(BaseModel):
     # Floor for the expected output and for the ledger's clamp: a reasoning model given less than
     # this spends it all thinking and returns empty content.
     min_output_tokens: int | None = Field(default=None, gt=0)
+    # Reasoning allowance on top of max_tokens (the answer budget), for models whose thinking counts
+    # against the same output limit. The call is sent with max_tokens + reasoning_tokens.
+    reasoning_tokens: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _bounded(self) -> Route:
@@ -159,6 +188,8 @@ class Routing(BaseModel):
     families: dict[str, str] = Field(default_factory=dict)
     agents: dict[str, Route]
     retries: dict[str, int] = Field(default_factory=dict)
+    # The provider's real per-call output limit for each model; a truncated reply is retried up to it.
+    output_limits: dict[str, int] = Field(default_factory=dict)
     lab: LabSettings = Field(default_factory=LabSettings)
     escalation: EscalationSettings = Field(default_factory=EscalationSettings)
     lean_batch: LeanBatchSettings = Field(default_factory=LeanBatchSettings)
@@ -186,6 +217,16 @@ class Routing(BaseModel):
     def retry(self, name: str, default: int) -> int:
         return self.retries.get(name, default)
 
+    def output_limit(self, model: str) -> int | None:
+        return self.output_limits.get(model)
+
+    def call_limit(self, role: str, model: str) -> int:
+        """max_tokens for the call: the answer budget plus any reasoning allowance, within the model's limit."""
+        route = self.agents[role]
+        limit = route.max_tokens + (route.reasoning_tokens or 0)
+        ceiling = self.output_limit(model)
+        return min(limit, ceiling) if ceiling else limit
+
     def family(self, model: str) -> str | None:
         """Model family for the independence rule; None (unknown) never counts as independent."""
         return self.families.get(model)
@@ -212,6 +253,27 @@ class Routing(BaseModel):
 
 
 LENGTH_STOPS = frozenset({"max_tokens", "length", "max_output_tokens"})
+NORMAL_STOPS = frozenset({"end_turn", "stop", "stop_sequence", "tool_use", "tool_calls"})
+ESCALATE = frozenset({"length", "reasoning_only"})
+
+
+def truncation(reply: ProviderReply, max_tokens: int) -> TruncationKind | None:
+    """How a reply fell short of a complete answer, if it did. Anthropic says max_tokens, Chat
+    Completions says length; a reasoning model can also stop with only reasoning and no answer."""
+    if reply.stop_reason in LENGTH_STOPS:
+        return "length"
+    if reply.stop_reason not in NORMAL_STOPS and max_tokens and reply.output_tokens >= max_tokens:
+        return "length"
+    if not reply.text.strip():
+        return "reasoning_only" if (reply.reasoning or reply.reasoning_tokens) else "empty"
+    return None
+
+
+def escalated_limit(max_tokens: int, reply: ProviderReply, answer_budget: int, ceiling: int | None) -> int:
+    """The retry's output limit: what the reply used (mostly reasoning, when it was cut off) plus a full
+    answer budget, at least double the last limit, never above the model's real limit."""
+    want = max(2 * max_tokens, reply.output_tokens + answer_budget)
+    return min(want, ceiling) if ceiling else max_tokens
 
 
 class AttemptFailure(BaseModel):
@@ -242,6 +304,9 @@ def describe_failure(completion: Completion, error: str) -> AttemptFailure:
                      f"{len(completion.reasoning or '')} reasoning chars); the output budget is too small")
         else:
             error = f"empty output from the provider (stop_reason={completion.stop_reason}, {budget})"
+    elif completion.truncation == "length":
+        error = (f"{error} (the reply was cut off at the output limit: {completion.output_tokens} of "
+                 f"{completion.max_tokens} tokens, after {len(completion.recovered)} escalated retry)")
     return AttemptFailure(attempt=completion.attempt, model=completion.model, error=error[:1500], empty=empty,
                           stop_reason=completion.stop_reason, output_tokens=completion.output_tokens,
                           max_tokens=completion.max_tokens, reasoning_chars=len(completion.reasoning or ""))
@@ -249,11 +314,23 @@ def describe_failure(completion: Completion, error: str) -> AttemptFailure:
 
 TraceSink = Callable[[Completion], Awaitable[None]]
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S)
+_INNER_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.S)
 
 
 def parse_json(text: str) -> object:
+    """The reply's JSON: the whole text, a fenced block, or the outermost object inside prose."""
     match = _FENCE.match(text)
-    return json.loads(match.group(1) if match else text)
+    body = match.group(1) if match else text
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        inner = _INNER_FENCE.search(text)
+        if inner:
+            return json.loads(inner.group(1))
+        start, end = text.find("{"), text.rfind("}")
+        if 0 <= start < end:
+            return json.loads(text[start:end + 1])
+        raise
 
 
 class ModelClient:
@@ -308,25 +385,72 @@ class ModelClient:
         model: str | None = None,
         epoch_cap: float | None = None,
     ) -> Completion:
+        """One provider call under a spend reservation. A reply cut off at its output limit (or one with
+        only reasoning) is retried with an escalated limit, through a new reservation, so the caps still
+        hold; every reply that hit its limit is recorded in the spend ledger and on the completion."""
         route, chosen, provider = self.provider_for(role, model)
         input_tokens = estimate_tokens(system) + estimate_tokens(user)
+        limit = self.routing.call_limit(role, chosen)
+        expected = await self.expected_output(role, chosen)
         reservation = await self.ledger.reserve(
-            epoch_id, chosen, input_tokens, route.max_tokens,
-            expected_output_tokens=await self.expected_output(role, chosen), role=role, epoch_cap=epoch_cap,
+            epoch_id, chosen, input_tokens, limit, expected_output_tokens=expected, role=role, epoch_cap=epoch_cap,
         )
+        recovered: list[Truncation] = []
+        while True:
+            completion = await self._call(epoch_id, role, chosen, provider, system, user, reservation,
+                                          input_tokens, attempt=attempt, recovered=recovered)
+            kind = completion.truncation
+            if kind not in ESCALATE:
+                return completion
+            event = Truncation(kind=kind, model=chosen, max_tokens=completion.max_tokens,
+                               output_tokens=completion.output_tokens, reasoning_tokens=completion.reasoning_tokens,
+                               stop_reason=completion.stop_reason, action="retries_used")
+            if len(recovered) >= self.routing.retry("truncation", 1):
+                return self._note(completion, recovered, event)
+            target = escalated_limit(completion.max_tokens, completion, route.max_tokens,
+                                     self.routing.output_limit(chosen))
+            if target <= completion.max_tokens:
+                return self._note(completion, recovered, event.model_copy(update={"action": "at_model_limit"}))
+            try:
+                reservation = await self.ledger.reserve(
+                    epoch_id, chosen, input_tokens, target, role=role, epoch_cap=epoch_cap,
+                    expected_output_tokens=min(target, max(expected, completion.output_tokens)),
+                )
+            except SpendError:
+                return self._note(completion, recovered, event.model_copy(update={"action": "refused_by_caps"}))
+            if reservation.max_tokens <= completion.max_tokens:  # the caps clamped it back down
+                await self.ledger.release(reservation)
+                return self._note(completion, recovered, event.model_copy(update={"action": "refused_by_caps"}))
+            recovered.append(event.model_copy(update={"action": "escalated",
+                                                      "next_max_tokens": reservation.max_tokens}))
+            log.warning("%s on %s: %s at %d of %d output tokens (%d reasoning); retrying with %d", role, chosen,
+                        kind, completion.output_tokens, completion.max_tokens, completion.reasoning_tokens,
+                        reservation.max_tokens)
+
+    @staticmethod
+    def _note(completion: Completion, recovered: list[Truncation], event: Truncation) -> Completion:
+        log.warning("%s on %s: %s not recovered (%s)", completion.role, completion.model, event.kind, event.action)
+        return completion.model_copy(update={"recovered": [*recovered, event]})
+
+    async def _call(self, epoch_id: str, role: str, model: str, provider: Provider, system: str, user: str,
+                    reservation: Reservation, input_tokens: int, *, attempt: int,
+                    recovered: list[Truncation]) -> Completion:
         try:
-            reply = await provider.complete(model=chosen, system=system, user=user, max_tokens=reservation.max_tokens)
+            reply = await provider.complete(model=model, system=system, user=user, max_tokens=reservation.max_tokens)
         except BaseException:
             # The request may have been billed; keep the worst case as spent.
             await self.ledger.settle(reservation, input_tokens, reservation.max_tokens)
             raise
         if reply.output_tokens > reservation.max_tokens:
-            log.warning("%s on %s returned %d output tokens over its limit %d", role, chosen,
+            log.warning("%s on %s returned %d output tokens over its limit %d", role, model,
                         reply.output_tokens, reservation.max_tokens)
-        cost = await self.ledger.settle(reservation, reply.input_tokens, reply.output_tokens)
+        kind = truncation(reply, reservation.max_tokens)
+        cost = await self.ledger.settle(reservation, reply.input_tokens, reply.output_tokens,
+                                        stop_reason=reply.stop_reason, truncated=kind,
+                                        reasoning_tokens=reply.reasoning_tokens, escalated=bool(recovered))
         completion = Completion(
-            **reply.model_dump(), role=role, model=chosen, provider=provider.name, cost_usd=cost, attempt=attempt,
-            max_tokens=reservation.max_tokens,
+            **reply.model_dump(), role=role, model=model, provider=provider.name, cost_usd=cost, attempt=attempt,
+            max_tokens=reservation.max_tokens, truncation=kind, recovered=list(recovered),
         )
         if self._trace is not None:
             await self._trace(completion)

@@ -75,6 +75,15 @@ environment so no child process can inherit them.
 
 - Before every provider call, under one lock, it reserves `input tokens x input price + max_tokens x
   output price` against the epoch, day, and month caps, then settles to the actual cost.
+- A reply that stops at its output limit (`max_tokens` from Anthropic, `length` from Modal's Chat
+  Completions), or that has only reasoning and no answer, is retried once with a raised limit: the
+  tokens it used plus a full answer budget, at least double, never above the model's real limit in
+  `[output_limits]` (`config/models.toml`). The retry takes a new reservation, so the caps still hold;
+  if the caps refuse it, the cut-off reply is returned and the JSON repair or the agent's own check
+  handles it. Claude 5.x thinks adaptively inside `max_tokens` (it cannot be capped separately), so a
+  route can add `reasoning_tokens` on top of its answer budget. Every limit hit and every escalated
+  retry is a row in the spend ledger (`stop_reason`, `truncated`, `reasoning_tokens`, `escalated`),
+  listed per epoch at `/epochs/{id}/truncations` and in the epoch view under "Output limits".
 - The dashboard can lower caps for the running process and never raise them. The reviewer can't
   touch them.
 - `config/models.toml` routes each agent to a model. Every routed model must have a price.

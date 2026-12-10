@@ -7,6 +7,7 @@ import os
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -39,7 +40,7 @@ from research.models_client import ModelClient, Routing
 from research.queue import EpochManager, QueueState
 from research.runtime import Runtime, build_runtime
 from research.selfdev.control import AutonomyStore, Checkpoint, Control
-from research.spend import CONFIG_DIR, Caps, PriceTable, SpendError, SpendLedger
+from research.spend import CONFIG_DIR, Caps, PriceTable, SpendError, SpendLedger, TruncationRow
 from research.store import CORPUS_NAMESPACES, Store
 from research.workers.api import check_target, dashboard_router, worker_router
 from research.workers.dispatch import RemoteDispatcher
@@ -138,6 +139,14 @@ def summarize(r: EpochRecord) -> EpochSummary:
         finished_at=r.finished_at.isoformat() if r.finished_at else None,
         cost_usd=round(sum(u.cost_usd for u in r.usage), 6), failed_checks=sum(1 for c in r.checks if not c.passed),
     )
+
+
+def truncation_summary(rows: list[TruncationRow]) -> dict[str, int]:
+    """Today's output-limit hits: how many, how many an escalated retry recovered, how many were left cut."""
+    hits = [r for r in rows if r.truncated in ("length", "reasoning_only")]
+    recovered = [r for r in rows if r.escalated and r.truncated is None]
+    return {"hits": len(hits), "recovered": len(recovered),
+            "unrecovered": max(0, len(hits) - len(recovered))}
 
 
 def _check_bearer(token: SecretStr | None, authorization: str | None, name: str) -> None:
@@ -346,6 +355,7 @@ def create_app(
             "prices_confirmed": rt.ledger.prices.confirmed,
             "spend": await rt.ledger.totals(),
             "epochs_today": await rt.ledger.epochs_today(),
+            "truncations_today": truncation_summary(await rt.ledger.truncations(day=datetime.now(UTC).date())),
             "queue": {"paused": q.paused, "running": q.running, "running_target": q.running_target,
                       "queued": len(q.queued), "last_error": q.last_error},
             "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},
@@ -387,6 +397,13 @@ def create_app(
              "input_tokens": t["body"].get("input_tokens"), "output_tokens": t["body"].get("output_tokens")}
             for t in json.loads(path.read_text()).get("traces", [])
         ]
+
+    @app.get("/epochs/{epoch_id}/truncations", dependencies=auth)
+    async def epoch_truncations(epoch_id: str, rt: RuntimeDep) -> list[TruncationRow]:
+        """Calls in this epoch that hit their output limit, and the escalated retries that followed."""
+        if not epoch_id.replace("-", "").isalnum():
+            raise HTTPException(404, "epoch not found")
+        return await rt.ledger.truncations(epoch_id)
 
     @app.get("/epochs/{epoch_id}/citations", dependencies=auth)
     async def epoch_citations(epoch_id: str, agent: CitationsDep) -> CitationReport:
