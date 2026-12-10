@@ -119,6 +119,25 @@ async def test_lean_gate_proves_and_rejects_bad_axioms(tmp_path):
     assert len(res.files) == 2  # retried once with feedback
 
 
+async def test_a_prover_that_returns_no_proof_fails_only_its_claim(tmp_path):
+    """Epochs d1f757 and b3e6ab: the prover thought past its output ceiling on one claim, and the
+    JSONRepairFailed ended the whole epoch before the notebook ran."""
+    hard = "theorem hard_one : (3 : ℕ) + 3 = 6"
+
+    def respond(role, system, user):
+        assert role == "lean"
+        return {"proof": "by sorry"} if "hard_one" in user else {"proof": "by norm_num"}
+
+    deps, _ = await deps_with(tmp_path, respond)
+    c = card(math_claims=[MathClaim(kind="pure_math", english="3+3=6", status="unverified", lean_statement=hard),
+                          MathClaim(kind="pure_math", english="2+2=4", status="unverified",
+                                    lean_statement=STATEMENT)])
+    gates = SandboxGates(CannedLean(None, "'two_add_two' depends on axioms: [propext]"), tmp_path / "nb")
+    out, res = await gates.lean(deps, c)
+    assert [m.status for m in out.math_claims] == ["failed", "proved"]
+    assert not res.ok and "hard_one: failed" in res.log_excerpt and "no proof returned" in res.log_excerpt
+
+
 async def test_unformalized_claim_is_not_sent_to_lean(tmp_path):
     deps, provider = await deps_with(tmp_path, modeling_reply(CASIMIR_CELLS))
     sandbox = CannedLean(None, "")

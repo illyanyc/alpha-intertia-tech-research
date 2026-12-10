@@ -31,6 +31,7 @@ from research.agents.lean import FORBIDDEN, run_prover
 from research.agents.modeling import blind_task, run_modeling
 from research.lab.escalation import notebook_models
 from research.models import FidelityState, LeanClaimCheck, LeanResult, MechanismCard, ModelRun, NullModelResult
+from research.models_client import JSONRepairFailed
 from research.refdata import job_files_for
 from research.sandbox import (
     CHALLENGE_FILE,
@@ -233,7 +234,12 @@ class SandboxGates:
         files: list[str] = []
         feedback: str | None = None
         for _ in range(attempts):
-            proof = await run_prover(deps, statement, feedback, model=model)
+            try:
+                proof = await run_prover(deps, statement, feedback, model=model)
+            except JSONRepairFailed as exc:
+                # No usable proof (e.g. the prover thought past the output ceiling): this claim fails,
+                # and the card goes on to the notebook with it marked failed.
+                return check.model_copy(update={"detail": f"no proof returned: {exc}"[:600]}), files
             text = build_lean_file(statement, proof)
             files.append(text)
             if reason := static_lean_check(text, statement):
