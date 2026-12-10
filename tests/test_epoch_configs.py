@@ -94,7 +94,18 @@ def test_agenda_focus_appends_one_sub_question_and_wraps():
     assert "Sub-question WM-1 (Architecture)" in first.phenomenon and "IntPhys 2" in first.phenomenon
     assert "Sub-question WM-2" in cfg.spec(1).phenomenon
     assert all(len(cfg.spec(i).phenomenon) <= 4000 for i in range(len(cfg.agenda)))
-    assert load_config(GRID).spec(3).phenomenon == load_config(GRID).phenomenon.strip()
+    assert load_config(GRID).spec().phenomenon == load_config(GRID).phenomenon.strip()
+
+
+def test_grid_agenda_tightens_the_bound_then_finds_the_critical_load():
+    """d1f757: Kundur at a 100 MW job / 30 MW swing stays below L, and the uniform bound is 2.7x loose."""
+    cfg = load_config(GRID)
+    assert [q.id for q in cfg.agenda] == ["G-1", "G-2"]
+    assert "per-harmonic" in cfg.agenda[0].question and "crosses L" in cfg.agenda[1].test
+    assert all(q.benchmarks and q.test and q.pass_if and q.kill_if for q in cfg.agenda)
+    assert "Sub-question G-2 (Critical load)" in cfg.spec(1).phenomenon and cfg.spec(2) == cfg.spec(0)
+    for q in cfg.agenda:
+        assert "ERCOT" not in q.text() and "native" in q.test
 
 
 def test_duplicate_agenda_ids_are_rejected(tmp_path):
@@ -144,7 +155,8 @@ async def test_live_presets_mark_world_models_not_ready_on_an_empty_corpus(tmp_p
     settings, rt = await make_runtime(tmp_path)
     with TestClient(create_app(settings, runtime=rt)) as c:
         got = {p["name"]: p for p in c.get("/epoch-configs", headers=H).json()}
-    assert got["grid-stability-001"]["ready"] is True and got["grid-stability-001"]["phenomena"] == []
+    grid = got["grid-stability-001"]
+    assert grid["ready"] is True and len(grid["phenomena"]) == 2 and "Sub-question G-1" in grid["phenomena"][0]
     wm = got["world-models-001"]
     assert wm["ready"] is False and "seed sources" in wm["ready_reason"]
     assert len(wm["phenomena"]) == 7 and "Sub-question WM-7" in wm["phenomena"][6]
