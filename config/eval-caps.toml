@@ -1,15 +1,22 @@
 # Spend caps in USD for eval runs only: the PR-head eval of a waiting developer PR (CI) and at most
-# one scheduled full eval per week (this host). Set 2026-12-09 under Illya's delegation.
+# one scheduled full eval per week (this host). Set 2026-12-09 under Illya's delegation; resized
+# 2026-12-10 so a live lab epoch fits its holds.
 #
-# One full run is 18 epochs (6 epoch cases x 3 repeats). At $0.50 per epoch it can cost at most $9,
-# which fits under day_usd, so one run always completes. month_usd is the eval share of the monthly
-# ceiling ($150 main caps + $40 evals = about $190). CI ledgers are fresh per job, so the scheduler
-# enforces the month across both kinds of run: it requests a CI eval only when this month's eval
-# spend plus a worst-case run ($9) stays under month_usd.
+# A live eval epoch is a full lab epoch: it reserves the PI-decision hold ($1.48) and the faculty hold
+# ($0.35) before any worker runs, and they stay reserved while the workers spend (about $1.40 settled
+# before the PI decision, plus the next call's reservation). $0.50 refused the holds outright; $4.00
+# covers that peak (tests/test_deploy.py checks the holds plus a working margin fit).
+#
+# One full run is 12 epochs (4 epoch cases: 3 positive controls and 1 refusal, x 3 repeats; retrieval
+# cases make no model calls). At $4.00 per epoch a run costs at most $48, which fits under day_usd,
+# so one run always completes. month_usd is the eval share of the $200 ceiling ($150 main caps + $50
+# evals), so about one full live run fits per month. CI ledgers are fresh per job, so the scheduler
+# enforces the month across both kinds of run: it requests a CI eval only when this month's eval spend
+# plus a worst-case run ($48) stays under month_usd.
 
 confirmed = true
 
-epoch_usd = 0.50
-day_usd = 10.00
-month_usd = 40.00
-epochs_per_day = 18
+epoch_usd = 4.00
+day_usd = 48.00
+month_usd = 50.00
+epochs_per_day = 12

@@ -377,11 +377,13 @@ cases and fixtures once on the PR head, and fails unless every positive control 
 refusal rate, or support recall regressed against the baseline (the latest weekly eval, posted on the
 PR by the bot). Revert PRs need `test` and `guard`. One change is in flight at a time.
 
-**Eval budget** (`config/eval-caps.toml`, confirmed): $0.50 per eval epoch, $10 a day, $40 a month. A
-full run is 18 epochs, so at most $9, and always fits a day. Full evals run only for a waiting developer
-PR and at most once a week on this host. The scheduler counts each CI run at the $9 worst case and the
-weekly run at its actual spend, and starts neither past $40 a month. With the main caps ($150 a month)
-the total ceiling is about $190.
+**Eval budget** (`config/eval-caps.toml`, confirmed): $4.00 per eval epoch, $48 a day, $50 a month. A
+live eval epoch is a full lab epoch, so it must fit the PI-decision and faculty holds ($1.83 together)
+while its workers spend. A full run is 12 epochs (4 epoch cases x 3 repeats), so at most $48, and always
+fits a day. Full evals run only for a waiting developer PR and at most once a week on this host. The
+scheduler counts each CI run at the $48 worst case and the weekly run at its actual spend, and starts
+neither past $50 a month, so about one full live run fits per month. With the main caps ($150 a month)
+the total ceiling is $200.
 
 **Rollback.** If the updater has not deployed a merge within 30 minutes, or the first epoch on the new
 code errors, fails a check that passed before, or drops its outcome on the same phenomenon, the
