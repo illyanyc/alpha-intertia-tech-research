@@ -572,3 +572,23 @@ def test_a_failing_recheck_with_a_different_summary_is_also_refreshed():
     refresh_citation_check(record)
     assert not stale_citation_check(record) and "70 blocking" not in record.checks[0].detail
 
+
+
+async def test_room_claims_are_listed_but_never_blocking(tmp_path):
+    """13 of Overview's 14 blocking flags were 'uncited' room messages from rooms with no evidence attached; room
+    reports are advisory, so only epoch artifacts (the card) may block."""
+    from research.citations.models import ClaimCheck  # noqa: PLC0415
+
+    db = await CitationDB(tmp_path / "citations.sqlite").open()
+    try:
+        issue = Issue(code="uncited", severity="block", evidence_id=None, detail="no citation")
+        for kind, key in (("chat", "room:r-1:m-1"), ("card", "e1:card")):
+            await db.save_report(CitationReport(
+                report_id=f"cit-{kind}", artifact_kind=kind, artifact_key=key, artifact_sha256=kind,
+                epoch_id="e1", claims=[ClaimCheck(claim_id=f"{kind}:0", text="a claim", issues=[issue])]))
+        rows = {r.artifact_kind: r for r in await db.flagged()}
+        assert rows["chat"].codes == ["uncited"] and not rows["chat"].blocking
+        assert rows["card"].blocking
+        assert [r.artifact_kind for r in await db.flagged(blocking_only=True)] == ["card"]
+    finally:
+        await db.close()

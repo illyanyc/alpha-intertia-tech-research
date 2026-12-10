@@ -179,8 +179,11 @@ class CitationDB:
         for report in await self.latest_reports(limit=500):
             if report.artifact_kind == "epoch":
                 continue  # its claims are already listed under the stage artifacts
+            # Room messages are advisory (research.chat.room): they are listed, never counted as blocking.
+            advisory = report.artifact_kind == "chat"
             for claim in report.flagged():
-                if blocking_only and not claim.blocked:
+                blocked = claim.blocked and not advisory
+                if blocking_only and not blocked:
                     continue
                 out.append(FlaggedClaim(
                     report_id=report.report_id, artifact_kind=report.artifact_kind,
@@ -188,7 +191,7 @@ class CitationDB:
                     conversation_id=report.conversation_id, created_at=report.created_at, claim_id=claim.claim_id,
                     text=claim.text[:600], citations=claim.citations,
                     support=claim.support.label if claim.support else None,
-                    codes=sorted({i.code for i in claim.issues}), blocking=claim.blocked,
+                    codes=sorted({i.code for i in claim.issues}), blocking=blocked,
                 ))
                 if len(out) >= limit:
                     return out
