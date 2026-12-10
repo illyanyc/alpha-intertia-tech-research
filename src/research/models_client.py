@@ -270,9 +270,12 @@ def truncation(reply: ProviderReply, max_tokens: int) -> TruncationKind | None:
 
 
 def escalated_limit(max_tokens: int, reply: ProviderReply, answer_budget: int, ceiling: int | None) -> int:
-    """The retry's output limit: what the reply used (mostly reasoning, when it was cut off) plus a full
-    answer budget, at least double the last limit, never above the model's real limit."""
-    want = max(2 * max_tokens, reply.output_tokens + answer_budget)
+    """The retry's output limit: what the reply used plus a full answer budget, and at least double the
+    last limit, or four times when thinking took the budget (no answer text, or reasoning at least half
+    of the output): Claude 5.x measured 4-6k thinking tokens on a 6-8k formalizer reply. Never above the
+    model's real limit."""
+    reasoning_bound = not reply.text.strip() or reply.reasoning_tokens * 2 >= reply.output_tokens
+    want = max((4 if reasoning_bound else 2) * max_tokens, reply.output_tokens + answer_budget)
     return min(want, ceiling) if ceiling else max_tokens
 
 
@@ -384,13 +387,18 @@ class ModelClient:
         attempt: int = 1,
         model: str | None = None,
         epoch_cap: float | None = None,
+        min_tokens: int | None = None,
     ) -> Completion:
         """One provider call under a spend reservation. A reply cut off at its output limit (or one with
         only reasoning) is retried with an escalated limit, through a new reservation, so the caps still
-        hold; every reply that hit its limit is recorded in the spend ledger and on the completion."""
+        hold; every reply that hit its limit is recorded in the spend ledger and on the completion.
+        ``min_tokens`` raises the starting limit (a repair retry after a reply that was still cut off)."""
         route, chosen, provider = self.provider_for(role, model)
         input_tokens = estimate_tokens(system) + estimate_tokens(user)
         limit = self.routing.call_limit(role, chosen)
+        if min_tokens and min_tokens > limit:
+            ceiling = self.routing.output_limit(chosen)
+            limit = min(min_tokens, ceiling) if ceiling else limit
         expected = await self.expected_output(role, chosen)
         reservation = await self.ledger.reserve(
             epoch_id, chosen, input_tokens, limit, expected_output_tokens=expected, role=role, epoch_cap=epoch_cap,
@@ -476,8 +484,15 @@ class ModelClient:
         shape = schema_block(schema)
         prompt = f"{user}\n\n{shape}"
         failures: list[AttemptFailure] = []
+        floor: int | None = None
         for attempt in range(1, retries + 2):
-            completion = await self.complete(epoch_id, role, system, prompt, attempt=attempt, model=model)
+            completion = await self.complete(epoch_id, role, system, prompt, attempt=attempt, model=model,
+                                             min_tokens=floor)
+            if completion.truncation in ESCALATE:
+                # Still cut off after its own escalation: the repair attempt starts where the next
+                # escalation would have gone, rather than back at the route's budget.
+                floor = escalated_limit(completion.max_tokens, completion, self.routing.agents[role].max_tokens,
+                                        self.routing.output_limit(completion.model))
             try:
                 obj = schema.model_validate(parse_json(completion.text))
                 if validate is not None:

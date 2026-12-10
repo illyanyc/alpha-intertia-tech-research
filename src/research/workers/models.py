@@ -123,6 +123,7 @@ class ModelCall(BaseModel):
     attempt: int = Field(default=1, ge=1, le=20)
     model: str | None = Field(default=None, max_length=200)
     epoch_cap: float | None = Field(default=None, ge=0)
+    min_tokens: int | None = Field(default=None, ge=1, le=2_000_000)  # a repair retry's raised starting limit
 
 
 class HoldRequest(BaseModel):

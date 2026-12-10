@@ -186,9 +186,11 @@ class RemoteModelClient(ModelClient):
         self.lease = lease
 
     async def complete(self, epoch_id: str, role: str, system: str, user: str, *, attempt: int = 1,
-                       model: str | None = None, epoch_cap: float | None = None) -> Completion:
+                       model: str | None = None, epoch_cap: float | None = None,
+                       min_tokens: int | None = None) -> Completion:
         completion = Completion.model_validate(await self.lease.post("model", ModelCall(
-            role=role, system=system, user=user, attempt=attempt, model=model, epoch_cap=epoch_cap)))
+            role=role, system=system, user=user, attempt=attempt, model=model, epoch_cap=epoch_cap,
+            min_tokens=min_tokens)))
         if self._trace is not None:
             await self._trace(completion)
         return completion
