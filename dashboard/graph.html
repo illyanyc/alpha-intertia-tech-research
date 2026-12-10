@@ -29,6 +29,9 @@
   #canvas line.mentions_concept { stroke: color-mix(in srgb, var(--concept) 45%, var(--line)); stroke-dasharray: 3 2; }
   #canvas circle { cursor: pointer; stroke: var(--bg); stroke-width: 1.5; }
   #canvas circle.center { stroke: var(--text); stroke-width: 2.5; }
+  .unbuilt { height: 640px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+             text-align: center; padding: 24px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; }
+  .unbuilt p { max-width: 460px; margin: 0; }
   .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
   .legend .dot { margin-right: 6px; vertical-align: 0; box-shadow: none; }
 </style>
@@ -75,6 +78,7 @@
     <section class="card" aria-labelledby="h-view">
       <div class="card-head"><h3 id="h-view">Neighbourhood</h3></div>
       <p class="note">Graph paths are hints, not evidence. A card may cite only quoted store hits that pass quote-match.</p>
+      <div id="unbuilt" class="unbuilt hidden" role="status"></div>
       <svg id="canvas" role="img" aria-label="Graph neighbourhood"></svg>
       <div class="legend">
         <span><span class="dot" style="background:var(--paper)"></span>paper in corpus</span>
@@ -299,13 +303,59 @@ async function bridges() {
   } catch (e) { put($("bridges"), h("div", { class: "empty" }, e.message)); }
 }
 
+const JOB_STATES = { running: "A graph build is running", done: "The last graph job finished",
+                     skipped: "The last graph job was skipped", failed: "The last graph job failed" };
+let pollTimer = null;
+
+function jobLine(job) {
+  if (!job) return "The graph job has never run on this host.";
+  const when = new Date(job.finished_at || job.started_at).toLocaleString();
+  return `${JOB_STATES[job.status] || job.status} (${when})${job.reason ? ": " + job.reason : "."}`;
+}
+
+async function showUnbuilt() {
+  let job = null;
+  try { job = await api("/graph/jobs"); } catch (e) { toast(e.message, true); }
+  const running = job?.status === "running";
+  $("canvas").classList.add("hidden");
+  put($("unbuilt"),
+    h("strong", {}, "No graph build on this host yet"),
+    h("p", { class: "small muted" }, "The graph is built from the bulk ingest's papers: nightly and after each crawl on hosts " +
+      "whose scheduler opts in, or on demand. Building without concept extraction makes no model calls."),
+    h("p", { class: "small" }, jobLine(job)),
+    h("button", { disabled: running, onclick: buildNow }, running ? "Building…" : "Build graph now"));
+  $("unbuilt").classList.remove("hidden");
+  for (const id of ["clusters", "gaps"]) put($(id), h("div", { class: "empty" }, "no graph build yet"));
+  if (running) poll();
+}
+
+async function buildNow() {
+  try {
+    await api("/graph/jobs", { method: "POST", body: JSON.stringify({ concepts: false }) });
+    toast("Graph build started");
+  } catch (e) { toast(e.message, true); }
+  showUnbuilt();
+}
+
+function poll() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    try {
+      const job = await api("/graph/jobs");
+      if (job?.status === "running") { poll(); return; }
+    } catch (e) { toast(e.message, true); return; }
+    boot();
+  }, 5000);
+}
+
 async function boot() {
   if (!sessionStorage.getItem(TOKEN_KEY)) { logout(); return; }
   let st;
   try { st = await api("/graph/status"); } catch (e) { toast("Could not connect: " + e.message, true); return; }
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
   renderStatus(st);
-  if (!st.built) return;
+  if (!st.built) { await showUnbuilt(); return; }
+  $("unbuilt").classList.add("hidden"); $("canvas").classList.remove("hidden");
   await loadClusters();
   loadGaps();
   const first = document.querySelector("#clusters .item");
