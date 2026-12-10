@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from research.models import utcnow
 
-CHECKER_VERSION = 1
+CHECKER_VERSION = 2  # 2: abstract ids ({key}#a) are well formed
 
 ArtifactKind = Literal["pack", "card", "path", "referee", "agenda", "decision", "chat", "epoch"]
 Relation = Literal["supports", "contradicts", "context"]

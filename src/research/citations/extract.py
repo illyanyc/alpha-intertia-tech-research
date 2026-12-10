@@ -21,7 +21,8 @@ from research.citations.models import ArtifactKind, Issue, Relation
 from research.models import Agenda, EpochDecision, EvidencePack, Hit, MechanismCard, ProductPath, RefereeReport
 
 BRACKET_ID = re.compile(r"\[([A-Za-z0-9_.:/\-]+#\d+)\]")
-EVIDENCE_ID = re.compile(r"^[^#\s]+#\d+$")
+# {source key}#{n} for a chunk, {source key}#a for the abstract row (the bulk crawl and discovery write both).
+EVIDENCE_ID = re.compile(r"^[^#\s]+#(?:\d+|a)$")
 QUOTED = re.compile(r"[\"“]([^\"“”]+)[\"”]")
 CLAIM_WORDS = re.compile(
     r"\b(shows?|showed|shown|finds?|found|measured|reports?|reported|demonstrat\w*|observ\w*|proves?|proved|"

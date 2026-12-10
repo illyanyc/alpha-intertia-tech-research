@@ -60,7 +60,8 @@ if TYPE_CHECKING:
     from research.epoch import EpochRecord, LocalRecordSink
 
 log = logging.getLogger("research.citations")
-RETRY_CODES = frozenset({"identifier_pending", "unjudged"})
+# not_in_manifest is retried too: the manifest catches up when a writer is backfilled.
+RETRY_CODES = frozenset({"identifier_pending", "unjudged", "not_in_manifest"})
 
 
 @dataclass
@@ -144,7 +145,7 @@ class CitationAgent:
         src = _Source(SourceCheck(evidence_id=evidence_id, source_key=source_key(evidence_id)))
         if not well_formed(evidence_id):
             src.issues.append(Issue(code="unknown_id", severity="block", evidence_id=evidence_id,
-                                    detail="not an evidence id of the form {source key}#{n}"))
+                                    detail="not an evidence id of the form {source key}#{n} or {source key}#a"))
             return src
         if known is not None and evidence_id not in known:
             src.issues.append(Issue(code="not_given", severity="block", evidence_id=evidence_id,

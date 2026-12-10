@@ -16,11 +16,11 @@ from research.chat.models import Message
 from research.chat.room import Participant, RoomRunner, RoomSpec
 from research.checks import check_citations
 from research.citations import bibliography, manifest
-from research.citations.agent import CitationAgent, _Target
+from research.citations.agent import CitationAgent, _Target, needs_retry
 from research.citations.db import CitationDB
-from research.citations.extract import extract, is_claim_bearing
+from research.citations.extract import extract, is_claim_bearing, well_formed
 from research.citations.identifiers import IdentifierResolver, find_identifiers
-from research.citations.models import SourceCheck
+from research.citations.models import CHECKER_VERSION, CitationReport, Issue, SourceCheck
 from research.citations.settings import CitationSettings, ResolveSettings
 from research.epoch import EpochRecord, EpochRunner, EpochSpec, LocalRecordSink, build_manifest
 from research.lab.independence import Review, faculty_verdict
@@ -505,3 +505,16 @@ def test_blank_steps_are_not_claims(text):
 def test_message_extraction_skips_moderation():
     m = Message(id="m-1", conversation_id="r-1", sender="moderator", kind="moderation", content="next: ada 1 um")
     assert extract(m).claims == []
+
+
+def test_abstract_rows_are_well_formed_evidence_ids():
+    """The crawl and discovery write {key}#a abstract rows; citing one was blocked as unknown_id."""
+    assert well_formed("openalex:W2808842871#a") and well_formed("openalex:W2923026222#27")
+    assert not well_formed("openalex:W1#b") and not well_formed("openalex:W1") and not well_formed("a b#1")
+
+
+def test_a_manifest_miss_is_rechecked_once_the_manifest_catches_up():
+    report = CitationReport(report_id="cit-x", artifact_kind="epoch", artifact_key="e:epoch", artifact_sha256="s",
+                            checker_version=CHECKER_VERSION,
+                            issues=[Issue(code="not_in_manifest", severity="block", evidence_id="k#1", detail="")])
+    assert needs_retry(report)
