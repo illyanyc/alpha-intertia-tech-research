@@ -218,6 +218,12 @@ const statusClass = (s) => ({ indexed: "ok", wanted: "warn", failed: "bad", runn
 async function refreshStats() {
   try {
     const s = await api("/library/stats");
+    const topic = Shell.topic();
+    if (topic) {
+      const c = s.corpora.find((x) => x.corpus === topic) || { documents: 0, chunks: 0, vectors: 0, raw_bytes: 0 };
+      s.corpora = s.corpora.filter((x) => x.corpus === topic);
+      Object.assign(s, { documents: c.documents, chunks: c.chunks, vectors: c.vectors, raw_bytes: c.raw_bytes });
+    }
     put($("totals"), 
       h("div", { class: "kpi" }, h("div", { class: "label" }, "Documents"), h("div", { class: "value" }, num(s.documents))),
       h("div", { class: "kpi" }, h("div", { class: "label" }, "Chunks"), h("div", { class: "value" }, num(s.chunks))),
@@ -262,6 +268,7 @@ async function jobAction(job, action) {
 async function refreshJobs() {
   let jobs;
   try { jobs = await api("/ingest/jobs"); } catch (e) { return; }
+  if (Shell.topic()) jobs = jobs.filter((j) => j.corpus === Shell.topic());
   const running = jobs.filter((j) => j.status === "running").length;
   put($("meta"), h("span", { class: "chip " + (running ? "ok" : "") }, running ? `${running} ingest job(s) running` : "no ingest running"));
   Shell.badge("ingest", running, "ok");
@@ -511,7 +518,9 @@ async function boot() {
 }
 
 wire();
-Shell.onTopic((topic) => { $("f-corpus").value = $("w-corpus").value = topic; resetDocs(); loadWanted(false); });
+Shell.onTopic((topic) => {
+  $("f-corpus").value = $("w-corpus").value = topic; resetDocs(); loadWanted(false); refreshStats(); refreshJobs();
+});
 boot();
 </script>
 </body>

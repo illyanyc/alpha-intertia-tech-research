@@ -40,6 +40,7 @@ class LiveEvent(BaseModel):
 class QueueState(BaseModel):
     paused: bool
     running: str | None
+    running_corpus: str | None = None
     running_target: str | None = None
     queued: list[EpochSpec]
     held: list[EpochSpec] = Field(default_factory=list)  # normal epochs waiting out a provider billing block
@@ -65,6 +66,7 @@ class EpochManager:
         self._worker: asyncio.Task[None] | None = None
         self._current: asyncio.Task[EpochRecord | None] | None = None
         self.running: str | None = None
+        self.running_corpus: str | None = None
         self.running_target: str | None = None
         self.last_error: str | None = None
         self.events: deque[LiveEvent] = deque(maxlen=MAX_EVENTS)
@@ -132,7 +134,7 @@ class EpochManager:
         return False
 
     def state(self, events: int = 100) -> QueueState:
-        return QueueState(paused=not self._resume.is_set(), running=self.running,
+        return QueueState(paused=not self._resume.is_set(), running=self.running, running_corpus=self.running_corpus,
                           running_target=self.running_target, queued=list(self._pending), held=list(self._held),
                           last_error=self.last_error, events=list(self.events)[-events:])
 
@@ -164,7 +166,7 @@ class EpochManager:
                 await self.observe(spec.epoch_id or "", "held", {"reason": why})
                 self.queue.task_done()
                 continue
-            self.running = spec.epoch_id
+            self.running, self.running_corpus = spec.epoch_id, spec.corpus
             self._current = asyncio.create_task(self._run(spec), name=f"epoch-{spec.epoch_id}")
             try:
                 record = await self._current
@@ -181,7 +183,7 @@ class EpochManager:
                 self.last_error = f"{spec.epoch_id}: {type(exc).__name__}: {exc}"
                 await self.observe(spec.epoch_id or "", "rejected", {"error": self.last_error})
             finally:
-                self.running = None
+                self.running = self.running_corpus = None
                 self.running_target = None
                 self._current = None
                 self.queue.task_done()

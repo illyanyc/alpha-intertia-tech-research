@@ -192,6 +192,9 @@ class SpendLedger:
         for column, ddl in _MIGRATIONS.items():
             if column not in have:
                 await self._db.execute(ddl)
+        cur = await self._db.execute("PRAGMA table_info(epochs)")
+        if "corpus" not in {row[1] for row in await cur.fetchall()}:
+            await self._db.execute("ALTER TABLE epochs ADD COLUMN corpus TEXT")  # research topic, tagged by the API
         cur = await self._db.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
         if version < LEDGER_SCHEMA_VERSION:
@@ -283,7 +286,7 @@ class SpendLedger:
             if await self._sum("day", self._today().isoformat()) >= self.caps.day_usd:
                 raise BudgetExceeded("today's cap is spent")
             await self.db.execute(
-                "INSERT INTO epochs VALUES (?, ?, ?)",
+                "INSERT INTO epochs (epoch_id, day, started_at) VALUES (?, ?, ?)",
                 (epoch_id, self._today().isoformat(), datetime.now(UTC).isoformat()),
             )
             await self.db.commit()
@@ -423,9 +426,40 @@ class SpendLedger:
             epochs_per_day_cap=self.caps.epochs_per_day,
         )
 
-    async def totals(self) -> dict[str, float]:
+    async def totals(self, corpus: str | None = None) -> dict[str, float]:
+        """Settled plus reserved spend today and this month; with ``corpus``, only that topic's epochs."""
         today = self._today()
-        return {
-            "day_usd": await self._sum("day", today.isoformat()),
-            "month_usd": await self._sum("month", today.strftime("%Y-%m")),
-        }
+        if corpus is None:
+            return {
+                "day_usd": await self._sum("day", today.isoformat()),
+                "month_usd": await self._sum("month", today.strftime("%Y-%m")),
+            }
+        out = {}
+        for key, col, value in (("day_usd", "day", today.isoformat()), ("month_usd", "month", today.strftime("%Y-%m"))):
+            cur = await self.db.execute(
+                f"SELECT COALESCE(SUM(l.usd), 0) FROM ledger l JOIN epochs e ON e.epoch_id = l.epoch_id "  # noqa: S608
+                f"WHERE l.{col} = ? AND e.corpus = ?", (value, corpus))
+            (total,) = await cur.fetchone()
+            out[key] = float(total)
+        return out
+
+    async def epochs_today_for(self, corpus: str) -> int:
+        cur = await self.db.execute("SELECT COUNT(*) FROM epochs WHERE day = ? AND corpus = ?",
+                                    (self._today().isoformat(), corpus))
+        (count,) = await cur.fetchone()
+        return int(count)
+
+    async def untagged_epochs(self) -> list[str]:
+        """This month's epochs whose research topic is not recorded yet."""
+        cur = await self.db.execute("SELECT epoch_id FROM epochs WHERE corpus IS NULL AND day LIKE ?",
+                                    (self._today().strftime("%Y-%m") + "%",))
+        return [r[0] for r in await cur.fetchall()]
+
+    async def tag_epoch(self, epoch_id: str, corpus: str) -> None:
+        async with self._lock:
+            await self.db.execute("UPDATE epochs SET corpus = ? WHERE epoch_id = ?", (corpus, epoch_id))
+            await self.db.commit()
+
+    async def epoch_corpora(self) -> dict[str, str]:
+        cur = await self.db.execute("SELECT epoch_id, corpus FROM epochs WHERE corpus IS NOT NULL")
+        return {r[0]: r[1] for r in await cur.fetchall()}
