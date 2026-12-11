@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from research.checks import CheckResult
-from research.epoch import EpochRecord, EpochSpec
+from research.epoch import EpochRecord, EpochSpec, UsageLine
 from research.evals import CaseResult, EvalReport
 from research.selfdev.bot import BotError, PRStatus, TrackedPR
 from research.selfdev.control import AutonomyStore
@@ -541,3 +541,29 @@ async def test_billing_block_probes_every_ten_minutes_runs_only_degraded_epochs_
     assert svc.probes == 2
     assert [x.degraded for x in svc.submitted] == [True, False]  # resumed: the next epoch is a normal one
     assert dev.runs == ["done1"]  # dev cycles resume, and never on the degraded epoch
+
+
+async def test_degraded_epochs_stop_at_their_daily_spend_cap_until_the_provider_is_back(tmp_path):
+    """11 Dec 2026: exploratory open-model epochs cost $3-5 each and blocked without results."""
+    store = AutonomyStore(tmp_path)
+    config = AutonomyConfig(continuous=True, review_wait_minutes=0, nightly_eval=False, degraded_day_usd=10.0)
+    svc = BillingService()
+    s = Scheduler(config, store, svc, FakeBot(), FakeDeveloper(), None, eval_caps=EVAL_CAPS)
+
+    def degraded(epoch_id, at, usd):
+        r = rec(epoch_id, at, outcome="blocked")
+        r.spec.degraded = True
+        r.usage = [UsageLine(role="solver", model="kimi", input_tokens=1, output_tokens=1, cost_usd=usd)]
+        return r
+
+    yesterday = T0 - timedelta(days=1)
+    svc.recs = [degraded("d0", yesterday, 9.0), degraded("d1", T0 - timedelta(hours=2), 4.9)]
+    await s.tick(T0)
+    assert [x.degraded for x in svc.submitted] == [True]  # $4.90 today; yesterday's $9 does not count
+    svc.recs.append(degraded("d2", T0 - timedelta(hours=1), 5.2))
+    await s.tick(T0 + timedelta(minutes=11))
+    assert len(svc.submitted) == 1  # $10.10 today: held
+    assert any("degraded/exploratory spend $10.10 of $10.00" in n for n in store.status()["notes"])
+    svc.probe_ok = True
+    await s.tick(T0 + timedelta(minutes=22))
+    assert [x.degraded for x in svc.submitted] == [True, False]  # credit back: normal epochs resume

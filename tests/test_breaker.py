@@ -68,3 +68,10 @@ async def test_the_scheduler_skips_a_paused_topic_and_keeps_the_others_running(t
     svc.st["paused_topics"] = []
     await s.tick(AFTER + timedelta(minutes=5))
     assert svc.submitted[-1].config_name == PRESET["name"] != WM_PRESET["name"]
+
+
+def test_degraded_epochs_count_toward_the_breaker():
+    rows = [rec(0), rec(1), rec(2)]
+    for r in rows[1:]:
+        r.spec.degraded = True
+    assert topic_pauses(rows, git_rev="abc", now=AFTER)[0].epochs == ["e2", "e1", "e0"]
