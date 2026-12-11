@@ -76,3 +76,21 @@ async def test_a_refused_discovery_keeps_the_first_labels(tmp_path):
     assert pack.support == [] and [h.id for h in pack.context] == ["ford1995#0"]
     assert any("did not run: 200 new documents already added today" in g for g in pack.gaps)
     assert sum(1 for c in provider.calls if c["role"] == "research") == 2
+
+
+async def test_a_few_stray_label_ids_are_dropped_but_mostly_invented_labels_are_repaired(tmp_path):
+    answers = iter([{"queries": ["q"]},
+                    {"support": ["ford1995#0", "ford1995#7"], "context": ["ford1995#1"]},  # 1 stray of 3
+                    ])
+    store, _ = await seeded_store()
+    models, _ = await client(tmp_path, lambda r, s, u: next(answers))
+    deps = AgentDeps(epoch_id="e", store=store, models=models, prompts=PromptLibrary())
+    pack = await run_research(deps, "negative-energy", "quantum inequalities")
+    assert [h.id for h in pack.support] == ["ford1995#0"]
+    assert any("dropped 1 labeled id" in g and "ford1995#7" in g for g in pack.gaps)
+
+    answers2 = iter([{"queries": ["q"]}, {"support": ["x#1", "y#2"]}, {"support": ["ford1995#0"]}])
+    models2, provider2 = await client(tmp_path / "b", lambda r, s, u: next(answers2))
+    deps2 = AgentDeps(epoch_id="e2", store=store, models=models2, prompts=PromptLibrary())
+    pack2 = await run_research(deps2, "negative-energy", "quantum inequalities")
+    assert [h.id for h in pack2.support] == ["ford1995#0"] and len(provider2.calls) == 3  # repaired, not dropped
