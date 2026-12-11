@@ -56,6 +56,14 @@ def test_sandbox_worker_unit_has_no_network_and_no_credentials():
     assert "LoadCredential" not in unit and "EnvironmentFile" not in unit
 
 
+def test_sandbox_lean_data_limit_leaves_room_above_a_mathlib_import():
+    """Re-cert 0a4aff: `import Mathlib` takes about 12 GB of VmData, and at a 16 GB RLIMIT_DATA a heavier proof
+    could not allocate thread stacks ("failed to create thread"). RAM stays bounded by MemoryMax."""
+    unit = (DEPLOY / "digitalocean" / "systemd" / "research-sandbox-worker.service").read_text()
+    mem_mb = int(re.search(r"SANDBOX_MEM_MB=(\d+)", unit).group(1))
+    assert mem_mb >= 32768 and "MemoryMax=7G" in unit
+
+
 def test_api_unit_loads_keys_as_a_credential_not_environment():
     unit = (DEPLOY / "digitalocean" / "systemd" / "research-api.service").read_text()
     assert "LoadCredential=service.env:/etc/research/service.env" in unit
