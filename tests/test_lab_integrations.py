@@ -1,6 +1,7 @@
 """Lab wiring at the edges: the Modal provider, the reviewer proxy and faculty file, the faculty room,
 and the Leanstral batch. Every HTTP call goes to a MockTransport; nothing touches the network."""
 
+import asyncio
 import json
 
 import httpx
@@ -11,6 +12,7 @@ from pydantic import SecretStr
 from agentfakes import ScriptedProvider, caps, seeded_store
 from chatfakes import PASS, RoomProvider, say
 from labfakes import lab_prices, lab_routing
+from research import models_client
 from research.api import create_app
 from research.chat.handoffs import describe
 from research.checks import CheckResult
@@ -58,7 +60,8 @@ async def test_modal_provider_speaks_chat_completions_over_httpx():
     reply = await provider.complete(model="moonshotai/Kimi-K3.1-Pro", system="sys", user="hi", max_tokens=777)
     assert seen["url"] == "https://kimi.example.invalid/v1/chat/completions"
     assert seen["auth"] == "Bearer wk-test.ws-test"  # Proxy Token id.secret
-    assert seen["body"] == {"model": "moonshotai/Kimi-K3.1-Pro", "max_tokens": 777,
+    assert seen["body"] == {"model": "moonshotai/Kimi-K3.1-Pro", "max_tokens": 777, "stream": True,
+                            "stream_options": {"include_usage": True},
                             "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]}
     assert reply.text == '{"ok": true}' and reply.input_tokens == 120 and reply.output_tokens == 30
     assert reply.reasoning_kind == "raw"
@@ -94,6 +97,50 @@ async def test_modal_provider_retries_a_read_timeout_and_a_503_before_failing():
     with pytest.raises(httpx.ReadTimeout):
         await provider.complete(model="m", system="s", user="u", max_tokens=10)
     assert MODAL_TIMEOUT.read >= 1800
+
+
+def sse(*chunks, done=True):
+    lines = [f"data: {json.dumps(c)}" for c in chunks] + (["data: [DONE]"] if done else [])
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content="\n\n".join(lines) + "\n\n")
+
+
+async def test_modal_provider_reads_a_streamed_reply():
+    def handler(request):
+        return sse({"choices": [{"delta": {"reasoning_content": "think "}}]},
+                   {"choices": [{"delta": {"content": '{"ok"'}}]},
+                   {"choices": [{"delta": {"content": ": true}"}, "finish_reason": "stop"}]},
+                   {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 7,
+                                             "completion_tokens_details": {"reasoning_tokens": 2}}})
+
+    provider = ModalModelProvider("wk.ws", {"m": "https://m.example.invalid"},
+                                  client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    reply = await provider.complete(model="m", system="s", user="u", max_tokens=10)
+    assert (reply.text, reply.reasoning, reply.stop_reason) == ('{"ok": true}', "think ", "stop")
+    assert (reply.input_tokens, reply.output_tokens, reply.reasoning_tokens) == (12, 7, 2)
+
+
+async def test_a_modal_stream_that_goes_silent_is_retried(monkeypatch):
+    """11 Dec 2026, epoch 816659: one Kimi solver call hung twice for the full 30-minute read timeout."""
+    monkeypatch.setattr(models_client, "MODAL_IDLE_S", 0.05)
+    calls = {"n": 0}
+
+    class Stall(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"choices": [{"delta": {"content": "par"}}]}\n\n'
+            await asyncio.sleep(5)
+            yield b"data: [DONE]\n\n"
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Stall())
+        return sse({"choices": [{"delta": {"content": "{}"}, "finish_reason": "stop"}]},
+                   {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+
+    provider = ModalModelProvider("wk.ws", {"m": "https://m.example.invalid"}, retry_delays_s=(0,),
+                                  client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    reply = await provider.complete(model="m", system="s", user="u", max_tokens=10)
+    assert reply.text == "{}" and calls["n"] == 2
 
 
 def test_chat_completions_url():
