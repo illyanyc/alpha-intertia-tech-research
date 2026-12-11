@@ -153,13 +153,22 @@ def server(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def browser():
-    with playwright_api.sync_playwright() as p:
+    # The droplet's deploy tests have the package but no working driver: sync_playwright() itself fails there
+    # ("Connection closed while reading from the driver"), before any browser launch.
+    manager = playwright_api.sync_playwright()
+    try:
+        p = manager.__enter__()
+    except Exception as exc:  # noqa: BLE001 - no Playwright driver on this host
+        pytest.skip(f"playwright driver unavailable: {exc}")
+    try:
         try:
             b = p.chromium.launch()
         except Exception as exc:  # noqa: BLE001 - no browser on this host (the droplet's offline tests)
             pytest.skip(f"chromium not installed: {exc}")
         yield b
         b.close()
+    finally:
+        manager.__exit__(None, None, None)
 
 
 # (page path and section, element id, what must appear for the topic). A widget passes when it shows its topic's
