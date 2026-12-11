@@ -48,9 +48,15 @@ def hide_numbers(text: str, hidden: list[float]) -> str:
     return NUMBER.sub(swap, text)
 
 
+def given_values(card: MechanismCard) -> list[float]:
+    """Numbers that are not the card's to hide: its declared inputs, which the notebook is given, and the
+    constants written in the queued question (a sub-question's pass or kill threshold such as "at most 2x")."""
+    return [abs(p.value) for p in card.inputs] + [float(t) for t in NUMBER.findall(card.phenomenon)]
+
+
 def blind_task(card: MechanismCard) -> ModelingTask:
-    """A prediction equal to a declared input stays visible: the notebook is given that value anyway."""
-    given = [abs(p.value) for p in card.inputs]
+    """A prediction equal to a given value (``given_values``) stays visible: it is not a hidden number."""
+    given = given_values(card)
     hidden = [abs(v) for v in card.predictions.values()
               if v != 0 and not any(abs(abs(v) - g) <= 1e-9 * abs(v) for g in given)]
     return ModelingTask(

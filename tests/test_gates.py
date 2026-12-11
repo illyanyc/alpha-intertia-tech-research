@@ -2,6 +2,7 @@ import pytest
 
 from agentfakes import client, seeded_store
 from research.agents.base import AgentDeps
+from research.agents.modeling import blind_task, given_values
 from research.epoch import EpochRunner, EpochSpec, LocalRecordSink
 from research.gates import (
     SandboxGates,
@@ -61,12 +62,23 @@ def test_literal_scan_and_comparison():
     assert predicted_literals("hbar = 1.054571817e-34", {"p": -0.0013}) == []
 
 
+def test_a_threshold_the_question_states_is_not_a_leak():
+    """Epoch ef52b0 (WM-1): the card predicted N_pairs = 2, and the notebook had to write the pass rule's
+    "ratio at most 2x"; the guard rejected the notebook for it."""
+    wm = card(phenomenon=CASIMIR + "\n\nPass if: at least 2 matched pairs with compute within 2x.",
+              predictions={"n_pairs": 2.0, "gap": 0.31}, prediction_units={"n_pairs": "count", "gap": "1"},
+              steps=["Count pairs whose compute ratio is at most 2x; the gap is 0.31."])
+    assert 2.0 in given_values(wm)
+    assert predicted_literals("ratio <= 2.0\ngap = 0.31", wm.predictions, given_values(wm)) == ["0.31"]
+    assert blind_task(wm).method == ["Count pairs whose compute ratio is at most 2x; the gap is [hidden]."]
+
+
 def test_a_prediction_equal_to_a_declared_input_is_not_a_leak():
     """Epoch 129541 (WM-4): the null model's predicted accuracy is the cited chance level, input
     pairwise_chance = 0.5, so the notebook's 0.5 was rejected as a leaked prediction."""
     cells = "chance = 0.5\nthreshold = 0.9"
     predicted = {"null_accuracy": 0.5, "permanence_accuracy": 0.9}
-    assert predicted_literals(cells, predicted, {"pairwise_chance": 0.5}) == ["0.9"]
+    assert predicted_literals(cells, predicted, [0.5]) == ["0.9"]
     assert predicted_literals(cells, predicted) == ["0.5", "0.9"]
     assert close(0.0, 0.0) and close(1e-10, 0.0) and not close(1e-3, 0.0)
     assert close(-0.0013001, -0.0013) and not close(-0.0014, -0.0013)

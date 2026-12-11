@@ -24,11 +24,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from research.agents.base import AgentDeps
 from research.agents.lean import FORBIDDEN, run_prover
-from research.agents.modeling import NUMBER, blind_task, run_modeling
+from research.agents.modeling import NUMBER, blind_task, given_values, run_modeling
 from research.lab.escalation import notebook_models
 from research.models import FidelityState, LeanClaimCheck, LeanResult, MechanismCard, ModelRun, NullModelResult
 from research.models_client import JSONRepairFailed
@@ -181,13 +182,12 @@ def numeric_literals(source: str) -> list[str]:
     return NUMBER.findall(source)
 
 
-def predicted_literals(source: str, predictions: dict[str, float],
-                       inputs: dict[str, float] | None = None) -> list[str]:
-    """Numeric literals in the source equal (to 1e-9 relative) to a nonzero predicted value. A prediction
-    that equals a declared input (a null model at the chance level the card cites) is given to the notebook
-    anyway, so writing it is not a leak."""
+def predicted_literals(source: str, predictions: dict[str, float], given: Iterable[float] = ()) -> list[str]:
+    """Numeric literals in the source equal (to 1e-9 relative) to a nonzero predicted value. A prediction equal
+    to a given value (``given_values``: a declared input such as the cited chance level, or a threshold the
+    question states) is not a hidden number, so writing it is not a leak."""
     found = []
-    given = [abs(v) for v in (inputs or {}).values()]
+    given = [abs(g) for g in given]
     targets = [abs(v) for v in predictions.values()
                if v != 0 and not any(abs(abs(v) - g) <= 1e-9 * abs(v) for g in given)]
     for token in numeric_literals(source):
@@ -322,7 +322,7 @@ class SandboxGates:
         for model in notebook_models(deps.models.routing):
             draft = await run_modeling(deps, task, feedback, model=model)
             library, nb = draft.library, notebook_json(draft.cells)
-            if literals := predicted_literals("\n".join(draft.cells), predicted, inputs):
+            if literals := predicted_literals("\n".join(draft.cells), predicted, given_values(card)):
                 log = f"rejected: notebook contains predicted literals {literals[:3]}"
                 break  # do not iterate toward hidden numbers
             pname, perturbed = perturbed_inputs(inputs)
