@@ -7,6 +7,7 @@ token ``EMBEDDER_TOKEN``) or the runbook's local Python 3.12 helper in ``embedde
 
 from __future__ import annotations
 
+import asyncio
 from typing import Protocol
 
 import httpx
@@ -17,6 +18,10 @@ from research.models import VECTOR_DIM
 DOCUMENT_BATCH = 16  # well under the embedder's 64-text limit, so one request stays short
 DOCUMENT_TIMEOUT_S = 300.0
 QUERY_TIMEOUT_S = 60.0  # covers a Modal cold start (container boot + model load)
+# Modal preempts containers; the request in flight then fails with a 5xx or a dropped connection, and a retry
+# lands on a fresh container. Document embeds come from long crawl jobs, so they retry.
+DOCUMENT_ATTEMPTS = 4
+RETRY_BASE_S = 2.0
 
 
 class Embedder(Protocol):
@@ -49,15 +54,28 @@ class HttpEmbedder:
         if client is not None and token:
             self._client.headers.update(headers)
 
-    async def _embed(self, texts: list[str], kind: str, request_timeout_s: float | None = None) -> list[list[float]]:
+    async def _embed(self, texts: list[str], kind: str, request_timeout_s: float | None = None,
+                     attempts: int = 1) -> list[list[float]]:
         kw = {"timeout": request_timeout_s} if request_timeout_s else {}
-        resp = await self._client.post(self._url, json={"texts": texts, "kind": kind}, **kw)
-        if resp.status_code != 200:
-            raise EmbedderError(f"embedder returned HTTP {resp.status_code}")
-        vectors = resp.json().get("vectors") or []
-        if len(vectors) != len(texts) or any(len(v) != VECTOR_DIM for v in vectors):
-            raise EmbedderError("embedder returned an unexpected shape")
-        return [[float(x) for x in v] for v in vectors]
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
+            try:
+                resp = await self._client.post(self._url, json={"texts": texts, "kind": kind}, **kw)
+            except httpx.TransportError as exc:
+                if last:
+                    raise EmbedderError(f"embedder unreachable: {type(exc).__name__}") from exc
+                await asyncio.sleep(RETRY_BASE_S * 2 ** attempt)
+                continue
+            if (resp.status_code >= 500 or resp.status_code == 429) and not last:
+                await asyncio.sleep(RETRY_BASE_S * 2 ** attempt)
+                continue
+            if resp.status_code != 200:
+                raise EmbedderError(f"embedder returned HTTP {resp.status_code}")
+            vectors = resp.json().get("vectors") or []
+            if len(vectors) != len(texts) or any(len(v) != VECTOR_DIM for v in vectors):
+                raise EmbedderError("embedder returned an unexpected shape")
+            return [[float(x) for x in v] for v in vectors]
+        raise EmbedderError("embedder retries exhausted")
 
     async def embed_query(self, text: str) -> list[float]:
         return (await self._embed([text], "query"))[0]
@@ -66,7 +84,8 @@ class HttpEmbedder:
         """``search_document:`` vectors, in batches the embedder accepts."""
         out: list[list[float]] = []
         for i in range(0, len(texts), self.batch_size):
-            out.extend(await self._embed(texts[i:i + self.batch_size], "document", DOCUMENT_TIMEOUT_S))
+            out.extend(await self._embed(texts[i:i + self.batch_size], "document", DOCUMENT_TIMEOUT_S,
+                                         attempts=DOCUMENT_ATTEMPTS))
         return out
 
     async def aclose(self) -> None:

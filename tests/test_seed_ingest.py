@@ -125,3 +125,34 @@ def test_pdf_text_drops_lone_surrogates_and_joins_pairs():
     assert valid_text("x \ud835\udc00 y") == "x \U0001d400 y"
     out = valid_text("bad \ud835 end")
     assert "\ud835" not in out and out.encode("utf-8")
+
+
+async def test_document_embeds_retry_a_preempted_container(monkeypatch):
+    """Modal preemption: the request in flight gets a 500 (or a dropped connection); the retry succeeds."""
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr("research.embedder.asyncio.sleep", no_sleep)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(500)
+        if calls["n"] == 2:
+            raise httpx.ReadError("connection reset")
+        n = len(json.loads(request.content)["texts"])
+        return httpx.Response(200, json={"vectors": [unit(0)] * n})
+
+    emb = HttpEmbedder("https://e.example", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert len(await emb.embed_documents(["a", "b"])) == 2 and calls["n"] == 3
+
+
+async def test_document_embeds_give_up_after_repeated_5xx(monkeypatch):
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr("research.embedder.asyncio.sleep", no_sleep)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    with pytest.raises(EmbedderError):
+        await HttpEmbedder("https://e.example", client=client).embed_documents(["a"])
