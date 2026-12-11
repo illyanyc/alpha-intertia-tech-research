@@ -27,7 +27,7 @@ from research.chat.models import Message, new_id
 from research.checks import check_citations, fold
 from research.citations import bibliography
 from research.citations.db import CitationDB
-from research.citations.extract import Draft, Extracted, extract, quoted_spans, well_formed
+from research.citations.extract import Draft, Extracted, extract, is_claim_bearing, quoted_spans, well_formed
 from research.citations.identifiers import IdentifierResolver, find_identifiers, identifier_for
 from research.citations.judge import Item, Passage, SupportJudge, Unjudged, claim_hash
 from research.citations.manifest import source_key
@@ -288,7 +288,8 @@ class CitationAgent:
             elif verdict.label == "irrelevant":
                 # A method step that cites nothing itself was judged against the card's whole source list; a
                 # procedure ("simulate ...", "minimise ...") is checked by the notebook and Lean, not by sources.
-                method = claim.inherited and claim.claim_id.startswith(METHOD_STEP)
+                # Only a step with no factual content: no number, reporting verb or identifier (is_claim_bearing).
+                method = claim.inherited and claim.claim_id.startswith(METHOD_STEP) and not is_claim_bearing(claim.text)
                 claim.issues.append(Issue(code="unsupported", severity="warn" if method else "block",
                                           detail=("method step without its own citation: " if method else "")
                                           + verdict.reason))
