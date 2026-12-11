@@ -418,6 +418,11 @@ function renderStatus(s) {
     h("span", { class: "chip " + (q.paused ? "warn" : "ok") }, q.paused ? "queue paused" : "queue running"),
     q.running ? h("span", { class: "chip ok mono" }, "running " + q.running + (q.running_target ? " on " + q.running_target : "")) : null,
     q.queued ? h("span", { class: "chip" }, q.queued + " queued") : null,
+    ...(s.paused_topics || []).map((p) => h("span", {
+      class: "chip warn",
+      title: `${p.config_name}: ${p.epochs.length} epochs in a row (${p.epochs.join(", ")}); ` +
+        `resumes after a deploy or at ${new Date(p.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`,
+    }, `topic paused: ${p.failing} failing`)),
   );
   for (const id of ["pulls", "pulls-2"]) $(id).href = s.github.pulls;
   $("repo-link").href = s.github.repo;
