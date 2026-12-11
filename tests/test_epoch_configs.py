@@ -106,6 +106,8 @@ def test_grid_agenda_tightens_the_bound_then_finds_the_critical_load():
     assert "Sub-question G-2 (Critical load)" in cfg.spec(1).phenomenon and cfg.spec(2) == cfg.spec(0)
     for q in cfg.agenda:
         assert "ERCOT" not in q.text() and "native" in q.test
+        # G-1 epoch f539c7 predicted only its thresholds (1.0, 1.25, 0.1), so no bound was ever computed
+        assert "Predictions are the computed values" in q.pass_if and "not the pass or kill thresholds" in q.pass_if
 
 
 def test_duplicate_agenda_ids_are_rejected(tmp_path):
