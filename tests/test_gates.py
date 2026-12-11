@@ -10,6 +10,7 @@ from research.gates import (
     close,
     evaluate_lean_output,
     last_json_object,
+    perturbed_inputs,
     predicted_literals,
     static_lean_check,
 )
@@ -214,3 +215,26 @@ async def test_full_epoch_reaches_matched_through_both_gates(tmp_path):
     assert record.outcome == "matched", (record.error, record.model)
     assert record.lean.ok and record.card.math_claims[0].status == "proved"
     assert not record.path.refused and record.path.artifact
+
+
+def test_every_input_is_perturbed_one_at_a_time():
+    """Re-cert 0a4aff: only the first input (the limit L) was perturbed, and no output used it."""
+    runs = perturbed_inputs({"L": 0.036, "zeta": 0.0926, "swing_mw": 30.0, "offset": 0.0})
+    assert [name for name, _ in runs] == ["L", "zeta", "swing_mw", "offset"]
+    assert runs[2][1] == {"L": 0.036, "zeta": 0.0926, "swing_mw": 33.0, "offset": 0.0}
+    assert runs[3][1]["offset"] == 1.0
+
+
+async def test_the_perturbation_passes_when_any_input_moves_an_output(tmp_path):
+    cells = ["import json\ninputs = json.load(open('inputs.json'))",
+             "print(json.dumps({'x_mw': inputs['swing_mw'] * 1.0687}))"]
+
+    def respond(role, system, user):
+        return {"library": "numpy-scipy", "cells": cells}
+
+    deps, _ = await deps_with(tmp_path, respond)
+    c = card(inputs=[InputParam(name="L", unit="Hz", value=0.036, source_hit_ids=[]),
+                     InputParam(name="swing_mw", unit="MW", value=30.0, source_hit_ids=[])],
+             predictions={"x_mw": 32.061}, prediction_units={"x_mw": "MW"}, math_claims=[])
+    run = await SandboxGates(CannedLean(unsafe_client(tmp_path), ""), tmp_path / "nb").model(deps, c)
+    assert run.perturbation_moved and "moved by swing_mw" in run.log_excerpt

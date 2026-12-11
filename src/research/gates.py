@@ -51,6 +51,7 @@ ALLOWED_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 RTOL = 1e-2
 ATOL = 1e-9
 PERTURB_FACTOR = 1.1
+MAX_PERTURBED = 16  # inputs perturbed one at a time; a card's inputs beyond these are not tried
 _DECL = re.compile(r"^\s*(theorem|lemma|def|axiom|instance|example|abbrev|structure|inductive)\b", re.M)
 _AXIOMS = re.compile(r"'([^']+)' depends on axioms: \[([^\]]*)\]")
 _NO_AXIOMS = re.compile(r"'([^']+)' does not depend on any axioms")
@@ -214,10 +215,11 @@ def last_json_object(stdout: str) -> dict[str, float | None] | None:
     return None
 
 
-def perturbed_inputs(inputs: dict[str, float]) -> tuple[str, dict[str, float]]:
-    name = next((k for k, v in inputs.items() if v != 0), next(iter(inputs)))
-    value = inputs[name]
-    return name, {**inputs, name: value * PERTURB_FACTOR if value != 0 else 1.0}
+def perturbed_inputs(inputs: dict[str, float]) -> list[tuple[str, dict[str, float]]]:
+    """One rerun per input, each with only that input moved. The first input alone is not enough: re-cert
+    20261211T192516Z-0a4aff moved the limit L, which none of its outputs (harmonic sums, battery sizes) use."""
+    return [(name, {**inputs, name: value * PERTURB_FACTOR if value != 0 else 1.0})
+            for name, value in list(inputs.items())[:MAX_PERTURBED]]
 
 
 def moved(a: dict[str, float | None], b: dict[str, float | None]) -> bool:
@@ -325,10 +327,10 @@ class SandboxGates:
             if literals := predicted_literals("\n".join(draft.cells), predicted, given_values(card)):
                 log = f"rejected: notebook contains predicted literals {literals[:3]}"
                 break  # do not iterate toward hidden numbers
-            pname, perturbed = perturbed_inputs(inputs)
+            perturbed = perturbed_inputs(inputs)
             result = await self.sandbox.run(JobSpec(
                 kind="notebook", entry="model.ipynb", files={**job_files_for(card.corpus), "model.ipynb": nb},
-                runs=[NotebookRun(inputs=inputs), NotebookRun(inputs=perturbed),
+                runs=[NotebookRun(inputs=inputs), *(NotebookRun(inputs=p) for _, p in perturbed),
                       *(NotebookRun(inputs=s) for s in null_sets)],
                 timeout_s=self.notebook_timeout_s,
             ))
@@ -341,13 +343,18 @@ class SandboxGates:
                 log = feedback
                 continue
             observed = base
-            pert = last_json_object(result.runs[1].stdout) if len(result.runs) > 1 else None
+            n = len(perturbed)
+            movers = [name for (name, _), run in zip(perturbed, result.runs[1:1 + n], strict=False)
+                      if (pert := last_json_object(run.stdout)) is not None and moved(observed, pert)]
             values_ok = all(v is not None and close(v, predicted[k]) for k, v in observed.items())
-            moves = pert is not None and moved(observed, pert)
-            null = self._null_model(result.runs[2:], predicted, len(null_sets), seed)
+            moves = bool(movers)
+            null_runs = result.runs[1 + n:]
+            null = self._null_model(null_runs, predicted, len(null_sets), seed)
+            moved_by = f"moved by {', '.join(movers[:6])}" if movers else "did not move"
             log = f"compare rtol={RTOL} atol={ATOL}: {'match' if values_ok else 'mismatch'}; " \
-                  f"perturbed {pname} x{PERTURB_FACTOR}: {'moved' if moves else 'did not move'}; " \
-                  f"null model: {null.detail}"
+                  f"perturbed {n} input(s) x{PERTURB_FACTOR} one at a time: {moved_by}; null model: {null.detail}"
+            if null.valid < len(null_sets) and (bad := next((r for r in null_runs if not r.succeeded), None)):
+                log += f"; first failed null run: {(bad.stderr or bad.stdout)[-300:]}"
             path = self._save(deps.epoch_id, nb)
             return ModelRun(required=True, notebook=path, library=library, predicted=predicted, observed=observed,
                             matched=values_ok and moves and null.passed, log_excerpt=log[:2000],
