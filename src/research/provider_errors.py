@@ -19,3 +19,8 @@ def billing_error(exc: BaseException) -> str | None:
     if status == 402 or _BILLING.search(text):
         return text[:500]
     return None
+
+
+def billing_message(text: str) -> bool:
+    """A recorded error string (an epoch record's ``error``) that is a provider billing refusal."""
+    return bool(text) and (bool(_BILLING.search(text)) or "402 " in text[:200])

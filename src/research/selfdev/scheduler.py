@@ -49,6 +49,7 @@ from pydantic import BaseModel, Field
 
 from research.epoch import EpochRecord, EpochSpec
 from research.evals import EvalReport, load_report, report_regressions, report_spend
+from research.provider_errors import billing_message
 from research.review_worker import FORBIDDEN_ENV
 from research.selfdev.bot import Bot, BotError, GitBot, TrackedPR
 from research.selfdev.control import AutonomyStore
@@ -408,8 +409,9 @@ class Scheduler:
                     await self._rollback(m, now, f"not deployed within {self.config.deploy_timeout_minutes:.0f} "
                                                  "minutes (the updater's tests may have failed)")
                 continue
-            after = sorted((r for r in records if r.started_at >= m.deployed_at and r.outcome is not None),
-                           key=lambda r: r.started_at)
+            # An epoch the provider refused for billing says nothing about the merged code: wait for the next one.
+            after = sorted((r for r in records if r.started_at >= m.deployed_at and r.outcome is not None
+                            and not billing_message(r.error or "")), key=lambda r: r.started_at)
             if not after:
                 continue
             candidate = after[0]

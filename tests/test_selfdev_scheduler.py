@@ -269,6 +269,20 @@ async def test_regression_on_the_next_epoch_rolls_back(tmp_path):
     assert 900 in bot.merged and "rolling back #100" in store.digest(T0.date())
 
 
+async def test_a_billing_error_never_judges_a_merge(tmp_path):
+    """11 Dec 2026: epochs errored with "400 Your credit balance is too low"; counted as regressions, they would
+    have rolled back whatever had just merged."""
+    s, svc, bot, dev, store = make(tmp_path)
+    sha = await merged_and_deployed(s, svc, bot, T0)
+    svc.recs.append(rec("e1", T0 + timedelta(minutes=15), outcome="error",
+                        error="BadRequestError: 400 Your credit balance is too low to access the Anthropic API."))
+    await s.tick(T0 + timedelta(minutes=30))
+    assert bot.reverted == [] and not s.state.merged[-1].verified
+    svc.recs.append(rec("e2", T0 + timedelta(minutes=40)))
+    await s.tick(T0 + timedelta(minutes=50))
+    assert bot.reverted == [] and s.state.merged[-1].verified and s.state.merged[-1].merge_sha == sha
+
+
 async def test_three_rollbacks_open_a_checkpoint_and_stop_dev_cycles(tmp_path):
     s, svc, bot, dev, store = make(tmp_path)
     for i in range(3):
