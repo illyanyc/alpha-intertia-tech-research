@@ -10,6 +10,9 @@ research_every_hours = 8  # only when continuous is off
 # Continuous research: the next epoch starts as soon as one finishes, rotating topics; the dollar caps and
 # the spend pace (config/caps.toml; /status pace) are the only brakes.
 continuous = true
+# While a provider is blocked for billing, exploratory open-model epochs may spend this much per ET day; past it
+# the queue holds until the provider is back.
+degraded_day_usd = 10.0
 # Epoch configs (epochs/*.toml names) to rotate through, one per epoch; empty = every config, in name order.
 # Two topics inside the same caps: grid stability is primary and keeps 2 of every 3 slots; world models gets the
 # third. A config whose start gate fails (world models before its

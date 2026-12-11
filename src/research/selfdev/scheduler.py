@@ -54,7 +54,7 @@ from research.selfdev.bot import Bot, BotError, GitBot, TrackedPR
 from research.selfdev.control import AutonomyStore
 from research.selfdev.models import CodeProposal, utcnow
 from research.selfdev.regression import epoch_regressions
-from research.spend import CONFIG_DIR, Caps
+from research.spend import CONFIG_DIR, Caps, ledger_day
 
 log = logging.getLogger("research.selfdev.scheduler")
 # Checked after the scheduler pops its own three tokens, so any left over is a leak.
@@ -87,6 +87,9 @@ class AutonomyConfig(BaseModel):
     graph_crawl_check_minutes: float = Field(default=60, gt=0)
     billing_probe_minutes: float = Field(default=10, gt=0)
     degraded_epochs: bool = True  # exploratory open-model epochs while a provider is blocked for billing
+    # What degraded epochs may spend per ledger (ET) day; past it the queue holds until the provider is back.
+    # Checked before each start, so the last epoch of a day can run past it by up to one epoch cap.
+    degraded_day_usd: float = Field(default=10.0, ge=0)
 
     @classmethod
     def load(cls, path: Path = CONFIG_DIR / "autonomy.toml") -> AutonomyConfig:
@@ -298,7 +301,7 @@ class Scheduler:
         for attempt in range(SERVICE_ATTEMPTS):
             try:
                 status = await self.service.status()
-                records = await self.service.records(20)
+                records = await self.service.records(50)
                 break
             except Exception as exc:  # noqa: BLE001 - the service may be restarting after a deploy
                 if attempt + 1 < SERVICE_ATTEMPTS:
@@ -308,6 +311,7 @@ class Scheduler:
                 return self._finish(now, "waiting", self.state.last_error)
         if self.state.last_error and self.state.last_error.startswith("service unreachable"):
             self.state.last_error = None  # cleared here too, since paused and disabled ticks return early
+        degraded_today = degraded_spend(records, now)
         records = [r for r in records if not r.spec.degraded]  # exploratory epochs never judge a merge
         try:
             blocked = await self._billing(now, status)
@@ -318,7 +322,11 @@ class Scheduler:
             await self._poll_prs(now, reverts=False)
             if blocked:
                 if self.config.degraded_epochs and "modal" not in blocked:
-                    await self._maybe_epoch(now, status, records, degraded=True)
+                    if degraded_today >= self.config.degraded_day_usd:
+                        self._note(f"degraded/exploratory spend ${degraded_today:.2f} of "
+                                   f"${self.config.degraded_day_usd:.2f} today; holding until the provider is back")
+                    else:
+                        await self._maybe_epoch(now, status, records, degraded=True)
                 self.state.last_error = None
                 return self._finish(now, "billing_paused", "provider billing: " + "; ".join(
                     f"{p} since {b.get('since')}: {b.get('error')}" for p, b in sorted(blocked.items()))[:500])
@@ -736,6 +744,12 @@ class Scheduler:
             self._digest(_graph_line(previous), now)
         if nightly:
             self._digest(f"graph nightly started ({reply.get('started', {}).get('status', '?')})", now)
+
+
+def degraded_spend(records: list[EpochRecord], now: datetime) -> float:
+    """What degraded/exploratory epochs started on ``now``'s ledger (ET) day have spent."""
+    day = ledger_day(now)
+    return sum(u.cost_usd for r in records if r.spec.degraded and ledger_day(r.started_at) == day for u in r.usage)
 
 
 def _graph_line(job: dict[str, Any]) -> str:
