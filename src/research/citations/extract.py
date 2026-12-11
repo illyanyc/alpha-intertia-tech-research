@@ -22,6 +22,8 @@ from research.models import Agenda, EpochDecision, EvidencePack, Hit, MechanismC
 
 BRACKET_ID = re.compile(r"\[([A-Za-z0-9_.:/\-]+#\d+)\]")
 # {source key}#{n} for a chunk, {source key}#a for the abstract row (the bulk crawl and discovery write both).
+NON_EVIDENCE_TARGETS = frozenset({"notebook", "path"})
+NOTHING_EXISTS = re.compile(r"^\s*(no|none|nothing|not found|there is no|there are no)\b", re.I)
 EVIDENCE_ID = re.compile(r"^[^#\s]+#(?:\d+|a)$")
 QUOTED = re.compile(r"[\"“]([^\"“”]+)[\"”]")
 CLAIM_WORDS = re.compile(
@@ -53,10 +55,27 @@ class Extracted:
     context: str = ""  # shown to the judge beside each claim
 
 
+# A reference pack's card keys share a prefix ("gridbench-", "wmbench-"); authors often drop it.
+PACK_PREFIX = re.compile(r"^[a-z0-9]+bench-")
+
+
 def ids_in_text(text: str, known: set[str] | None) -> list[str]:
-    found = [m.group(1) for m in BRACKET_ID.finditer(text or "")]
+    """Evidence ids written in ``text``. A known pack-card id also matches its short form without the pack
+    prefix ("ai-load-models#3" for gridbench-ai-load-models#3) when that short form is unambiguous."""
+    text = text or ""
+    found = [m.group(1) for m in BRACKET_ID.finditer(text)]
     if known:
-        found += [i for i in sorted(known, key=len, reverse=True) if i in (text or "")]
+        found += [i for i in sorted(known, key=len, reverse=True) if i in text]
+        short: dict[str, list[str]] = {}
+        for i in known:
+            if PACK_PREFIX.match(i):
+                short.setdefault(PACK_PREFIX.sub("", i, count=1), []).append(i)
+        hits = []
+        for alias, full in short.items():
+            m = re.search(rf"(?<![\w-]){re.escape(alias)}(?![\w])", text)
+            if len(full) == 1 and m:
+                hits.append((m.start(), full[0]))
+        found += [full for _, full in sorted(hits)]
     return list(dict.fromkeys(found))
 
 
@@ -123,8 +142,8 @@ def _path(path: ProductPath, hits: dict[str, Hit]) -> Extracted:
     if path.refused:
         return out
     for i, entry in enumerate(path.already_exists):
-        if not entry.strip():
-            continue
+        if not entry.strip() or NOTHING_EXISTS.match(entry):
+            continue  # "No patent, chip or prototype ... exists" names no source to check
         if not hits:
             out.claims.append(Draft(f"path.already_exists:{i}", entry, ids_in_text(entry, None)))
             continue
@@ -156,7 +175,9 @@ def extract(obj: object, *, known: set[str] | None = None, hits: dict[str, Hit] 
         case ProductPath():
             return _path(obj, hits)
         case RefereeReport():
-            targets = [o.target for o in obj.objections if not o.target.startswith("step:")]
+            # "notebook" and "path" are what a work referee may object to, not evidence ids
+            targets = [o.target for o in obj.objections
+                       if not o.target.startswith("step:") and o.target not in NON_EVIDENCE_TARGETS]
             return Extracted(kind="referee", refs=list(dict.fromkeys(targets)))
         case Agenda():
             return Extracted(kind="agenda", corpus=obj.corpus,
