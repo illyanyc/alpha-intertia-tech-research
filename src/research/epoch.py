@@ -378,11 +378,20 @@ class EpochRunner:
                 await self._notify(epoch_id, "completion", c.model_dump(exclude={"text"}))
 
             self.models.set_trace(trace)
+            minutes = self.models.ledger.caps.epoch_minutes
+            wall = asyncio.timeout(minutes * 60 if minutes else None)
             try:
-                if self.lab_enabled:
-                    await run_lab_stages(self, deps, spec, record, scratch, handoffs, self.lean_queue)
-                else:
-                    await self._stages(deps, spec, record, scratch, handoffs)
+                async with wall:
+                    if self.lab_enabled:
+                        await run_lab_stages(self, deps, spec, record, scratch, handoffs, self.lean_queue)
+                    else:
+                        await self._stages(deps, spec, record, scratch, handoffs)
+            except TimeoutError as exc:
+                # A stage that keeps going (slow models, retries) would otherwise hold the queue and every
+                # deploy, which waits for the running epoch, for hours.
+                record.outcome, record.error = "error", (
+                    f"wall-clock limit: the epoch ran past {minutes:g} minutes" if wall.expired()
+                    else f"{type(exc).__name__}: {exc}"[:2000])
             except (SpendError, PromptBudgetExceeded) as exc:
                 record.outcome, record.error = "budget", f"{type(exc).__name__}: {exc}"
             except asyncio.CancelledError:
