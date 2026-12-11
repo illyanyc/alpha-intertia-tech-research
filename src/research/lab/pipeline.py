@@ -65,7 +65,7 @@ async def run_lab_stages(
         escalation = EscalationBudget(routing, ledger, deps.epoch_id)
 
         if spec.seed_epoch:
-            report = await _seeded(runner, spec, record, lab)
+            report = await _seeded(runner, deps, spec, record, lab)
             card = record.card
             await runner._stage(scratch, "agenda", lab.agenda)
             await runner._stage(scratch, "pack", record.pack)
@@ -132,9 +132,11 @@ async def run_lab_stages(
                 await ledger.release(hold)
 
 
-async def _seeded(runner: EpochRunner, spec: EpochSpec, record: EpochRecord, lab: LabRecord) -> RefereeReport:
-    """Take the seed epoch's agenda, pack, card and card referees. Only an accepted, unrefused card on the
-    same question can be re-certified."""
+async def _seeded(runner: EpochRunner, deps: AgentDeps, spec: EpochSpec, record: EpochRecord,
+                  lab: LabRecord) -> RefereeReport:
+    """Take the seed epoch's agenda, pack, card and card referees. A card on the same question that no referee
+    rejected can be re-certified (a "major" card is computed anyway, as in a normal epoch). ``seed_task`` first
+    buys one solver revision of the seed card (for example an explicit prediction it lacked), refereed once."""
     load = getattr(runner.sink, "load", None)
     seed = await load(spec.seed_epoch) if load is not None else None
     if seed is None or seed.lab is None or seed.lab.agenda is None or seed.pack is None or seed.card is None:
@@ -144,14 +146,23 @@ async def _seeded(runner: EpochRunner, spec: EpochSpec, record: EpochRecord, lab
     if seed.card.refused:
         raise ValueError(f"seed epoch {spec.seed_epoch} refused its card; there is nothing to certify")
     cards = [r for r in seed.lab.referees if r.artifact == "card"]
-    if not cards or needs_revision(cards[-1]):
-        raise ValueError(f"seed epoch {spec.seed_epoch} has no card accepted by Validator A")
+    if not cards or cards[-1].verdict == "reject":
+        raise ValueError(f"seed epoch {spec.seed_epoch} has no card that Validator A let through")
     lab.agenda, record.pack, record.card = seed.lab.agenda, seed.pack, seed.card
     lab.referees.extend(cards)
-    if author := seed.lab.authors.get("card"):
-        lab.authors["card"] = author
-    lab.notes.append(f"re-certification of {spec.seed_epoch}: its agenda, pack and accepted card are reused")
-    return cards[-1]
+    author = seed.lab.authors.get("card") or deps.models.routing.agents["solver"].model
+    lab.authors["card"] = author
+    lab.notes.append(f"re-certification of {spec.seed_epoch}: its agenda, pack and card are reused")
+    if not spec.seed_task:
+        return cards[-1]
+    task = (f"PI question: {lab.agenda.question}\n\nRevise this card and return the whole revised card. "
+            f"Keep everything that stands; change only what the request below needs.\n\nCard:\n"
+            f"{seed.card.model_dump_json(indent=1)}\n\nRequest:\n{spec.seed_task}")
+    record.card = await run_solver(deps, record.pack, task=task)
+    report = await _referee(deps, record, record.card, author, cards[-1].round + 1, runner.store)
+    lab.referees.append(report)
+    lab.notes.append(f"seed card revised once on request: {spec.seed_task[:200]}")
+    return report
 
 
 async def _referee(deps: AgentDeps, record: EpochRecord, card: MechanismCard, author: str,

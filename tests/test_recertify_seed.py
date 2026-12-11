@@ -4,7 +4,7 @@ the Lean step was cut off at the output limit, so its formalization and notebook
 import pytest
 
 from research.epoch import EpochSpec
-from test_lab_pipeline import CASIMIR, TRAVEL, MatchGates, lab_runner, lab_script
+from test_lab_pipeline import CARD, CASIMIR, TRAVEL, MatchGates, lab_runner, lab_script
 
 SEED = "20261210T181433Z-d1f757"
 
@@ -50,3 +50,29 @@ async def test_a_seed_must_be_an_accepted_card_on_the_same_question(tmp_path):
 def test_seed_epoch_ids_are_validated():
     with pytest.raises(ValueError):
         EpochSpec(corpus="quantum", phenomenon=TRAVEL, seed_epoch="../records/x")
+
+
+async def test_a_major_seed_is_recomputed_and_a_seed_task_revises_its_card_once(tmp_path):
+    """G-2 epoch 49b43e: Validator A said "major" twice, the notebook matched and Lean proved 5 of 5; the re-run
+    adds an explicit critical-job-size prediction through one solver revision."""
+    revised = {**CARD, "predictions": {**CARD["predictions"], "critical_job_mw": 274.0},
+               "prediction_units": {**CARD["prediction_units"], "critical_job_mw": "MW"}}
+    script = lab_script(card_verdicts=("major", "major"), decision="continue")
+    run, provider = await lab_runner(tmp_path, script)
+    first = await run.run(EpochSpec(corpus="negative-energy", phenomenon=CASIMIR, epoch_id=SEED))
+    assert [r.verdict for r in first.lab.referees if r.artifact == "card"] == ["major", "major"]
+
+    def respond(role, system, user):
+        if role == "solver":
+            assert "Request:\nAdd critical_job_mw" in user and '"pressure_pa"' in user
+            return revised
+        return lab_script(card_verdicts=("minor",), decision="continue")(role, system, user)
+
+    run2, provider2 = await lab_runner(tmp_path, respond)
+    record = await run2.run(EpochSpec(corpus="negative-energy", phenomenon=CASIMIR, seed_epoch=SEED,
+                                      seed_task="Add critical_job_mw: the job size in MW where the bound reaches L."))
+    roles = [c["role"] for c in provider2.calls]
+    assert roles.count("solver") == 1 and "research" not in roles
+    assert record.card.predictions["critical_job_mw"] == 274.0 and record.model is not None
+    assert [r.verdict for r in record.lab.referees if r.artifact == "card"] == ["major", "major", "minor"]
+    assert any("seed card revised once" in n for n in record.lab.notes)
