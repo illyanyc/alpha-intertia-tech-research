@@ -8,19 +8,35 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, create_model
 
 from research.chat.broker import RoomBroker, RoomRefused
 from research.chat.models import OpenRoom
 from research.discovery.service import DiscoveryService
 from research.discovery.tool import run_tool
 from research.graph.service import GraphService
+from research.library_tools import MAX_ROUNDS, Library, LibraryActions, Trace
 from research.models import Corpus, EvidencePack, Hit, Lesson, MechanismCard
 from research.models_client import ModelClient
 from research.prompting import PromptContext, PromptLibrary, messages_within
 from research.refdata import catalog_for
 from research.spend import estimate_tokens
 from research.store import Store
+
+# A round's library results are cut to this many characters (about 24k tokens) before they join the prompt.
+LIBRARY_ROUND_CHARS = 96_000
+LIBRARY_FIELD = (
+    "Optional library tools. 'searches' searches every paper namespace (this topic's first; set 'corpora' to "
+    "narrow, 'rank': 'merged' to interleave by score); 'reads' returns a paper's full stored text (abstract and "
+    "metadata for abstract-only papers), in parts. The results come back and you are called again: give your "
+    "best answer now and refine it then. Every hit you are shown may be cited like the evidence pack. Leave empty "
+    "when you have what you need."
+)
+
+
+def with_library[T: BaseModel](schema: type[T]) -> type[T]:
+    return create_model(schema.__name__, __base__=schema,
+                        library_tools=(LibraryActions | None, Field(default=None, description=LIBRARY_FIELD)))
 
 log = logging.getLogger("research.agents")
 
@@ -36,6 +52,20 @@ class AgentDeps:
     discovery: DiscoveryService | None = None
     graph: GraphService | None = None
     rooms: RoomBroker | None = None
+    library: Library | None = None
+    trace_tool: Trace | None = None  # records each search and read in the epoch trace
+    pack_of: Callable[[], EvidencePack | None] | None = None  # the epoch's evidence pack, once research made it
+    found: dict[str, Hit] = field(default_factory=dict)  # every hit an agent was shown through the library
+
+    def admit(self, hits: list[Hit], ctx: PromptContext | None = None) -> None:
+        """Hits an agent was shown become citable: they join the evidence pack (as context) and ``found``."""
+        packs = [p for p in (self.pack_of() if self.pack_of else None,
+                             ctx.scratch if ctx is not None and isinstance(ctx.scratch, EvidencePack) else None) if p]
+        for hit in hits:
+            self.found.setdefault(hit.id, hit)
+        for pack in {id(p): p for p in packs}.values():
+            have = pack.hit_ids()
+            pack.context.extend(h for h in self.found.values() if h.id not in have)
 
     async def context(self, corpus: Corpus, phenomenon: str, **extra: object) -> PromptContext:
         return PromptContext(
@@ -121,13 +151,24 @@ class AgentDeps:
         wrapped = None
         if self.rooms is not None and allow_rooms:
             wrapped = await self.rooms.action_schema(schema, role, self.epoch_id, rooms_min)
-        if wrapped is None:
-            return await self.models.complete_json(self.epoch_id, role, system, user, schema, validate=validate,
-                                                   model=model, fill=fill)
-        reply = await self.models.complete_json(self.epoch_id, role, system, user, wrapped, validate=validate,
-                                                model=model, fill=fill)
-        await self._open_rooms(role, ctx, getattr(reply, "open_rooms", []))
-        return schema.model_validate(reply.model_dump(exclude={"open_rooms"}))
+        base = wrapped or schema
+        target = with_library(base) if self.library is not None else base
+        rounds = 0
+        while True:
+            reply = await self.models.complete_json(self.epoch_id, role, system, user, target, validate=validate,
+                                                    model=model, fill=fill)
+            actions: LibraryActions | None = getattr(reply, "library_tools", None)
+            if self.library is None or actions is None or actions.empty():
+                break
+            rounds += 1
+            text, hits = await self.library.run(actions, ctx.corpus, role=role, trace=self.trace_tool)
+            self.admit(hits, ctx)
+            user = f"{user}\n\nLibrary results (round {rounds} of {MAX_ROUNDS}):\n{text[:LIBRARY_ROUND_CHARS]}"
+            if rounds >= MAX_ROUNDS:
+                target = base  # the last call answers without asking for more
+        if wrapped is not None:
+            await self._open_rooms(role, ctx, getattr(reply, "open_rooms", []))
+        return schema.model_validate(reply.model_dump(exclude={"open_rooms", "library_tools"}))
 
     async def _open_rooms(self, role: str, ctx: PromptContext, actions: list[OpenRoom]) -> None:
         assert self.rooms is not None

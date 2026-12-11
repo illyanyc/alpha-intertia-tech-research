@@ -56,6 +56,7 @@ from research.graph.service import GraphService
 from research.lab.lean_batch import LeanBatchQueue
 from research.lab.pipeline import run_lab_stages
 from research.ledger import CitationVerdicts, ClaimLedger, build_ledger, check_ledger
+from research.library_tools import Library
 from research.memory import VectorMemory, make_lesson
 from research.models import (
     Budget,
@@ -366,7 +367,7 @@ class EpochRunner:
         prior = failure_lines(await self.sink.recent_manifests(spec.phenomenon, 3))
         deps = AgentDeps(epoch_id=epoch_id, store=self.store, models=self.models, prompts=self.prompts,
                          lessons=lessons, prior_failures=prior, discovery=self.discovery, graph=self.graph,
-                         rooms=self.rooms)
+                         rooms=self.rooms, library=Library(self.store), pack_of=lambda: record.pack)
         handoffs = HandoffLog(self.conversations, epoch_id, spec.phenomenon,
                               listener=self.citations.on_handoff if self.citations else None)
 
@@ -377,6 +378,11 @@ class EpochRunner:
                 await scratch.add_trace(c.role, "completion", c.model_dump())
                 await self._notify(epoch_id, "completion", c.model_dump(exclude={"text"}))
 
+            async def trace_tool(kind: str, payload: dict) -> None:
+                await scratch.add_trace(str(payload.get("role") or "library"), f"library_{kind}", payload)
+                await self._notify(epoch_id, "library", {"kind": kind, **payload})
+
+            deps.trace_tool = trace_tool
             self.models.set_trace(trace)
             # A worker's remote ledger has no caps object; the central API's epochs carry the limit.
             minutes = getattr(getattr(self.models.ledger, "caps", None), "epoch_minutes", None)
@@ -399,6 +405,7 @@ class EpochRunner:
                 record.outcome, record.error = "error", "cancelled from the dashboard"
             except Exception as exc:  # noqa: BLE001 - the record must capture any stage failure
                 record.outcome, record.error = "error", f"{type(exc).__name__}: {exc}"[:2000]
+            deps.admit([])  # sources found before research built the pack join it now
             if spec.degraded:
                 no_ship(record)
             await self.close_rooms(record, wait_s=0 if record.outcome in ("error", "budget") else None)

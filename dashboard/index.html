@@ -408,7 +408,7 @@ function systemFacts(s) {
       s.caps.confirmed && s.prices_confirmed ? "confirmed" : "not confirmed")],
     ["Queue", q.paused ? "paused" : "running"],
     ["Default target", (s.execution || {}).default_target],
-    ["Corpora", Object.entries(s.corpora).map(([c, ns]) => `${c} (${ns})`).join(", ")],
+    ["Corpora", visibleCorpora(s).map(([c, ns]) => `${c} (${ns})`).join(", ")],
   ]);
 }
 
@@ -449,7 +449,7 @@ function renderStatus(s) {
     if (document.activeElement !== $(id)) $(id).value = s.caps[key] ?? "";
   }
   for (const sel of [$("corpus"), $("s-corpus")]) {
-    if (!sel.options.length) for (const c of Object.keys(s.corpora)) sel.append(h("option", { value: c }, `${c} (${s.corpora[c]})`));
+    if (!sel.options.length) for (const [c, ns] of visibleCorpora(s)) sel.append(h("option", { value: c }, `${c} (${ns})`));
   }
   put($("ov-system"), systemFacts(s));
   put($("settings-system"), systemFacts(s));
@@ -474,6 +474,9 @@ function autonomyState(a) {
   const tone = c.killed ? "bad" : (c.paused || !s.state ? "warn" : (state === "running" ? "ok" : "warn"));
   return { state, tone };
 }
+
+// Empty leftover namespaces (negative-energy, quantum-compute) stay in the store but not on the page.
+const visibleCorpora = (s) => Object.entries(s.corpora || {}).filter(([c]) => !(s.hidden_corpora || []).includes(c));
 
 function renderOverview() {
   const s = status;

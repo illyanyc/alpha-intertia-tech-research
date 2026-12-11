@@ -38,6 +38,9 @@ CORPUS_NAMESPACES: dict[str, str] = {
     "energy-grid": "energy-grid",
     "world-models": "world-models",
 }
+# Empty since the research moved to grid stability and world models (checked 11 Dec 2026: no rows, no Library
+# documents, no epoch used them). Kept, not deleted; hidden from the dashboard and from agents' library search.
+HIDDEN_CORPORA: frozenset[str] = frozenset({"negative-energy", "quantum"})
 MEMORY_NAMESPACE = "agent-memory"
 
 DISTANCE_METRIC = "cosine_distance"

@@ -502,7 +502,8 @@ async function boot() {
   let health;
   try { await api("/ingest/jobs"); health = await (await fetch("/healthz")).json(); }
   catch (e) { toast("Could not connect: " + e.message, true); return; }
-  corpora = health.corpora || {};
+  const hidden = new Set(health.hidden_corpora || []);
+  corpora = Object.fromEntries(Object.entries(health.corpora || {}).filter(([c]) => !hidden.has(c)));
   for (const sel of [$("f-corpus"), $("w-corpus")]) {
     if (sel.options.length === 1) for (const [c, ns] of Object.entries(corpora)) sel.append(h("option", { value: c }, ns));
   }

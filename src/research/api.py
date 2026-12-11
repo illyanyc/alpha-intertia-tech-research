@@ -46,7 +46,7 @@ from research.runtime import Runtime, build_runtime
 from research.selfdev.control import AutonomyStore, Checkpoint, Control
 from research.selfdev.scheduler import AutonomyConfig
 from research.spend import CONFIG_DIR, Caps, PriceTable, SpendError, SpendLedger, TruncationRow
-from research.store import CORPUS_NAMESPACES, Store
+from research.store import CORPUS_NAMESPACES, HIDDEN_CORPORA, Store
 from research.workers.api import check_target, dashboard_router, worker_router
 from research.workers.dispatch import RemoteDispatcher
 from research.workers.registry import WorkerRegistry
@@ -369,7 +369,7 @@ def create_app(
 
     @app.get("/healthz")
     async def healthz() -> dict[str, object]:
-        return {"ok": True, "corpora": CORPUS_NAMESPACES}
+        return {"ok": True, "corpora": CORPUS_NAMESPACES, "hidden_corpora": sorted(HIDDEN_CORPORA)}
 
     @app.post("/items", dependencies=auth)
     async def add_items(req: AddItemsRequest, store: StoreDep) -> AddItemsResponse:
@@ -473,6 +473,7 @@ def create_app(
             "provider_billing": rt.billing.status() if rt.billing else {"blocked": {}},
             "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},
             "corpora": CORPUS_NAMESPACES,
+            "hidden_corpora": sorted(HIDDEN_CORPORA),  # empty leftovers; the dashboard leaves them out
             "topics": [t.model_dump() for t in topics()],
             "core_crawl": {c: {"done": p.done, "total": p.total, "complete": p.complete} for c in CORPUS_NAMESPACES
                            if (p := core_progress(rt.settings.state_dir / "ingest.sqlite", c))},

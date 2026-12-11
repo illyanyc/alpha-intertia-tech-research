@@ -39,7 +39,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from research.chat.models import Conversation, Message, OpenRoom, RoomOrigin, new_id
 from research.chat.service import ConversationService
-from research.models import Corpus, Hit, SearchFilters, SearchRequest
+from research.library_tools import Library, ReadCall, SearchCall
+from research.models import Corpus, Hit
 from research.models_client import Completion, JSONRepairFailed, ModelClient, parse_json
 from research.prompting import PromptLibrary
 from research.spend import SpendError, estimate_tokens
@@ -55,7 +56,7 @@ TurnPolicy = Literal["round_robin", "addressed", "moderator"]
 MODERATOR = "moderator"
 TRANSCRIPT_MESSAGES = 40
 TRANSCRIPT_CHARS = 1500
-MAX_EVIDENCE = 12
+MAX_EVIDENCE = 40  # per room: search and read results join Evidence up to this many hits
 
 ROLE_PERSONAS: dict[str, str] = {
     "research": "You are the research agent. You speak from retrieved evidence and point out gaps.",
@@ -73,7 +74,7 @@ ROLE_PERSONAS: dict[str, str] = {
 }
 
 ROOM_SEARCH_K = 6
-ROOM_MAX_SEARCHES = 4
+ROOM_MAX_SEARCHES = 6  # searches and reads together, per room
 
 ROOM_RULES = """You are {name}, one participant in a group discussion between research agents.
 {persona}
@@ -89,12 +90,14 @@ Rules for this room:
 - If you have nothing to add, set "pass" to true. Set "done" to true when you think the topic is settled.
 
 Return only JSON: {{"content": str, "to": [names], "reply_to": str | null, "evidence_ids": [ids],
-"pass": bool, "done": bool, "search": str | null}}"""
+"pass": bool, "done": bool, "search": str | null, "read": str | null}}"""
 
 SEARCH_RULE = """
-- If the room needs evidence it does not have, add "search": str (a short query) to search the {corpus} corpus.
-  The hits are added under Evidence for the following turns. Search before you call something missing.
-  At most {left} more search(es) in this room."""
+- If the room needs evidence it does not have, add "search": str (a short query) to search the library: every
+  paper namespace, {corpus} first. The hits are added under Evidence for the following turns. Search before you
+  call something missing. To read a paper itself, add "read": str (a paper id, or any evidence id from it): its
+  stored full text (or its abstract, if that is all we hold) is added under Evidence, chunk by chunk.
+  At most {left} more search(es) or read(s) in this room."""
 
 OPEN_ROOM_RULE = """
 - To take a side question to a separate discussion with other agents, add "open_room": {{"topic": str,
@@ -157,6 +160,7 @@ class TurnReply(BaseModel):
     done: bool = False
     open_room: OpenRoom | None = None
     search: str | None = Field(default=None, max_length=300)
+    read: str | None = Field(default=None, max_length=300)
 
     @field_validator("to", "evidence_ids", mode="before")
     @classmethod
@@ -248,25 +252,22 @@ class RoomRunner:
         if self._can_open(spec) and self.broker is not None:
             rules += OPEN_ROOM_RULE.format(agents=", ".join(self.broker.settings.participants))
         if (left := self._searches_left(spec)) > 0:
-            rules += SEARCH_RULE.format(corpus=spec.corpus, left=left)
+            rules += SEARCH_RULE.format(corpus=spec.corpus or "every namespace", left=left)
         return f"{self.prompts.header}\n\n" + rules
 
     def _searches_left(self, spec: RoomSpec) -> int:
-        if self.store is None or spec.corpus is None:
+        if self.store is None:
             return 0
         return ROOM_MAX_SEARCHES - self._searches.get(id(spec), 0)
 
     async def _search(self, conversation: Conversation, spec: RoomSpec, who: Participant, query: str,
                       asked: Message) -> None:
         """Run a participant's search and add the new hits to the room's evidence (outside the transcript)."""
-        assert self.store is not None and spec.corpus is not None
+        assert self.store is not None
         self._searches[id(spec)] = self._searches.get(id(spec), 0) + 1
         try:
-            resp = await self.store.search(SearchRequest(corpus=spec.corpus, query=query, k=ROOM_SEARCH_K,
-                                                         filters=SearchFilters(modality=["chunk", "abstract"])))
-            have = {h.id for h in spec.evidence}
-            new = [h for h in resp.hits if h.id not in have][:max(0, MAX_EVIDENCE - len(spec.evidence))]
-            spec.evidence.extend(new)
+            hits = await Library(self.store).search(SearchCall(query=query, k=ROOM_SEARCH_K), spec.corpus)
+            new = self._add_evidence(spec, hits)
             content = (f"search {query!r}: {len(new)} new hit(s) added to Evidence: {', '.join(h.id for h in new)}"
                        if new else f"search {query!r}: no new hits")[:2000]
         except Exception as exc:  # noqa: BLE001 - a failed search never stops the room
@@ -274,6 +275,34 @@ class RoomRunner:
         await self.conversations.post(Message(
             id=new_id("m"), conversation_id=conversation.id, parent_id=asked.id, sender=who.name, recipients=[],
             kind="system", content=content, payload={"search": query},
+        ))
+
+    @staticmethod
+    def _add_evidence(spec: RoomSpec, hits: list[Hit]) -> list[Hit]:
+        have = {h.id for h in spec.evidence}
+        new = [h for h in hits if h.id not in have][:max(0, MAX_EVIDENCE - len(spec.evidence))]
+        spec.evidence.extend(new)
+        return new
+
+    async def _read(self, conversation: Conversation, spec: RoomSpec, who: Participant, paper_id: str,
+                    asked: Message) -> None:
+        """A participant's read: the paper's stored text (first part) or abstract joins the room's Evidence."""
+        assert self.store is not None
+        self._searches[id(spec)] = self._searches.get(id(spec), 0) + 1
+        try:
+            paper, hits = await Library(self.store).read(ReadCall(id=paper_id))
+            if paper is None:
+                content = f"read {paper_id!r}: no such paper in any namespace"
+            else:
+                new = self._add_evidence(spec, hits)
+                kind = paper.kind.replace("_", " ")
+                content = (f"read {paper.id} ({paper.corpus}, {kind}, part 1 of {paper.parts}): "
+                           f"{len(new)} chunk(s) added to Evidence")
+        except Exception as exc:  # noqa: BLE001 - a failed read never stops the room
+            content = f"read {paper_id!r} failed: {type(exc).__name__}"
+        await self.conversations.post(Message(
+            id=new_id("m"), conversation_id=conversation.id, parent_id=asked.id, sender=who.name, recipients=[],
+            kind="system", content=content[:2000], payload={"read": paper_id},
         ))
 
     def _moderator_system(self, spec: RoomSpec) -> str:
@@ -344,7 +373,7 @@ class RoomRunner:
         unknown = sorted(set(reply.evidence_ids) - spec.allowed_evidence())
         if unknown:
             raise ValueError(f"evidence_ids not in the room's evidence: {unknown[:5]}")
-        if not reply.passed and not reply.content.strip() and not reply.search:
+        if not reply.passed and not reply.content.strip() and not reply.search and not reply.read:
             raise ValueError("content is empty; set pass to true if you have nothing to add")
 
     @staticmethod
@@ -419,8 +448,11 @@ class RoomRunner:
                                          parent=reply.reply_to, evidence=reply.evidence_ids))
                 if reply.open_room is not None and self._can_open(spec):
                     await self._sub_room(conversation, spec, who, reply.open_room, messages[-1])
-                if reply.search and self._searches_left(spec) > 0:
-                    await self._search(conversation, spec, who, reply.search.strip(), messages[-1])
+                if (reply.search or reply.read) and self._searches_left(spec) > 0:
+                    if reply.search:
+                        await self._search(conversation, spec, who, reply.search.strip(), messages[-1])
+                    if reply.read and self._searches_left(spec) > 0:
+                        await self._read(conversation, spec, who, reply.read.strip(), messages[-1])
                     quiet.discard(who.name)
                     continue
                 if reply.passed or reply.done:

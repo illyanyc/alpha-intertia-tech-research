@@ -15,7 +15,7 @@ from research.epoch import LocalRecordSink
 from research.library.client import JobActionRefused, LibraryClient
 from research.library.models import DocumentDetail, DocumentPage, DocumentQuery, JobSummary, WantedPage
 from research.models import TEXT_MODALITIES, SearchRequest
-from research.store import CORPUS_NAMESPACES, Store, read
+from research.store import CORPUS_NAMESPACES, HIDDEN_CORPORA, Store, read
 
 RAW_BYTES_SCAN_LIMIT = 2000
 RAW_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store, private",
@@ -164,6 +164,8 @@ def library_router(auth: Sequence[Any]) -> APIRouter:
     async def stats(lib: ClientDep, st: StoreDep) -> LibraryStats:
         out: list[CorpusStats] = []
         for corpus, namespace in CORPUS_NAMESPACES.items():
+            if corpus in HIDDEN_CORPORA:
+                continue
             docs = (await lib.list_documents(DocumentQuery(corpus=corpus, limit=1))).total
             raw_page = await lib.list_documents(DocumentQuery(corpus=corpus, has_raw=True, limit=200))
             raw_bytes: int | None = sum(d.raw.size for d in raw_page.items if d.raw)
