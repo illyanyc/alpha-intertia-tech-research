@@ -162,6 +162,19 @@ async def test_manifest_records_upserts_and_backfills_rows_written_around_the_st
     assert await db.get_cursor(manifest.BACKFILL_CURSOR) == "3"
 
 
+async def test_a_backfill_done_under_the_old_cursor_runs_again_for_abstract_rows(tmp_path):
+    """G-2 epoch 49b43e: openalex:W3042769721#a (a "wanted" paper's abstract row) was in the store but not in
+    the manifest, because the crawl wrote it before its writer recorded upserts and the backfill had run."""
+    agent, _, tp, db = await make(tmp_path)
+    await db.set_cursor("manifest_backfilled", "61275")  # the v1 backfill, done before that row was written
+    tp.namespace("negative-energy").rows["openalex:W3042769721#a"] = {
+        "id": "openalex:W3042769721#a", "key": "openalex:W3042769721", "text": FORD1, "vector": unit(4),
+        "modality": "abstract"}
+    assert await db.get_cursor(manifest.BACKFILL_CURSOR) is None  # so startup and the sweep backfill again
+    await manifest.backfill(agent.store, db, ["negative-energy"])
+    assert await db.in_manifest("negative-energy", "openalex:W3042769721")
+
+
 # --------------------------------------------------------------------------- deterministic checks
 
 
