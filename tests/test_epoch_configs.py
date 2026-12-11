@@ -97,6 +97,16 @@ def test_agenda_focus_appends_one_sub_question_and_wraps():
     assert load_config(GRID).spec().phenomenon == load_config(GRID).phenomenon.strip()
 
 
+def test_g1_names_its_certificate_predictions_and_gives_the_notebook_a_recipe():
+    """G-1 epochs f539c7 and 9d1f94 never computed a bound: one predicted thresholds, one harmonic amplitudes."""
+    g1 = load_config(GRID).agenda[0]
+    for name in ("B_uniform_hz", "B_per_harmonic_hz", "B_mode_hz", "simulated_peak_hz", "ratio_mode_to_peak"):
+        assert name in g1.pass_if
+    for step in ("kundur_two_area", "forced_bus=7", "gb.peak_gain", "gb.frequency_response", "gb.state_space",
+                 "L = 0.036 Hz", "f0 = 0.6 Hz"):
+        assert step in g1.test
+
+
 def test_grid_agenda_tightens_the_bound_then_finds_the_critical_load():
     """d1f757: Kundur at a 100 MW job / 30 MW swing stays below L, and the uniform bound is 2.7x loose."""
     cfg = load_config(GRID)
