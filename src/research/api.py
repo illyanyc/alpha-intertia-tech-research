@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from research import redact
+from research.breaker import topic_pauses
 from research.bulk.backfill import backfill_registry
 from research.bulk.jobs import JobStore, core_progress
 from research.bulk.library_client import BulkLibraryClient
@@ -387,8 +388,11 @@ def create_app(
     @app.get("/status", dependencies=auth)
     async def status(rt: RuntimeDep, mgr: ManagerDep) -> dict[str, Any]:
         q = mgr.state(events=0)
+        rev = git_revision(rt.settings.repo_dir)
         return {
-            "git_rev": git_revision(rt.settings.repo_dir),
+            "git_rev": rev,
+            "paused_topics": [p.model_dump(mode="json") for p in
+                              topic_pauses(await rt.sink.list_records(30), git_rev=rev, now=datetime.now(UTC))],
             "prompt_version": rt.prompts.version,
             "sandbox": rt.sandbox_mode,
             "providers": sorted(rt.models.providers),

@@ -614,10 +614,15 @@ class Scheduler:
         # The slot's config runs if its start gate passes; otherwise the next ready config in the rotation takes
         # the slot, and the rotation still advances by one, so a config's share never grows past its slots.
         slot = self.state.rotation_index % len(presets)
+        paused = {p["config_name"]: p for p in status.get("paused_topics") or []}
+        for name, p in paused.items():
+            self._note(f"topic paused: {p['failing']} failing ({name}, {len(p['epochs'])} epochs in a row); "
+                       f"resumes after a deploy or at {p['until']}")
         ready = [presets[(slot + i) % len(presets)] for i in range(len(presets))
-                 if presets[(slot + i) % len(presets)].get("ready", True)]
+                 if presets[(slot + i) % len(presets)].get("ready", True)
+                 and presets[(slot + i) % len(presets)]["name"] not in paused]
         if not ready:
-            self._note("epoch due; no epoch config passes its start gate")
+            self._note("epoch due; no epoch config passes its start gate or every topic is paused")
             return
         preset, skipped = ready[0], presets[slot]
         event = None
@@ -627,8 +632,9 @@ class Scheduler:
         if event is not None:
             preset = event  # an event's epoch does not use a rotation slot
         elif preset is not skipped:
-            self._note(f"{skipped['name']} not ready ({skipped.get('ready_reason') or 'start gate'}); "
-                       f"{preset['name']} takes the slot")
+            why = (f"topic paused: {paused[skipped['name']]['failing']} failing" if skipped["name"] in paused
+                   else skipped.get("ready_reason") or "start gate")
+            self._note(f"{skipped['name']} not ready ({why}); {preset['name']} takes the slot")
         phenomena = preset.get("phenomena") or []
         focus = self.state.focus_index.get(preset["name"], 0)
         phenomenon = phenomena[focus % len(phenomena)] if phenomena else preset["phenomenon"]
