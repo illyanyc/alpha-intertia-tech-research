@@ -24,6 +24,34 @@ class ReviewModel(Protocol):
     async def complete(self, epoch_id: str, system: str, user: str) -> str: ...
 
 
+MAX_OBJECTIONS = 8
+MAX_BLOCKING = 12
+
+
+def referee_lines(record: EpochRecord) -> list[dict]:
+    """Each referee's verdict and objections (target and text), so a "card majored by validator_card" in the
+    product path comes with the reasons a reviewer or developer can act on."""
+    if record.lab is None:
+        return []
+    return [{"artifact": r.artifact, "round": r.round, "referee": r.referee, "verdict": r.verdict,
+             "summary": r.summary[:600],
+             "objections": [{"target": o.target, "text": o.text[:400]} for o in r.objections[:MAX_OBJECTIONS]]}
+            for r in record.lab.referees]
+
+
+def citation_blocking(record: EpochRecord) -> list[dict]:
+    """The claims the citation checker blocked: the sentence, what it cited, and why."""
+    if record.citations is None:
+        return []
+    out = []
+    for claim in record.citations.claims:
+        reasons = [f"{i.code}: {i.detail[:240]}" for i in claim.issues if i.severity == "block"]
+        if reasons:
+            out.append({"claim_id": claim.claim_id, "text": claim.text[:300], "cited": claim.citations[:8],
+                        "inherited": claim.inherited, "reasons": reasons})
+    return out[:MAX_BLOCKING]
+
+
 def review_messages(lib: PromptLibrary, record: EpochRecord) -> tuple[str, str]:
     system = f"{lib.header}\n\n{lib.render('review')}"
     summary = {
@@ -40,6 +68,8 @@ def review_messages(lib: PromptLibrary, record: EpochRecord) -> tuple[str, str]:
         "lean": record.lean.model_dump() if record.lean else None,
         "model_run": record.model.model_dump() if record.model else None,
         "product_path": record.path.model_dump() if record.path else None,
+        "referees": referee_lines(record),
+        "citation_blocking": citation_blocking(record),
         "spend_usd": round(sum(u.cost_usd for u in record.usage), 6),
     }
     prompts = {name: lib.template(name[:-3]) for name in sorted(EDITABLE_PROMPTS)}
