@@ -111,6 +111,7 @@ class Caps(BaseModel):
     day_usd: float
     month_usd: float
     epochs_per_day: int | None = None  # None: no count limit; the dollar caps and the pace are the brakes
+    epoch_minutes: float | None = Field(default=None, gt=0)  # wall-clock limit per epoch; None: no limit
 
     @classmethod
     def load(cls, path: Path = CONFIG_DIR / "caps.toml") -> Caps:

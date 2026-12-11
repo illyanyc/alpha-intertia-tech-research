@@ -26,3 +26,7 @@ confirmed = true
 epoch_usd = 9.50
 day_usd = 300.00
 month_usd = 3000.00
+
+# Wall-clock limit per epoch. Normal epochs take 5-60 minutes; on 11 Dec a degraded open-model epoch ran past
+# two hours and held the queue and a deploy (which drains the running epoch) the whole time.
+epoch_minutes = 90
