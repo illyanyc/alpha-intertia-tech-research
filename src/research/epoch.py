@@ -95,6 +95,8 @@ class EpochSpec(BaseModel):
     # Re-certify an earlier epoch's card: reuse its agenda, pack and accepted card, and run only the
     # formalizer, Lean, notebook, product and work-referee stages (lab mode only).
     seed_epoch: str | None = Field(default=None, pattern=r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
+    # With a seed: one solver revision of the seed card first (refereed once), e.g. an explicit prediction it lacked.
+    seed_task: str | None = Field(default=None, min_length=10, max_length=1500)
     # Exploratory run on the open models only, while a provider is blocked for billing (research.billing):
     # flagged on the card and never a ship candidate.
     degraded: bool = False
