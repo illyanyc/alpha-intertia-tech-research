@@ -30,6 +30,7 @@ from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from research.lab.settings import EscalationSettings, LabSettings, LeanBatchSettings
+from research.provider_errors import billing_error
 from research.spend import CONFIG_DIR, Reservation, SpendError, SpendLedger, estimate_tokens
 
 log = logging.getLogger("research.models_client")
@@ -193,6 +194,8 @@ class Routing(BaseModel):
     lab: LabSettings = Field(default_factory=LabSettings)
     escalation: EscalationSettings = Field(default_factory=EscalationSettings)
     lean_batch: LeanBatchSettings = Field(default_factory=LeanBatchSettings)
+    # tier -> open model for exploratory epochs while a provider is blocked for billing (research.billing).
+    degraded: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _resolve_tiers(self) -> Routing:
@@ -321,6 +324,10 @@ def describe_failure(completion: Completion, error: str) -> AttemptFailure:
 
 
 TraceSink = Callable[[Completion], Awaitable[None]]
+
+
+class BillingSink(Protocol):
+    def trip(self, provider: str, error: str) -> None: ...
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S)
 _INNER_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.S)
 
@@ -349,11 +356,13 @@ class ModelClient:
         providers: dict[str, Provider],
         *,
         trace: TraceSink | None = None,
+        billing: BillingSink | None = None,
     ) -> None:
         self.ledger = ledger
         self.routing = routing
         self.providers = providers
         self._trace = trace
+        self.billing = billing
         for model in sorted(routing.models()):
             if model not in ledger.prices.models:
                 raise ValueError(f"routing names {model!r}, which has no price in config/prices.toml")
@@ -450,9 +459,11 @@ class ModelClient:
                     recovered: list[Truncation]) -> Completion:
         try:
             reply = await provider.complete(model=model, system=system, user=user, max_tokens=reservation.max_tokens)
-        except BaseException:
+        except BaseException as exc:
             # The request may have been billed; keep the worst case as spent.
             await self.ledger.settle(reservation, input_tokens, reservation.max_tokens)
+            if self.billing is not None and isinstance(exc, Exception) and (message := billing_error(exc)):
+                self.billing.trip(provider.name, message)
             raise
         if reply.output_tokens > reservation.max_tokens:
             log.warning("%s on %s returned %d output tokens over its limit %d", role, model,

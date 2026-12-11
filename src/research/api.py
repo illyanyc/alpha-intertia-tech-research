@@ -8,6 +8,7 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -132,6 +133,7 @@ class EpochSummary(BaseModel):
     finished_at: str | None
     cost_usd: float
     failed_checks: int
+    degraded: bool = False
 
 
 def summarize(r: EpochRecord) -> EpochSummary:
@@ -140,6 +142,7 @@ def summarize(r: EpochRecord) -> EpochSummary:
         prompt_version=r.prompt_version, git_rev=r.git_rev, started_at=r.started_at.isoformat(),
         finished_at=r.finished_at.isoformat() if r.finished_at else None,
         cost_usd=round(sum(u.cost_usd for u in r.usage), 6), failed_checks=sum(1 for c in r.checks if not c.passed),
+        degraded=r.spec.degraded,
     )
 
 
@@ -168,6 +171,13 @@ def pack_ingests(rt: Runtime) -> dict[str, str]:
         if times:
             out[corpus] = max(times)
     return out
+
+
+def billing_hold(rt: Runtime, spec: EpochSpec) -> str | None:
+    """Normal epochs wait while a provider is blocked for billing; degraded (open-model) epochs run."""
+    if spec.degraded or rt.billing is None or not rt.billing.is_blocked():
+        return None
+    return "provider billing: " + ", ".join(sorted(rt.billing.blocked))
 
 
 def truncation_summary(rows: list[TruncationRow]) -> dict[str, int]:
@@ -231,7 +241,8 @@ def create_app(
         app.state.graph_jobs = graph_jobs(cfg, rt)
         app.state.workers = WorkerRegistry(cfg.state_dir / "workers.sqlite") if rt else None
         app.state.manager = EpochManager(rt.runner, RemoteDispatcher(app.state.workers, rt.sink),
-                                         pending_path=cfg.state_dir / "queue.json") if rt else None
+                                         pending_path=cfg.state_dir / "queue.json",
+                                         hold=partial(billing_hold, rt)) if rt else None
         if app.state.manager is not None:
             app.state.manager.start()
         if rt is not None and runtime is None:
@@ -395,7 +406,8 @@ def create_app(
             "packs": pack_ingests(rt),
             "truncations_today": truncation_summary(await rt.ledger.truncations(day=rt.ledger.today())),
             "queue": {"paused": q.paused, "running": q.running, "running_target": q.running_target,
-                      "queued": len(q.queued), "last_error": q.last_error},
+                      "queued": len(q.queued), "held": len(q.held), "last_error": q.last_error},
+            "provider_billing": rt.billing.status() if rt.billing else {"blocked": {}},
             "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},
             "corpora": CORPUS_NAMESPACES,
             "topics": [t.model_dump() for t in topics()],
@@ -404,6 +416,14 @@ def create_app(
             "github": {"repo": f"https://github.com/{GITHUB_REPO}",
                        "pulls": f"https://github.com/{GITHUB_REPO}/pulls"},
         }
+
+    @app.post("/providers/billing/probe", dependencies=auth)
+    async def probe_billing(rt: RuntimeDep, mgr: ManagerDep) -> dict[str, Any]:
+        """One-token probe of each provider blocked for billing; held epochs are released once none is."""
+        results = await rt.probe_billing()
+        released = mgr.release_held() if rt.billing is not None and not rt.billing.is_blocked() else 0
+        return {"results": results, "released": released,
+                "provider_billing": rt.billing.status() if rt.billing else {"blocked": {}}}
 
     @app.get("/epoch-configs", dependencies=auth)
     async def epoch_configs(store: StoreDep) -> list[ConfigPreset]:

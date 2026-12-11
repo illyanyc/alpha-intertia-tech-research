@@ -496,3 +496,48 @@ async def test_a_pack_ingest_or_core_crawl_gives_its_topic_the_next_epoch(tmp_pa
 
 async def _presets(items):
     return items
+
+
+class BillingService(FakeService):
+    def __init__(self):
+        super().__init__()
+        self.block = {"anthropic": {"provider": "anthropic", "since": "2026-12-11T12:11:16Z",
+                                    "error": "Your credit balance is too low"}}
+        self.st["provider_billing"] = {"blocked": self.block}
+        self.probes = 0
+        self.probe_ok = False
+
+    async def probe_billing(self):
+        self.probes += 1
+        if self.probe_ok:
+            self.st["provider_billing"] = {"blocked": {}}
+            return {"results": {"anthropic": "ok"}, "released": 2, "provider_billing": {"blocked": {}}}
+        return {"results": {"anthropic": "BadRequestError: credit"}, "released": 0,
+                "provider_billing": {"blocked": self.block}}
+
+
+async def test_billing_block_probes_every_ten_minutes_runs_only_degraded_epochs_and_resumes(tmp_path):
+    store = AutonomyStore(tmp_path)
+    config = AutonomyConfig(automerge=True, continuous=True, review_wait_minutes=0, nightly_eval=False)
+    svc, dev = BillingService(), FakeDeveloper()
+    svc.recs = [rec("done1", T0 - timedelta(hours=1))]  # a finished epoch a dev cycle would pick up
+    s = Scheduler(config, store, svc, FakeBot(), dev, None, eval_caps=EVAL_CAPS)
+
+    assert await s.tick(T0) == "billing_paused"
+    assert svc.probes == 1 and dev.runs == []
+    assert [(x.degraded, x.config_name) for x in svc.submitted] == [(True, "grid-stability-001")]
+    assert "credit balance" in store.status()["reason"]
+    assert s.state.rotation_index == 0  # exploratory epochs do not take rotation slots
+
+    svc.st["queue"]["running"] = "e1"
+    await s.tick(T0 + timedelta(minutes=5))
+    assert svc.probes == 1 and len(svc.submitted) == 1  # no probe before 10 minutes; queue busy
+
+    svc.st["queue"]["running"] = None
+    svc.recs.append(rec("e1", T0, outcome="error"))
+    svc.recs[-1].spec.degraded = True
+    svc.probe_ok = True
+    assert await s.tick(T0 + timedelta(minutes=11)) == "running"
+    assert svc.probes == 2
+    assert [x.degraded for x in svc.submitted] == [True, False]  # resumed: the next epoch is a normal one
+    assert dev.runs == ["done1"]  # dev cycles resume, and never on the degraded epoch

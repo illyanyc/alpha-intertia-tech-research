@@ -12,6 +12,7 @@ from pathlib import Path
 
 from turbopuffer import AsyncTurbopuffer
 
+from research.billing import BillingMonitor, degraded_routing, probe
 from research.bulk.jobs import core_progress
 from research.bulk.registry import DocRegistry
 from research.chat.audit import reconcile
@@ -59,6 +60,7 @@ class Runtime:
     citations: CitationAgent | None = None
     citation_db: CitationDB | None = None
     graph: GraphService | None = None
+    billing: BillingMonitor | None = None
     _sweeper: asyncio.Task[None] | None = None
     _auditor: asyncio.Task[None] | None = None
 
@@ -98,6 +100,17 @@ class Runtime:
         if self.citation_db is not None and await self.citation_db.get_cursor(manifest.BACKFILL_CURSOR) is None:
             await manifest.backfill(self.store, self.citation_db)
         return await self.citations.sweep(self.sink, self.conversations)
+
+    async def probe_billing(self) -> dict[str, str]:
+        """Probe every provider blocked for billing with a one-token request; clears those that answer."""
+        if self.billing is None:
+            return {}
+        return await probe(self.billing, self.models.providers, self.base_routing, self.ledger)
+
+    @property
+    def base_routing(self) -> Routing:
+        """The configured routing, even while a degraded epoch has swapped the shared client's."""
+        return self.runner.base_routing or self.models.routing
 
     async def close(self) -> None:
         if self.graph is not None:
@@ -189,9 +202,11 @@ async def build_runtime(
     routing = routing or Routing.load()
     if routing.lab.enabled and (problems := check_lab_routing(routing)):
         raise RuntimeError("config/models.toml breaks the lab rules: " + "; ".join(problems))
+    billing = BillingMonitor(settings.state_dir / "provider-billing.json")
     models = ModelClient(ledger, routing,
                          providers if providers is not None else build_providers(settings.provider_keys(),
-                                                                         modal_urls=settings.modal_model_api_urls))
+                                                                         modal_urls=settings.modal_model_api_urls),
+                         billing=billing)
     prompts = PromptLibrary()
     sink = LocalRecordSink(settings.state_dir)
     sandbox_mode = "injected"
@@ -203,7 +218,7 @@ async def build_runtime(
                                                     audit_socket=settings.audit_socket)
     # Rooms get their own trace-free client on the same ledger and providers, so a room running
     # beside an epoch is never written into that epoch's trace.
-    background = ModelClient(ledger, models.routing, models.providers)
+    background = ModelClient(ledger, models.routing, models.providers, billing=billing)
     citations, citation_db = await build_citations(settings, store, prompts, sink, models, background,
                                                    citation_fetcher)
     rooms = RoomManager(RoomRunner(background, prompts, conversations, citations, store=store))
@@ -214,8 +229,10 @@ async def build_runtime(
                          gates=gates, memory=VectorMemory(store), discovery=discovery, conversations=conversations,
                          lean_queue=LeanBatchQueue(settings.state_dir / "lean-batch"), citations=citations,
                          graph=graph, rooms=broker,
-                         core_progress=partial(core_progress, settings.state_dir / "ingest.sqlite"))
+                         core_progress=partial(core_progress, settings.state_dir / "ingest.sqlite"),
+                         degraded_routing=lambda: degraded_routing(routing, ledger, {"anthropic", *billing.blocked}),
+                         base_routing=routing)
     return Runtime(settings=settings, store=store, ledger=ledger, models=models, prompts=prompts, sink=sink,
                    runner=runner, sandbox_mode=sandbox_mode, conversations=conversations, rooms=rooms,
                    broker=broker,
-                   discovery=discovery, citations=citations, citation_db=citation_db, graph=graph)
+                   discovery=discovery, citations=citations, citation_db=citation_db, graph=graph, billing=billing)

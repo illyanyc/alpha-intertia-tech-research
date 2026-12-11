@@ -183,6 +183,10 @@ button.small, .small > button { padding: 3px 9px; font-size: 12px; }
         vertical-align: 1px; }
 .chip.ok { background: var(--ok-soft); color: var(--ok); }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
+.banner { border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; border: 1px solid; }
+.banner.bad { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
+.banner.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); margin: 8px 0; }
+.banner .small { margin-top: 4px; opacity: .9; }
 .chip.bad { background: var(--bad-soft); color: var(--bad); }
 .chip.info { background: var(--accent-soft); color: var(--accent); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

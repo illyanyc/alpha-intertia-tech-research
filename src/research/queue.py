@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import logging
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,20 +42,24 @@ class QueueState(BaseModel):
     running: str | None
     running_target: str | None = None
     queued: list[EpochSpec]
+    held: list[EpochSpec] = Field(default_factory=list)  # normal epochs waiting out a provider billing block
     last_error: str | None = None
     events: list[LiveEvent] = Field(default_factory=list)
 
 
 class EpochManager:
     def __init__(self, runner: EpochRunner, dispatcher: RemoteDispatcher | None = None, *,
-                 pending_path: Path | None = None) -> None:
+                 pending_path: Path | None = None, hold: Callable[[EpochSpec], str | None] | None = None) -> None:
         """``pending_path`` keeps queued (not yet started) specs across a restart: a deploy drains the running
-        epoch, and without it the restart dropped every epoch still waiting behind it."""
+        epoch, and without it the restart dropped every epoch still waiting behind it. ``hold`` returns why a
+        spec must not start yet (a provider billing block); held specs wait for ``release_held``."""
         self.runner = runner
         self.dispatcher = dispatcher
         self.pending_path = pending_path
+        self.hold = hold
         self.queue: asyncio.Queue[EpochSpec] = asyncio.Queue()
         self._pending: list[EpochSpec] = []
+        self._held: list[EpochSpec] = []
         self._resume = asyncio.Event()
         self._resume.set()
         self._worker: asyncio.Task[None] | None = None
@@ -88,7 +93,7 @@ class EpochManager:
         if self.pending_path is None:
             return
         tmp = self.pending_path.with_suffix(".tmp")
-        tmp.write_bytes(PENDING.dump_json(self._pending))
+        tmp.write_bytes(PENDING.dump_json(self._held + self._pending))
         tmp.replace(self.pending_path)
 
     async def stop(self) -> None:
@@ -111,6 +116,15 @@ class EpochManager:
     def resume(self) -> None:
         self._resume.set()
 
+    def release_held(self) -> int:
+        """Queue the held specs again, in their order; returns how many."""
+        held, self._held = self._held, []
+        for spec in held:
+            self._pending.append(spec)
+            self.queue.put_nowait(spec)
+        self._save_pending()
+        return len(held)
+
     def cancel_current(self) -> bool:
         if self._current is not None and not self._current.done():
             self._current.cancel()
@@ -119,7 +133,7 @@ class EpochManager:
 
     def state(self, events: int = 100) -> QueueState:
         return QueueState(paused=not self._resume.is_set(), running=self.running,
-                          running_target=self.running_target, queued=list(self._pending),
+                          running_target=self.running_target, queued=list(self._pending), held=list(self._held),
                           last_error=self.last_error, events=list(self.events)[-events:])
 
     def target_for(self, spec: EpochSpec) -> str:
@@ -144,6 +158,12 @@ class EpochManager:
             if spec in self._pending:
                 self._pending.remove(spec)
                 self._save_pending()
+            if self.hold is not None and (why := self.hold(spec)):
+                self._held.append(spec)
+                self._save_pending()
+                await self.observe(spec.epoch_id or "", "held", {"reason": why})
+                self.queue.task_done()
+                continue
             self.running = spec.epoch_id
             self._current = asyncio.create_task(self._run(spec), name=f"epoch-{spec.epoch_id}")
             try:

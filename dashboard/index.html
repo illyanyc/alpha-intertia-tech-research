@@ -45,6 +45,7 @@
   <div class="page-head">
     <div><h2>Overview</h2><p>Spend, queue, workers, and anything waiting on a human, at a glance.</p></div>
   </div>
+  <div id="ov-billing"></div>
   <div class="kpis" id="kpis"></div>
   <div class="grid cols-main-side">
     <div class="stack">
@@ -486,6 +487,13 @@ function renderOverview() {
     kpi("Flagged citations", cit ? String(cit.length) : "—", cit ? `${blocking} blocking` : "",
       { tone: cit ? (blocking ? "bad" : (cit.length ? "warn" : "ok")) : "", href: "#citations" }),
   );
+  const blocks = Object.values((s.provider_billing || {}).blocked || {});
+  put($("ov-billing"), blocks.map((b) => h("div", { class: "banner bad", role: "alert" },
+    h("strong", {}, "Provider billing"), ` · ${b.provider} refusing calls since ${new Date(b.since).toLocaleString()}: `,
+    h("span", { class: "mono" }, short(b.error, 240)),
+    h("div", { class: "small" }, `Normal epochs are held (${q.held || 0} waiting); exploratory open-model epochs only. ` +
+      (b.last_probe_at ? `Last probe ${new Date(b.last_probe_at).toLocaleTimeString()} (${b.probes} so far); ` : "") +
+      "the scheduler probes every 10 minutes and resumes on success."))));
   const attn = [];
   if (au) for (const cp of au.checkpoints) attn.push(h("div", { class: "list-item small" }, h("span", { class: "chip warn" }, cp.kind), " ",
     short(cp.detail, 140), " ", h("a", { href: "#autonomy" }, "Resolve")));
@@ -578,7 +586,8 @@ function renderLive(state) {
     : h("div", { class: "empty" }, state.running ? "Waiting for the first event" : "Nothing running. Queue an epoch under Epochs."));
 }
 
-const outcomeChip = (e) => h("span", { class: "chip " + outcomeClass(e.outcome) }, e.outcome || "running");
+const outcomeChip = (e) => h("span", {}, h("span", { class: "chip " + outcomeClass(e.outcome) }, e.outcome || "running"),
+  e.degraded ? h("span", { class: "chip warn", title: "Open models only during a provider billing block; never a ship candidate" }, "degraded/exploratory") : null);
 const checksChip = (e) => (e.failed_checks ? h("span", { class: "chip bad" }, e.failed_checks + " failed") : h("span", { class: "chip ok" }, "all pass"));
 
 function renderEpochs(list) {
@@ -646,6 +655,7 @@ async function openEpoch(id) {
     h("div", { class: "chips" },
       h("b", { class: "mono" }, r.epoch_id),
       h("span", { class: "chip " + outcomeClass(r.outcome) }, r.outcome || "running"),
+      r.spec.degraded ? h("span", { class: "chip warn" }, "degraded/exploratory") : null,
       h("span", { class: "chip mono" }, "rev " + rev(r.git_rev)),
       h("span", { class: "chip" }, "prompts v" + r.prompt_version),
       h("span", { class: "chip" }, r.spec.corpus)),
@@ -657,6 +667,8 @@ async function openEpoch(id) {
       (r.checks || []).map((c) => h("span", { class: "chip " + (c.passed ? "ok" : "bad"), title: c.detail },
         `${c.passed ? "✓" : "✗"} ${c.name}`))),
     h("details", { open: true }, h("summary", {}, "Mechanism card"),
+      r.spec.degraded ? h("div", { class: "banner warn" }, h("strong", {}, "Degraded/exploratory epoch"),
+        " · run on open models only while a provider was blocked for billing. Not a ship candidate.") : null,
       card ? h("div", {},
         h("div", { class: "chips" }, h("span", { class: "chip " + (card.refused ? "warn" : "ok") }, card.refused ? "refused" : "mechanism"),
           h("span", { class: "chip" }, "confidence " + card.confidence)),

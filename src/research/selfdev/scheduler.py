@@ -16,6 +16,11 @@ Each tick, in order:
 7. Research epoch when due, if the queue is idle and the epoch, day, and month caps leave room.
 8. Scheduled full eval at most once a week (budget permitting); a regression against the previous
    one rolls back the latest change.
+Provider billing block (Anthropic out of credit, a spend limit, an exhausted quota): the service holds normal
+epochs instead of burning them. The scheduler probes every ``billing_probe_minutes`` (one-token request,
+through the service) and resumes when a probe succeeds; meanwhile it skips dev cycles, evals and graph jobs and
+queues only degraded/exploratory epochs on the open models, inside the same caps, never ship candidates.
+
 9. Graph job, on hosts that opt in with ``RESEARCH_GRAPH_SCHEDULE=1``: nightly concept extraction, rebuild
    and backup, and a free rebuild check every ``graph_crawl_check_minutes`` for papers the crawl added. The
    API runs the job with its own keys under config/graph-caps.toml; the scheduler only triggers it.
@@ -80,6 +85,8 @@ class AutonomyConfig(BaseModel):
     graph_nightly: bool = False
     graph_nightly_hour: int = Field(default=2, ge=0, le=23)
     graph_crawl_check_minutes: float = Field(default=60, gt=0)
+    billing_probe_minutes: float = Field(default=10, gt=0)
+    degraded_epochs: bool = True  # exploratory open-model epochs while a provider is blocked for billing
 
     @classmethod
     def load(cls, path: Path = CONFIG_DIR / "autonomy.toml") -> AutonomyConfig:
@@ -117,6 +124,8 @@ class SchedulerState(BaseModel):
     last_graph_check: datetime | None = None
     graph_digested: str | None = None  # job id of the last graph job written to the digest
     last_error: str | None = None
+    last_billing_probe: datetime | None = None
+    billing_digested: str | None = None  # "<provider>@<since>" blocks already written to the digest
     notes: list[str] = Field(default_factory=list)
 
 
@@ -126,6 +135,7 @@ class Service(Protocol):
     async def submit(self, spec: EpochSpec) -> str: ...
     async def records(self, limit: int = 50) -> list[EpochRecord]: ...
     async def graph_job(self, *, concepts: bool) -> dict[str, Any]: ...
+    async def probe_billing(self) -> dict[str, Any]: ...
 
 
 class DevRunner(Protocol):
@@ -164,6 +174,11 @@ class HttpService:
 
     async def graph_job(self, *, concepts: bool) -> dict[str, Any]:
         r = await self._client.post("/graph/jobs", headers=self._headers, json={"concepts": concepts})
+        r.raise_for_status()
+        return r.json()
+
+    async def probe_billing(self) -> dict[str, Any]:
+        r = await self._client.post("/providers/billing/probe", headers=self._headers)
         r.raise_for_status()
         return r.json()
 
@@ -293,12 +308,20 @@ class Scheduler:
                 return self._finish(now, "waiting", self.state.last_error)
         if self.state.last_error and self.state.last_error.startswith("service unreachable"):
             self.state.last_error = None  # cleared here too, since paused and disabled ticks return early
+        records = [r for r in records if not r.spec.degraded]  # exploratory epochs never judge a merge
         try:
+            blocked = await self._billing(now, status)
             await self._verify_merges(now, records)
             await self._poll_prs(now, reverts=True)
             if ctl.paused or not self.config.enabled:
                 return self._finish(now, "paused" if ctl.paused else "disabled", ctl.reason)
             await self._poll_prs(now, reverts=False)
+            if blocked:
+                if self.config.degraded_epochs and "modal" not in blocked:
+                    await self._maybe_epoch(now, status, records, degraded=True)
+                self.state.last_error = None
+                return self._finish(now, "billing_paused", "provider billing: " + "; ".join(
+                    f"{p} since {b.get('since')}: {b.get('error')}" for p, b in sorted(blocked.items()))[:500])
             await self._dev_cycle(now, status, records)
             await self._maybe_epoch(now, status, records)
             await self._maybe_nightly(now)
@@ -335,6 +358,35 @@ class Scheduler:
             "last_error": self.state.last_error, "notes": self._notes,
         })
         return state
+
+    # -- provider billing ------------------------------------------------------------------------------
+
+    async def _billing(self, now: datetime, status: dict[str, Any]) -> dict[str, Any]:
+        """The providers still blocked for billing, after a probe when one is due."""
+        blocked: dict[str, Any] = (status.get("provider_billing") or {}).get("blocked") or {}
+        if not blocked:
+            return {}
+        for provider, block in blocked.items():
+            key = f"{provider}@{block.get('since')}"
+            if key != self.state.billing_digested:
+                self.state.billing_digested = key
+                self._digest(f"provider billing block: {provider} since {block.get('since')} ({block.get('error')}); "
+                             "normal epochs are held, exploratory open-model epochs only", now)
+        last = self.state.last_billing_probe
+        if last is not None and now - last < timedelta(minutes=self.config.billing_probe_minutes):
+            due = last + timedelta(minutes=self.config.billing_probe_minutes)
+            self._note(f"provider billing blocked; next probe after {due:%H:%M} UTC")
+            return blocked
+        self.state.last_billing_probe = now
+        reply = await self.service.probe_billing()
+        still = (reply.get("provider_billing") or {}).get("blocked") or {}
+        if not still:
+            self._digest(f"provider billing cleared by probe; resumed, {reply.get('released', 0)} held epoch(s) "
+                         "released", now)
+            status["provider_billing"] = reply.get("provider_billing") or {"blocked": {}}
+        else:
+            self._note(f"billing probe failed: {reply.get('results')}")
+        return still
 
     # -- 2. verify and roll back ---------------------------------------------------------------------
 
@@ -528,7 +580,8 @@ class Scheduler:
         self.state.events_seen = current
         self.state.events_seeded = True
 
-    async def _maybe_epoch(self, now: datetime, status: dict[str, Any], records: list[EpochRecord]) -> None:
+    async def _maybe_epoch(self, now: datetime, status: dict[str, Any], records: list[EpochRecord], *,
+                           degraded: bool = False) -> None:
         self._collect_events(status, now)
         if not self.config.continuous and not self.state.priority and self.state.last_epoch_at and \
                 now - self.state.last_epoch_at < timedelta(hours=self.config.research_every_hours):
@@ -579,6 +632,15 @@ class Scheduler:
         phenomena = preset.get("phenomena") or []
         focus = self.state.focus_index.get(preset["name"], 0)
         phenomenon = phenomena[focus % len(phenomena)] if phenomena else preset["phenomenon"]
+        if degraded:
+            # Exploratory: the rotation and the agenda do not advance, so the real epochs resume where they stopped.
+            if event is not None:
+                self.state.priority.insert(0, event["corpus"])
+            epoch_id = await self.service.submit(EpochSpec(corpus=preset["corpus"], phenomenon=phenomenon,
+                                                           config_name=preset["name"], degraded=True))
+            self.state.last_epoch_at, self.state.last_submitted = now, epoch_id
+            self._digest(f"queued degraded/exploratory epoch {epoch_id} ({preset['name']}; open models only)", now)
+            return
         parked = self._parked_ready(preset, status, records)
         if parked is not None:
             phenomenon = parked.spec.phenomenon

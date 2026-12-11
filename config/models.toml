@@ -52,6 +52,19 @@ description = "Self-rewrite developer (selfdev): proposes code PRs; never merges
 model = "zai-org/GLM-5.3"
 description = "Faculty reader: independent, authors nothing; approval required"
 
+# Exploratory epochs while a provider is blocked for billing (research.billing): every Anthropic tier moves
+# to an open model; tiers not listed keep theirs, and fallbacks onto the blocked provider are dropped. Kimi
+# and DeepSeek author, GLM reviews, so the faculty reader still comes from a family that authors nothing.
+# These epochs are flagged degraded/exploratory and can never be ship candidates.
+[degraded]
+pi = "moonshotai/Kimi-K3.1-Pro"
+researcher = "moonshotai/Kimi-K3.1-Pro"
+postdoc_formal = "moonshotai/Kimi-K3.1-Pro"
+validator_card = "zai-org/GLM-5.3"
+validator_work = "zai-org/GLM-5.3"
+faculty_chair = "zai-org/GLM-5.3"
+developer = "moonshotai/Kimi-K3.1-Pro"
+
 # Model family, for the independence rule: a reviewer of the author's family may veto but never
 # approve alone. A model missing here is treated as unknown and never counts as independent.
 [families]

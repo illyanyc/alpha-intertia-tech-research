@@ -69,7 +69,7 @@ from research.models import (
     ProductPath,
     utcnow,
 )
-from research.models_client import Completion, ModelClient
+from research.models_client import Completion, ModelClient, Routing
 from research.prompting import PromptBudgetExceeded, PromptLibrary
 from research.scratch import Scratch, sha256_json
 from research.spend import SpendError
@@ -94,6 +94,9 @@ class EpochSpec(BaseModel):
     # Re-certify an earlier epoch's card: reuse its agenda, pack and accepted card, and run only the
     # formalizer, Lean, notebook, product and work-referee stages (lab mode only).
     seed_epoch: str | None = Field(default=None, pattern=r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
+    # Exploratory run on the open models only, while a provider is blocked for billing (research.billing):
+    # flagged on the card and never a ship candidate.
+    degraded: bool = False
 
 
 class UsageLine(BaseModel):
@@ -288,6 +291,21 @@ def build_manifest(record: EpochRecord) -> EpochManifest:
     )
 
 
+DEGRADED_NOTE = "degraded/exploratory: open models only while a provider is blocked for billing; never a ship candidate"
+
+
+def no_ship(record: EpochRecord) -> None:
+    """A degraded epoch's PI decision can be continue, kill or parked, never ship-candidate."""
+    if record.lab is None:
+        return
+    if DEGRADED_NOTE not in record.lab.notes:
+        record.lab.notes.append(DEGRADED_NOTE)
+    decision = record.lab.decision
+    if decision is not None and decision.decision == "ship-candidate":
+        rationale = f"[degraded epoch: ship-candidate downgraded] {decision.rationale}"[:3000]
+        record.lab.decision = decision.model_copy(update={"decision": "continue", "rationale": rationale})
+
+
 @dataclass
 class EpochRunner:
     store: Store
@@ -307,6 +325,9 @@ class EpochRunner:
     rooms: RoomBroker | None = None
     # corpus -> its bulk crawl's core progress (None: no crawl); a kill is parked while the core is incomplete.
     core_progress: Callable[[str], CoreProgress | None] | None = None
+    # The routing for degraded epochs (research.billing.degraded_routing); None: degraded epochs are refused.
+    degraded_routing: Callable[[], Routing] | None = None
+    base_routing: Routing | None = None
 
     @property
     def lab_enabled(self) -> bool:
@@ -321,6 +342,19 @@ class EpochRunner:
         await self._notify(scratch.epoch_id, "stage", {"stage": name, "data": obj.model_dump(mode="json")})
 
     async def run(self, spec: EpochSpec) -> EpochRecord:
+        if not spec.degraded:
+            return await self._run(spec)
+        if self.degraded_routing is None:
+            raise ValueError("degraded epochs need a [degraded] routing")
+        # One epoch runs at a time, so swapping the shared client's routing reaches every epoch-scoped call
+        # (agents, citation checks) without threading a second client through them.
+        base, self.models.routing = self.models.routing, self.degraded_routing()
+        try:
+            return await self._run(spec)
+        finally:
+            self.models.routing = base
+
+    async def _run(self, spec: EpochSpec) -> EpochRecord:
         epoch_id = spec.epoch_id or new_epoch_id()
         record = EpochRecord(
             epoch_id=epoch_id, spec=spec, prompt_version=self.prompts.version,
@@ -355,6 +389,8 @@ class EpochRunner:
                 record.outcome, record.error = "error", "cancelled from the dashboard"
             except Exception as exc:  # noqa: BLE001 - the record must capture any stage failure
                 record.outcome, record.error = "error", f"{type(exc).__name__}: {exc}"[:2000]
+            if spec.degraded:
+                no_ship(record)
             await self.close_rooms(record, wait_s=0 if record.outcome in ("error", "budget") else None)
             try:
                 if self.citations is not None:
