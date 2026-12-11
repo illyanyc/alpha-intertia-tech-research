@@ -7,6 +7,8 @@ from research.gates import (
     SandboxGates,
     build_lean_file,
     challenge_file,
+    fidelity_blocks,
+    fidelity_state,
     statement_sha256,
     static_lean_check,
 )
@@ -199,3 +201,25 @@ async def test_worker_runs_or_skips_each_check(tmp_path):
     assert ran.label == "comparator" and ran.succeeded
     skipped = await run_check(cfg, work, "kernel2", job, str(work), str(tmp_path))
     assert skipped.skipped and not skipped.succeeded and "not installed" in skipped.stderr
+
+
+CRASH_TRACE = ("/srv/sandbox/elan/toolchains/leanprover--lean4---v4.36.0/lib/lean/libleanshared.so(+0x9a8b037) "
+               "[0x7ed955e8b037]\n/lib/x86_64-linux-gnu/libc.so.6(+0x9cb64) [0x7ed94c09cb64]")
+
+
+@pytest.mark.parametrize(("run", "state"), [
+    (RunOutput(exit_code=1, stdout="", stderr=CRASH_TRACE, label="comparator"), "not_run"),
+    (RunOutput(exit_code=139, stdout="", stderr="", label="comparator"), "not_run"),
+    (RunOutput(exit_code=1, stdout="theorem two_add_two: statement differs from the challenge", stderr="",
+               label="comparator"), "failed"),
+    (RunOutput(exit_code=None, stdout="", stderr="", timed_out=True, label="comparator"), "failed"),
+])
+def test_a_crashed_comparator_gives_no_verdict(run, state):
+    """Re-certification epoch 042b71: the comparator died with a libleanshared backtrace on a claim the kernel
+    and the second kernel had both accepted, and the crash was recorded as a failed fidelity check."""
+    result = JobResult(id="abcdef12", kind="lean", ok=True, runs=[run], backend="test", elapsed_s=0.1)
+    got, detail = fidelity_state(result, "comparator", "auto")
+    assert got == state
+    if state == "not_run":
+        assert "crashed" in detail
+        assert not fidelity_blocks(got, "auto") and fidelity_blocks(got, "required")

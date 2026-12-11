@@ -54,6 +54,8 @@ _DECL = re.compile(r"^\s*(theorem|lemma|def|axiom|instance|example|abbrev|struct
 _AXIOMS = re.compile(r"'([^']+)' depends on axioms: \[([^\]]*)\]")
 _NO_AXIOMS = re.compile(r"'([^']+)' does not depend on any axioms")
 SOLUTION_FILE = "Solution.lean"
+# A native backtrace frame (libleanshared.so(+0x9a8b037)) or a runtime panic: the checker crashed.
+_CRASH = re.compile(r"\.so(\.\d+)*\(\+0x[0-9a-f]+\)|\bINTERNAL PANIC\b|\bStack overflow detected\b|Segmentation fault")
 # Commands and metaprograms a proof never needs. Each can add or replace a declaration without the
 # kernel checking it (which #print axioms would not show), or change how later text elaborates.
 _PROOF_FORBIDDEN = re.compile(
@@ -154,7 +156,18 @@ def fidelity_state(result: JobResult, check: LeanCheck, mode: FidelityMode) -> t
     if run.succeeded:
         return "passed", ""
     tail = (run.stdout + "\n" + run.stderr).strip()[-300:]
+    if crashed(run):
+        # The tool died (a native backtrace or a signal), so it gave no verdict on the proof: the claim is
+        # unverified in auto mode and fails in required mode, like a check that did not run.
+        return "not_run", f"{check} crashed (exit {run.exit_code}), no verdict: {tail}"
     return "failed", f"{check} {'timed out' if run.timed_out else f'exit {run.exit_code}'}: {tail}"
+
+
+def crashed(run: RunOutput) -> bool:
+    if run.timed_out:
+        return False
+    signalled = run.exit_code is not None and (run.exit_code < 0 or run.exit_code >= 128)
+    return signalled or bool(_CRASH.search(run.stdout + "\n" + run.stderr))
 
 
 def fidelity_blocks(state: FidelityState, mode: FidelityMode) -> bool:
