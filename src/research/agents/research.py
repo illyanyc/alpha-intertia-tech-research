@@ -34,6 +34,11 @@ class ResearchLabels(BaseModel):
     contradict: list[str] = Field(default_factory=list)
     context: list[str] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
+    # Literature the store lacks, for the discovery service to fetch (free sources, under its own caps).
+    discover: list[str] = Field(default_factory=list, max_length=6)
+
+
+DISCOVER_LIMIT = 2  # discovery calls per research step; the service allows 3 per epoch and 200 new docs a day
 
 
 PLAN_TASK = (
@@ -45,7 +50,9 @@ LABEL_TASK = (
     "Step 2 of 2. These are the hits the store returned, one JSON object per line. Label them. "
     "Return JSON {\"support\": [ids], \"contradict\": [ids], \"context\": [ids], \"gaps\": [strings]}. "
     "Use only ids from this list. An id appears in at most one list. Leave out hits that are irrelevant. "
-    "A gap is something you searched for and did not find.\n\n"
+    "A gap is something you searched for and did not find. When you report gaps, you may also return "
+    "\"discover\": up to 2 short search strings for published literature that would fill them; the runner "
+    "fetches open-access papers for them and shows you the hits once more.\n\n"
 )
 
 
@@ -100,6 +107,33 @@ def with_named(hits: list[Hit], labels: ResearchLabels, named: list[PackSource])
     return labels.model_copy(update={"context": context, "gaps": gaps})
 
 
+def discovery_queries(labels: ResearchLabels) -> list[str]:
+    """The labels' discovery requests, only alongside a reported gap: whitespace folded, 3 to 300 characters,
+    deduplicated case-insensitively, at most ``DISCOVER_LIMIT``."""
+    if not labels.gaps:
+        return []
+    out: list[str] = []
+    for raw in labels.discover:
+        query = " ".join(raw.split())[:300]
+        if len(query) >= 3 and query.casefold() not in {q.casefold() for q in out}:
+            out.append(query)
+    return out[:DISCOVER_LIMIT]
+
+
+async def discover_gaps(deps: AgentDeps, corpus: Corpus, queries: list[str]) -> tuple[int, list[str]]:
+    """Run the discovery service for each query; (documents added, notes for the pack's gaps)."""
+    added, notes = 0, []
+    for query in queries:
+        result = await deps.discover("research", {"corpus": corpus, "query": query, "max_results": 10})
+        if "refused" in result or "error" in result:
+            notes.append(f"discovery for '{query}' did not run: {result.get('refused') or result.get('error')}")
+            break  # a cap or an unconfigured service refuses every later call too
+        n = len(result.get("added") or [])
+        added += n
+        notes.append(f"discovery for '{query}' added {n} document(s)")
+    return added, notes
+
+
 def build_pack(corpus: Corpus, phenomenon: str, hits: list[Hit], labels: ResearchLabels) -> EvidencePack:
     by_id = {h.id: h for h in hits}
     seen: set[str] = set()
@@ -150,4 +184,14 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, mode
 
     label_ctx = await deps.context(corpus, phenomenon, task=LABEL_TASK + listing)
     labels = await deps.call_json("research", label_ctx, ResearchLabels, validate=validate, model=model)
+    if wanted := discovery_queries(labels):
+        added, notes = await discover_gaps(deps, corpus, wanted)
+        fresh = [h for h in await gather_hits(deps, corpus, wanted) if h.id not in known] if added else []
+        if fresh:
+            hits = merge_hits(hits, fresh)
+            known |= {h.id for h in fresh}
+            listing = "\n".join(h.model_dump_json() for h in hits)
+            label_ctx = await deps.context(corpus, phenomenon, task=LABEL_TASK + listing)
+            labels = await deps.call_json("research", label_ctx, ResearchLabels, validate=validate, model=model)
+        labels = labels.model_copy(update={"gaps": [*labels.gaps, *notes]})
     return build_pack(corpus, phenomenon, hits, with_named(hits, labels, named))
