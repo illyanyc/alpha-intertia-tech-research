@@ -27,7 +27,7 @@ from research.models import (
     RefereeReport,
     utcnow,
 )
-from research.models_client import ModalModelProvider, build_providers, chat_completions_url
+from research.models_client import MODAL_TIMEOUT, ModalModelProvider, build_providers, chat_completions_url
 from research.review_worker import review_once
 from research.runtime import build_runtime
 from research.sandbox import JobResult, RunOutput
@@ -69,6 +69,31 @@ async def test_modal_provider_refuses_a_model_without_a_url():
         lambda r: httpx.Response(500))))
     with pytest.raises(RuntimeError, match="MODAL_MODEL_API_URLS"):
         await provider.complete(model="zai-org/GLM-5.3", system="s", user="u", max_tokens=1)
+
+
+async def test_modal_provider_retries_a_read_timeout_and_a_503_before_failing():
+    """Re-certification epoch 042b71 ended in `ReadTimeout` at the notebook stage: one timed-out Modal reply
+    failed the whole epoch, and the client's 600 s read timeout was shorter than a long reasoning reply."""
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1 or calls.get("always"):
+            raise httpx.ReadTimeout("timed out", request=request)
+        if calls["n"] == 2:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}],
+                                         "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+
+    provider = ModalModelProvider("wk.ws", {"m": "https://m.example.invalid"}, retry_delays_s=(0, 0),
+                                  client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    reply = await provider.complete(model="m", system="s", user="u", max_tokens=10)
+    assert reply.text == "{}" and calls["n"] == 3
+
+    calls["always"] = 1  # every attempt times out: the last error is raised
+    with pytest.raises(httpx.ReadTimeout):
+        await provider.complete(model="m", system="s", user="u", max_tokens=10)
+    assert MODAL_TIMEOUT.read >= 1800
 
 
 def test_chat_completions_url():

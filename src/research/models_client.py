@@ -17,6 +17,7 @@ API keys are passed into the provider objects at startup and never placed in ``o
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -112,6 +113,14 @@ class AnthropicProvider:
         )
 
 
+# A reasoning model writing a 24k-token notebook reply needs well over 10 minutes; the read timeout covers the
+# whole reply because the Chat Completions call is not streamed.
+MODAL_TIMEOUT = httpx.Timeout(connect=30.0, read=1800.0, write=60.0, pool=60.0)
+# A timeout, dropped connection, or 429/5xx (Modal preemption, cold start) is retried before it fails the epoch.
+TRANSIENT_DELAYS_S = (5.0, 30.0)
+TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
+
+
 def chat_completions_url(service_url: str) -> str:
     base = service_url.rstrip("/")
     return base + ("/chat/completions" if base.endswith("/v1") else "/v1/chat/completions")
@@ -126,19 +135,30 @@ class ModalModelProvider:
     name = "modal"
 
     def __init__(self, proxy_token: str, service_urls: dict[str, str], *,
-                 client: httpx.AsyncClient | None = None) -> None:
+                 client: httpx.AsyncClient | None = None,
+                 retry_delays_s: tuple[float, ...] = TRANSIENT_DELAYS_S) -> None:
         self._urls = {model: chat_completions_url(url) for model, url in service_urls.items()}
         self._headers = {"Authorization": f"Bearer {proxy_token}"}
-        self._client = client or httpx.AsyncClient(timeout=600)
+        self._client = client or httpx.AsyncClient(timeout=MODAL_TIMEOUT)
+        self._retry_delays_s = retry_delays_s
 
     async def complete(self, *, model: str, system: str, user: str, max_tokens: int) -> ProviderReply:
         url = self._urls.get(model)
         if url is None:
             raise RuntimeError(f"no Modal Model API URL for {model!r}; add it to MODAL_MODEL_API_URLS")
-        resp = await self._client.post(url, headers=self._headers, json={
-            "model": model, "max_tokens": max_tokens,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        })
+        body = {"model": model, "max_tokens": max_tokens,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        for delay in (*self._retry_delays_s, None):
+            try:
+                resp = await self._client.post(url, headers=self._headers, json=body)
+                if resp.status_code not in TRANSIENT_STATUS or delay is None:
+                    break
+                log.warning("%s on Modal: HTTP %d; retrying in %gs", model, resp.status_code, delay)
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                if delay is None:
+                    raise
+                log.warning("%s on Modal: %s; retrying in %gs", model, type(exc).__name__, delay)
+            await asyncio.sleep(delay)
         resp.raise_for_status()
         body: dict[str, Any] = resp.json()
         choice = body["choices"][0]
