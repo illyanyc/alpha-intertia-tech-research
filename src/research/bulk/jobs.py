@@ -11,16 +11,21 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import tomllib
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
 from research.models import CoreProgress
 
 JobStatus = Literal["queued", "running", "paused", "done", "failed", "capped"]
+CapPeriod = Literal["total", "day"]
+ET = ZoneInfo("America/New_York")
 PAPER_STATES = ("discovered", "kept", "pruned", "stored", "wanted", "failed", "duplicate", "abstract")
 
 _SCHEMA = """
@@ -36,7 +41,26 @@ CREATE TABLE IF NOT EXISTS papers (
     PRIMARY KEY (job_id, openalex_id)
 );
 CREATE INDEX IF NOT EXISTS papers_state ON papers (job_id, hop, state);
+CREATE TABLE IF NOT EXISTS job_spend_days (
+    job_id TEXT NOT NULL, day TEXT NOT NULL,
+    modal_usd REAL DEFAULT 0, turbopuffer_usd REAL DEFAULT 0, openalex_usd REAL DEFAULT 0,
+    PRIMARY KEY (job_id, day)
+);
 """
+
+
+INGEST_CONFIG = Path(__file__).resolve().parents[3] / "config" / "ingest.toml"
+
+
+def default_cap_period(path: Path = INGEST_CONFIG) -> CapPeriod:
+    """``[caps] job_period`` in config/ingest.toml: how a job's cap_usd is read when the job sets none."""
+    period = tomllib.loads(path.read_text()).get("caps", {}).get("job_period", "total") if path.exists() else "total"
+    return "day" if period == "day" else "total"
+
+
+def et_today() -> date:
+    """The ingest caps' day: midnight to midnight in America/New_York, like the epoch caps."""
+    return datetime.now(ET).date()
 
 
 def now() -> str:
@@ -62,6 +86,9 @@ class JobSpend(BaseModel):
     openalex_usd: float = 0.0
     total_usd: float = 0.0
     cap_usd: float = 0.0
+    cap_period: CapPeriod = "total"  # "day": cap_usd is a budget per ET day; "total": over the job's life
+    today_usd: float = 0.0  # spent on the current ET day
+    day: str | None = None  # that ET day
 
 
 class JobSummary(BaseModel):
@@ -79,7 +106,11 @@ class JobSummary(BaseModel):
 
 
 class JobStore:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, default_period: CapPeriod = "total",
+                 today: Callable[[], date] = et_today) -> None:
+        """``default_period`` applies to jobs without their own cap period (config/ingest.toml [caps])."""
+        self.default_period: CapPeriod = default_period
+        self.today = today
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, check_same_thread=False, timeout=30)
         self._db.row_factory = sqlite3.Row
@@ -87,6 +118,9 @@ class JobStore:
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(_SCHEMA)
+            columns = {r[1] for r in self._db.execute("PRAGMA table_info(jobs)")}
+            if "cap_period" not in columns:
+                self._db.execute("ALTER TABLE jobs ADD COLUMN cap_period TEXT")
             self._db.commit()
 
     def close(self) -> None:
@@ -115,9 +149,23 @@ class JobStore:
                    [*fields.values(), now(), job_id])
 
     def add_spend(self, job_id: str, *, modal: float = 0.0, turbopuffer: float = 0.0, openalex: float = 0.0) -> None:
-        self._exec("UPDATE jobs SET modal_usd = modal_usd + ?, turbopuffer_usd = turbopuffer_usd + ?, "
-                   "openalex_usd = openalex_usd + ?, updated_at = ? WHERE job_id = ?",
-                   (modal, turbopuffer, openalex, now(), job_id))
+        day = self.today().isoformat()
+        with self._lock:
+            self._db.execute("UPDATE jobs SET modal_usd = modal_usd + ?, turbopuffer_usd = turbopuffer_usd + ?, "
+                             "openalex_usd = openalex_usd + ?, updated_at = ? WHERE job_id = ?",
+                             (modal, turbopuffer, openalex, now(), job_id))
+            self._db.execute("INSERT INTO job_spend_days (job_id, day, modal_usd, turbopuffer_usd, openalex_usd) "
+                             "VALUES (?, ?, ?, ?, ?) ON CONFLICT (job_id, day) DO UPDATE SET "
+                             "modal_usd = modal_usd + excluded.modal_usd, "
+                             "turbopuffer_usd = turbopuffer_usd + excluded.turbopuffer_usd, "
+                             "openalex_usd = openalex_usd + excluded.openalex_usd",
+                             (job_id, day, modal, turbopuffer, openalex))
+            self._db.commit()
+
+    def spent_on(self, job_id: str, day: date) -> float:
+        rows = self._exec("SELECT modal_usd + turbopuffer_usd + openalex_usd AS usd FROM job_spend_days "
+                          "WHERE job_id = ? AND day = ?", (job_id, day.isoformat()))
+        return float(rows[0]["usd"]) if rows else 0.0
 
     def status(self, job_id: str) -> str | None:
         rows = self._exec("SELECT status FROM jobs WHERE job_id = ?", (job_id,))
@@ -141,12 +189,14 @@ class JobStore:
             c.fetched += r["f"] or 0
             c.embedded += r["e"] or 0
         total = (j["modal_usd"] or 0) + (j["turbopuffer_usd"] or 0) + (j["openalex_usd"] or 0)
+        day = self.today()
         return JobSummary(
             job_id=j["job_id"], name=j["name"], corpus=j["corpus"], status=j["status"], phase=j["phase"],
             counts=counts, params=json.loads(j["params"] or "{}"),
             spend=JobSpend(modal_usd=round(j["modal_usd"] or 0, 4), turbopuffer_usd=round(j["turbopuffer_usd"] or 0, 4),
                            openalex_usd=round(j["openalex_usd"] or 0, 4), total_usd=round(total, 4),
-                           cap_usd=j["cap_usd"] or 0),
+                           cap_usd=j["cap_usd"] or 0, cap_period=j["cap_period"] or self.default_period,
+                           today_usd=round(self.spent_on(job_id, day), 4), day=day.isoformat()),
             started_at=j["started_at"], updated_at=j["updated_at"], last_error=j["last_error"],
         )
 

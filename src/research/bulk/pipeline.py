@@ -49,6 +49,9 @@ class IngestRates(BaseModel):
 class IngestCaps(BaseModel):
     job_usd_default: float = 50.0
     day_usd: float = 60.0
+    # "day": a job's cap_usd is its budget per ET day (it waits for midnight ET, then continues);
+    # "total": over the job's whole life (it stops as capped). A job's own cap_period overrides this.
+    job_period: Literal["total", "day"] = "total"
 
 
 class PilotSpec(BaseModel):
@@ -73,6 +76,7 @@ class Batching(BaseModel):
     max_chunks_per_doc: int = 120
     embed_concurrency: int = 4    # parallel embedder requests (one GPU container each)
     abstract_window: int = 512    # papers per window on the abstract-only tier (no fetch)
+    write_concurrency: int = 8    # parallel per-paper Turbopuffer upserts within a window
 
 
 class FetchSources(BaseModel):
@@ -109,6 +113,10 @@ class JobCapped(RuntimeError):
     pass
 
 
+class JobDayCapped(JobCapped):
+    """Today's (ET) budget is spent; the job continues after midnight ET."""
+
+
 class JobPaused(RuntimeError):
     pass
 
@@ -132,6 +140,7 @@ class BulkIngest:
     _oa_charged: int = 0
     _oa_usd_charged: float = 0.0
     window_seq: int = 0
+    day_poll_s: float = 60.0
     stats: Counter = field(default_factory=Counter)
 
     # ------------------------------------------------------------------ spend
@@ -151,8 +160,31 @@ class BulkIngest:
         if status == "paused":
             raise JobPaused(job_id)
         s = self.jobs.summary(job_id)
-        if s and s.spend.total_usd + next_cost > s.spend.cap_usd:
-            raise JobCapped(f"spent ${s.spend.total_usd:.2f} of ${s.spend.cap_usd:.2f}")
+        if s is None:
+            return
+        sp = s.spend
+        if sp.cap_period == "day":
+            if sp.today_usd + next_cost > sp.cap_usd:
+                raise JobDayCapped(f"daily cap reached: ${sp.today_usd:.2f} of ${sp.cap_usd:.2f} on {sp.day} (ET); "
+                                   "continues after midnight ET")
+        elif sp.total_usd + next_cost > sp.cap_usd:
+            raise JobCapped(f"spent ${sp.total_usd:.2f} of ${sp.cap_usd:.2f}")
+
+    async def _wait_for_next_day(self, job_id: str) -> None:
+        """Hold a day-capped job until the ET day changes; a pause from the dashboard ends the wait."""
+        day = self.jobs.today()
+        while self.jobs.today() == day and self.jobs.status(job_id) == "running":  # noqa: ASYNC110 - state lives in SQLite
+            await asyncio.sleep(self.day_poll_s)
+
+    async def _gather_writes(self, items: list[Any], write: Any) -> None:
+        """Run ``write(item)`` for each item, ``write_concurrency`` at a time (one upsert is two round trips)."""
+        sem = asyncio.Semaphore(max(1, self.config.batching.write_concurrency))
+
+        async def one(item: Any) -> None:
+            async with sem:
+                await write(item)
+
+        await asyncio.gather(*(one(i) for i in items))
 
     # ------------------------------------------------------------------ phases
 
@@ -269,6 +301,7 @@ class BulkIngest:
         self.jobs.add_spend(job_id, modal=(time.monotonic() - t0) * rate)
         written = 0
         rows_out: list[dict[str, Any]] = []
+        items = []
         for p, text, vec in zip(papers, texts, vectors, strict=True):
             m = p["meta"]
             doc_id = f"openalex:{p['openalex_id']}"
@@ -277,7 +310,14 @@ class BulkIngest:
                           authors=m.get("authors") or [],
                           cited_by=m.get("cited_by"), kind="bulk", license=m.get("license") or "unknown",
                           extract_version="bulk-v1", shelf=m.get("field") or "unknown")
+            items.append((p, text, vec, m, doc_id, row))
+
+        async def write(item: tuple[Any, ...]) -> None:
+            _, _, _, _, doc_id, row = item
             await self.store.upsert(AddItemsRequest(corpus=corpus, source_key=doc_id, rows=[row]))
+
+        await self._gather_writes(items, write)
+        for p, text, vec, m, doc_id, row in items:
             self.registry.upsert(corpus, doc_id, hop=p["hop"], status="indexed", oa_status=m.get("oa_status"),
                                  openalex_id=p["openalex_id"], venue=m.get("venue"), cited_by=m.get("cited_by"),
                                  cited_by_kept=p.get("parent_count") or 0, abstract=m.get("abstract") or None)
@@ -342,6 +382,7 @@ class BulkIngest:
         vec = iter(vectors)
         parquet_rows: list[dict[str, Any]] = []
         written_bytes = 0
+        prepared: list[tuple[Any, ...]] = []
         for p, f, raw, chunks in docs:
             m = p["meta"]
             doc_id = f"openalex:{p['openalex_id']}"
@@ -360,7 +401,14 @@ class BulkIngest:
                             text=f"{m['title']}\n\n{m.get('abstract') or ''}".strip(), **common)]
             rows += [ItemRow(id=f"{doc_id}#{n}", modality="chunk", vector=next(vec), text=t, page=pg, **common)
                      for n, (pg, t) in enumerate(chunks)]
+            prepared.append((p, f, raw, chunks, m, doc_id, rows))
+
+        async def write(item: tuple[Any, ...]) -> None:
+            doc_id, rows = item[5], item[6]
             await self.store.upsert(AddItemsRequest(corpus=corpus, source_key=doc_id, rows=rows))
+
+        await self._gather_writes(prepared, write)
+        for p, f, raw, chunks, m, doc_id, rows in prepared:
             status = "indexed" if chunks else "wanted"
             self.registry.upsert(
                 corpus, doc_id, hop=p["hop"], status=status, oa_status=m.get("oa_status"), openalex_id=p["openalex_id"],
@@ -420,6 +468,11 @@ class BulkIngest:
             self.jobs.set(job_id, status="done", phase="done")
         except JobPaused:
             self.jobs.set(job_id, status="paused")
+        except JobDayCapped as exc:
+            self.jobs.set(job_id, last_error=str(exc))
+            await self._wait_for_next_day(job_id)
+            if self.jobs.status(job_id) == "running":
+                self.jobs.set(job_id, last_error=None)
         except JobWaiting as exc:
             self.jobs.set(job_id, status="paused", last_error=str(exc))
         except JobCapped as exc:

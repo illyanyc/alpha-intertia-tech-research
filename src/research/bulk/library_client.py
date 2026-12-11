@@ -49,7 +49,7 @@ def _job(j: BulkJob) -> JobSummary:
     return JobSummary(
         job_id=j.job_id, name=j.name, corpus=j.corpus, status=j.status,
         phase=j.phase if j.phase in PHASES else "store",
-        counts={hop: HopCounts(**c.model_dump(exclude={"duplicate", "abstract"})) for hop, c in j.counts.items()},
+        counts={hop: HopCounts(**c.model_dump()) for hop, c in j.counts.items()},
         spend=JobSpend(**j.spend.model_dump()), started_at=j.started_at or "", updated_at=j.updated_at or "",
         last_error=j.last_error,
     )

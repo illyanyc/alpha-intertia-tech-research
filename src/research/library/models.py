@@ -75,6 +75,8 @@ class HopCounts(BaseModel):
     embedded: int = 0
     stored: int = 0
     failed: int = 0
+    duplicate: int = 0
+    abstract: int = 0  # pruned papers indexed as an abstract row only
 
 
 class JobSpend(BaseModel):
@@ -83,6 +85,9 @@ class JobSpend(BaseModel):
     openalex_usd: float = 0.0
     total_usd: float = 0.0
     cap_usd: float = 0.0
+    cap_period: Literal["total", "day"] = "total"  # "day": cap_usd is a budget per ET day
+    today_usd: float = 0.0
+    day: str | None = None
 
 
 class JobSummary(BaseModel):

@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import httpx
@@ -22,7 +22,7 @@ from research.api import create_app
 from research.bulk import cli, snapshot
 from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import LegitFetcher, blocked, candidate_urls, citation_pdf_url
-from research.bulk.jobs import JobStore
+from research.bulk.jobs import JobStore, default_cap_period
 from research.bulk.openalex import OpenAlexBudget, OpenAlexClient, PruneRule, authorship, keep, to_meta
 from research.bulk.pipeline import BulkIngest, IngestConfig, PilotSpec, core_filter
 from research.bulk.rawstore import LocalRawStore, S3RawStore, content_key
@@ -955,3 +955,106 @@ async def test_worker_runs_runnable_jobs_concurrently(tmp_path, monkeypatch):
     await cli.worker(Settings(state_dir=tmp_path), IngestConfig.load(), once=True)
     assert sorted(started) == sorted([a, b])
     assert {j.status for j in jobs.list_jobs()} == {"done"}
+
+
+class Clock:
+    def __init__(self, day: date) -> None:
+        self.day = day
+
+    def __call__(self) -> date:
+        return self.day
+
+
+def test_daily_cap_counts_spend_per_et_day_and_keeps_the_total(tmp_path):
+    clock = Clock(date(2026, 12, 11))
+    jobs = JobStore(tmp_path / "ingest.sqlite", default_period="day", today=clock)
+    job = jobs.create("j", "energy-grid", {}, 150.0)
+    jobs.add_spend(job, modal=100.0, turbopuffer=20.0)
+    sp = jobs.summary(job).spend
+    assert (sp.cap_period, sp.today_usd, sp.total_usd, sp.day) == ("day", 120.0, 120.0, "2026-12-11")
+    clock.day = date(2026, 12, 12)
+    jobs.add_spend(job, modal=5.0)
+    sp = jobs.summary(job).spend
+    assert (sp.today_usd, sp.total_usd) == (5.0, 125.0)
+    jobs.set(job, cap_period="total")  # a job's own period overrides the config default
+    assert jobs.summary(job).spend.cap_period == "total"
+
+
+def test_old_job_tables_gain_the_cap_period_column(tmp_path):
+    path = tmp_path / "ingest.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE jobs (job_id TEXT PRIMARY KEY, name TEXT, corpus TEXT, status TEXT, phase TEXT, "
+               "params TEXT, started_at TEXT, updated_at TEXT, last_error TEXT, modal_usd REAL DEFAULT 0, "
+               "turbopuffer_usd REAL DEFAULT 0, openalex_usd REAL DEFAULT 0, cap_usd REAL)")
+    db.execute("INSERT INTO jobs (job_id, name, corpus, status, phase, params, cap_usd) "
+               "VALUES ('j1', 'old', 'energy-grid', 'running', 'fetch', '{}', 20)")
+    db.commit()
+    db.close()
+    jobs = JobStore(path, default_period="day")
+    assert jobs.summary("j1").spend.cap_period == "day"
+
+
+def test_the_crawl_config_caps_each_job_per_day():
+    cfg = IngestConfig.load()
+    assert cfg.caps.job_period == "day" and default_cap_period() == "day"
+    assert cfg.caps.job_usd_default == 150.0
+
+
+async def test_a_day_capped_job_waits_for_midnight_et_then_continues(tmp_path):
+    works = {"W1": work("W1", title="Core A", refs=[], pdf="https://repo.example/W1.pdf")}
+    ingest, job_id, tp, reg = make_ingest(tmp_path, works, {"https://repo.example/W1.pdf": tiny_pdf("grid " * 9)},
+                                          cap=1.0)
+    clock = Clock(date(2026, 12, 11))
+    ingest.jobs.today = clock
+    ingest.jobs.set(job_id, cap_period="day")
+    ingest.jobs.add_spend(job_id, modal=1.0)  # today's budget is spent
+    ingest.day_poll_s = 0
+    polls = {"n": 0}
+    real_sleep = asyncio.sleep
+
+    async def tick(_):
+        polls["n"] += 1
+        if polls["n"] == 3:
+            clock.day = date(2026, 12, 12)  # midnight ET passes while the job waits
+        await real_sleep(0)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("research.bulk.pipeline.asyncio.sleep", tick)
+        status = await ingest.run(job_id)
+    assert status == "running" and polls["n"] == 3
+    s = ingest.jobs.summary(job_id)
+    assert s.counts["0"].kept == 1 and s.counts["0"].stored == 0  # no fetch or embed past the day's cap
+    assert s.last_error is None and s.spend.today_usd < 0.01  # the new day starts empty; the next run continues
+    assert await ingest.run(job_id) == "done"
+    assert ingest.jobs.summary(job_id).counts["0"].stored == 1
+
+
+async def test_a_paused_job_stops_waiting_for_the_next_day(tmp_path):
+    ingest, job_id, _, _ = make_ingest(tmp_path, {}, {}, cap=1.0)
+    ingest.jobs.set(job_id, cap_period="day")
+    ingest.jobs.add_spend(job_id, modal=2.0)
+    ingest.day_poll_s = 0
+    real_sleep = asyncio.sleep
+
+    async def pause(_):
+        ingest.jobs.set(job_id, status="paused")
+        await real_sleep(0)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("research.bulk.pipeline.asyncio.sleep", pause)
+        assert await ingest.run(job_id) == "paused"
+
+
+async def test_window_writes_run_concurrently_within_the_limit(tmp_path):
+    ingest, _, _, _ = make_ingest(tmp_path, {}, {})
+    ingest.config.batching.write_concurrency = 3
+    live = {"now": 0, "max": 0}
+
+    async def write(_):
+        live["now"] += 1
+        live["max"] = max(live["max"], live["now"])
+        await asyncio.sleep(0.01)
+        live["now"] -= 1
+
+    await ingest._gather_writes(list(range(10)), write)
+    assert live["max"] == 3

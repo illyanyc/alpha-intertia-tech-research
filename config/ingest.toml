@@ -3,7 +3,11 @@
 # A job stops with status "capped" before the next batch would pass its cap.
 
 [caps]
-job_usd_default = 50.0      # the pilot's approved cap
+# Each job's cap_usd is a budget per ET day (midnight to midnight America/New_York): a job that spends it waits
+# for midnight ET and continues. "total" makes cap_usd a lifetime cap instead. Approved 11 Dec 2026: $150 per day
+# per job. `research-bulk set JOB --cap N --cap-period day|total` changes one job.
+job_period = "day"
+job_usd_default = 150.0
 day_usd = 150.0             # the whole crawl's approved cap (9 Dec 2026), droplet time included
 
 [rates]

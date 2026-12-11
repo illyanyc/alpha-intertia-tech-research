@@ -240,12 +240,15 @@ function hopLine(counts) {
     return h("div", { class: "mono small" }, `hop ${k}: ${num(c.discovered)} · ${num(c.kept)} · ${num(c.pruned)} · ` +
       `${num(c.fetched)} · ${num(c.wanted)} · ${num(c.embedded)} · ${num(c.stored)} · ${num(c.failed)}`); }));
 }
+// Papers finished per minute: stored with full text, wanted (no legitimate full text: abstract row only),
+// failed, duplicate, or abstract-tier. Counting stored alone read 0/min while most papers came back wanted.
+const processedOf = (c) => (c.stored || 0) + (c.wanted || 0) + (c.failed || 0) + (c.duplicate || 0) + (c.abstract || 0);
 function rateOf(job) {
-  const stored = Object.values(job.counts || {}).reduce((a, c) => a + (c.stored || 0), 0);
+  const done = Object.values(job.counts || {}).reduce((a, c) => a + processedOf(c), 0);
   const now = Date.now(), prev = jobSeen.get(job.job_id);
-  jobSeen.set(job.job_id, { stored, at: now, rate: prev ? prev.rate : null });
+  jobSeen.set(job.job_id, { done, at: now, rate: prev ? prev.rate : null });
   if (prev && now > prev.at && job.status === "running") {
-    const r = ((stored - prev.stored) / (now - prev.at)) * 60000;
+    const r = ((done - prev.done) / (now - prev.at)) * 60000;
     jobSeen.get(job.job_id).rate = r;
     return r;
   }
@@ -263,7 +266,8 @@ async function refreshJobs() {
   put($("meta"), h("span", { class: "chip " + (running ? "ok" : "") }, running ? `${running} ingest job(s) running` : "no ingest running"));
   Shell.badge("ingest", running, "ok");
   put($("jobs"), ...(jobs.length ? jobs.map((j) => {
-    const sp = j.spend || {}, pct = sp.cap_usd > 0 ? Math.min(100, (sp.total_usd / sp.cap_usd) * 100) : 0, rate = rateOf(j);
+    const sp = j.spend || {}, daily = sp.cap_period === "day", used = daily ? sp.today_usd : sp.total_usd;
+    const pct = sp.cap_usd > 0 ? Math.min(100, (used / sp.cap_usd) * 100) : 0, rate = rateOf(j);
     const canPause = j.status === "running" || j.status === "queued", canResume = j.status === "paused";
     return h("tr", {},
       h("td", { title: j.job_id }, short(j.name, 60), h("div", { class: "mono small muted" }, j.job_id)),
@@ -272,9 +276,12 @@ async function refreshJobs() {
         j.last_error ? h("div", { class: "small err", title: j.last_error }, short(j.last_error, 90)) : null),
       h("td", {}, j.phase),
       h("td", {}, hopLine(j.counts)),
-      h("td", { class: "num mono" }, rate === null || rate === undefined ? "—" : `${rate.toFixed(1)}/min`),
+      h("td", { class: "num mono", title: "papers finished per minute (stored, wanted, failed, duplicate or abstract-only), measured between refreshes" },
+        rate === null || rate === undefined ? "—" : `${rate.toFixed(1)}/min`),
       h("td", {}, h("div", { class: "mono small", title: `modal ${money(sp.modal_usd)} · turbopuffer ${money(sp.turbopuffer_usd)} · openalex ${money(sp.openalex_usd)}` },
-        `${money(sp.total_usd)} / ${money(sp.cap_usd)}`), h("div", { class: "bar" + (pct > 80 ? " hot" : "") }, h("span", { style: `width:${pct}%` }))),
+        daily ? `${money(sp.today_usd)} today / ${money(sp.cap_usd)} per day` : `${money(sp.total_usd)} / ${money(sp.cap_usd)}`),
+        daily ? h("div", { class: "small muted" }, `${money(sp.total_usd)} total`) : null,
+        h("div", { class: "bar" + (pct > 80 ? " hot" : "") }, h("span", { style: `width:${pct}%` }))),
       h("td", { class: "small" }, when(j.updated_at)),
       h("td", {}, canPause ? h("button", { class: "secondary", onclick: () => jobAction(j, "pause") }, "Pause")
         : canResume ? h("button", { onclick: () => jobAction(j, "resume") }, "Resume") : null));

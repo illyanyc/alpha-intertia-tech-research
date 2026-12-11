@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, SecretStr
 from research import redact
 from research.breaker import topic_pauses
 from research.bulk.backfill import backfill_registry
-from research.bulk.jobs import JobStore, core_progress
+from research.bulk.jobs import JobStore, core_progress, default_cap_period
 from research.bulk.library_client import BulkLibraryClient
 from research.bulk.rawstore import raw_store_from_settings
 from research.chat.api import chat_router
@@ -231,7 +231,8 @@ def create_app(
         app.state.store = rt.store if rt else store
         bulk_registry = getattr(app.state.store, "registry", None)
         app.state.library = library or (BulkLibraryClient(
-            app.state.store, bulk_registry, raw_store_from_settings(cfg), JobStore(cfg.state_dir / "ingest.sqlite"),
+            app.state.store, bulk_registry, raw_store_from_settings(cfg),
+            JobStore(cfg.state_dir / "ingest.sqlite", default_period=default_cap_period()),
         ) if bulk_registry is not None else None) or StoreLibraryClient(
             app.state.store, discovery_log=rt.discovery.log if rt and rt.discovery else None,
             limits=rt.discovery.config.limits if rt and rt.discovery else None, raw_root=cfg.state_dir / "raw")

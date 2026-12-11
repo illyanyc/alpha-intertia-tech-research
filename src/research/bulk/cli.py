@@ -27,7 +27,7 @@ import httpx
 
 from research.bulk.backfill import backfill_registry
 from research.bulk.fetch import USER_AGENT, LegitFetcher
-from research.bulk.jobs import JobStore
+from research.bulk.jobs import JobStore, default_cap_period
 from research.bulk.openalex import OpenAlexClient
 from research.bulk.pipeline import BulkIngest, FetchSources, IngestConfig
 from research.bulk.rawstore import raw_store_from_settings
@@ -43,7 +43,7 @@ log = logging.getLogger("research.bulk")
 
 
 def job_store(settings: Settings) -> JobStore:
-    return JobStore(settings.state_dir / "ingest.sqlite")
+    return JobStore(settings.state_dir / "ingest.sqlite", default_period=default_cap_period())
 
 
 async def build(settings: Settings, config: IngestConfig) -> tuple[BulkIngest, httpx.AsyncClient]:
@@ -156,6 +156,8 @@ def main() -> None:
     se = sub.add_parser("set")
     se.add_argument("job_id")
     se.add_argument("--cap", type=float, default=None)
+    se.add_argument("--cap-period", choices=("day", "total"), default=None,
+                    help="day: --cap is a budget per ET day; total: over the job's life")
     se.add_argument("--hops", type=int, default=None)
     se.add_argument("--metadata-source", choices=("api", "snapshot"), default=None)
     sub.add_parser("backfill-registry")
@@ -192,6 +194,8 @@ def main() -> None:
                 raise SystemExit("no such job")
             if args.cap is not None:
                 jobs.set(args.job_id, cap_usd=args.cap)
+            if args.cap_period is not None:
+                jobs.set(args.job_id, cap_period=args.cap_period)
             updates = {k: v for k, v in (("hops", args.hops), ("metadata_source", args.metadata_source))
                        if v is not None}
             if updates:
