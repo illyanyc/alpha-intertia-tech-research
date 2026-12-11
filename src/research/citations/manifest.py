@@ -14,7 +14,10 @@ from research.citations.db import CitationDB
 from research.models import AddItemsRequest
 from research.store import CORPUS_NAMESPACES, Store, read, rows_of
 
-BACKFILL_CURSOR = "manifest_backfilled"
+# Versioned so a new version reruns the backfill once. v2 (11 Dec 2026): abstract-only rows the crawl wrote
+# before its writer recorded upserts (e.g. openalex:W3042769721, a "wanted" paper with one abstract row) were
+# in the store but not here, so citing them failed with not_in_manifest.
+BACKFILL_CURSOR = "manifest_backfilled_v2"
 PAGE = 1000
 
 
