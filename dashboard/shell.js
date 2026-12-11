@@ -15,12 +15,26 @@
   const storedTheme = () => sessionStorage.getItem(THEME_KEY) || "auto";
   applyTheme(storedTheme());
 
-  // Research topic filter (a corpus id, "" = all topics), shared by every page in this tab. Pages read
-  // Shell.topic() when they query and re-query on Shell.onTopic.
+  // Research topic filter (a corpus id, "" = all topics). It lives in the URL (?topic=) and in local storage, so
+  // it survives navigation, new tabs and reloads; the URL wins. Only this non-secret preference is kept in local
+  // storage; the sign-in token stays in session storage. Pages read Shell.topic() and re-query on Shell.onTopic.
   const TOPIC_KEY = "research-topic";
-  const storedTopic = () => sessionStorage.getItem(TOPIC_KEY) || "";
+  const prefs = window.localStorage;
+  const urlTopic = () => new URLSearchParams(location.search).get("topic");
+  const storedTopic = () => (urlTopic() ?? prefs.getItem(TOPIC_KEY)) || "";
   const topicListeners = [];
   let topicList = [];
+  function syncTopicUrl(corpus) {
+    const url = new URL(location.href);
+    if (corpus) url.searchParams.set("topic", corpus); else url.searchParams.delete("topic");
+    if (url.href !== location.href) history.replaceState(history.state, "", url.href);
+    for (const a of document.querySelectorAll("a.nav-item")) a.href = topicHref(a.dataset.target, corpus);
+  }
+  function topicHref(target, corpus) {
+    const [path, section] = target.split("#");
+    return `${path}${corpus ? "?topic=" + encodeURIComponent(corpus) : ""}#${section}`;
+  }
+  if (urlTopic() !== null) prefs.setItem(TOPIC_KEY, urlTopic());
 
   const ICONS = {
     overview: [["rect", { x: 3, y: 3, width: 7, height: 9, rx: 1.5 }], ["rect", { x: 14, y: 3, width: 7, height: 5, rx: 1.5 }],
@@ -133,7 +147,8 @@
     return el("div", { class: "topic-switch" }, el("label", { for: "topic-switch", class: "nav-label" }, "Topic"), sel);
   }
   function setTopic(corpus) {
-    sessionStorage.setItem(TOPIC_KEY, corpus || "");
+    prefs.setItem(TOPIC_KEY, corpus || "");
+    syncTopicUrl(corpus || "");
     const sel = document.getElementById("topic-switch");
     if (sel && sel.value !== (corpus || "")) sel.value = corpus || "";
     for (const fn of topicListeners) fn(corpus || "");
@@ -158,7 +173,7 @@
       label ? el("div", { class: "nav-label" }, label) : null,
       entries.map(([key, text, path, section]) => {
         const badge = el("span", { class: "nav-badge hidden" });
-        const a = el("a", { class: "nav-item", href: `${path}#${section}`, "data-target": `${path}#${section}`,
+        const a = el("a", { class: "nav-item", href: topicHref(`${path}#${section}`, storedTopic()), "data-target": `${path}#${section}`,
                             "data-key": key }, icon(key), el("span", { class: "nav-text" }, text), badge);
         items[key] = a; badges[key] = badge;
         return a;
@@ -175,6 +190,7 @@
         el("button", { class: "ghost small", id: "theme-toggle", type: "button", title: themeLabel(storedTheme()),
           onclick: () => setTheme(order[(order.indexOf(storedTheme()) + 1) % order.length]) }, icon("theme"), " Theme")));
     for (const [key, v] of Object.entries(pendingBadges)) badge(key, ...v);
+    syncTopicUrl(storedTopic());
     route();
     loadAudit(false);
   }

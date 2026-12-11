@@ -43,6 +43,7 @@ research-audit-backfill = "research.chat.audit:main"
 
 [dependency-groups]
 dev = [
+    "playwright>=1.66.0",
     "pytest>=8.4",
     "pytest-asyncio>=1.2",
     "ruff>=0.14",

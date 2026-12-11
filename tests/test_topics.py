@@ -87,3 +87,26 @@ def test_every_page_wires_the_topic_switch():
         assert "Shell.loadTopics()" in text and "Shell.onTopic(" in text, page
     assert re.search(r"corpus=.*Shell\.topic\(\)|Shell\.topic\(\).*corpus", (DASHBOARD / "graph.html").read_text(),
                      re.S)
+
+
+async def test_status_scopes_spend_and_queue_to_a_topic(tmp_path):
+    settings, rt = await make_runtime(tmp_path)
+    rt.sink.records.mkdir(parents=True, exist_ok=True)
+    today = rt.ledger.today()
+    for n, (eid, corpus, usd) in enumerate((("20261211T100000Z-a1", "energy-grid", 1.0),
+                                            ("20261211T110000Z-b2", "world-models", 2.0))):
+        (rt.sink.records / f"{eid}.record.json").write_text(record(eid, corpus).model_dump_json())
+        await rt.ledger.db.execute("INSERT INTO epochs (epoch_id, day, started_at) VALUES (?, ?, ?)",
+                                   (eid, today.isoformat(), "2026-12-11T10:00:00+00:00"))
+        await rt.ledger.db.execute("INSERT INTO ledger (id, epoch_id, model, day, month, usd, state, created_at) "
+                                   "VALUES (?, ?, 'm', ?, ?, ?, 'settled', 'x')",
+                                   (f"l{n}", eid, today.isoformat(), today.strftime("%Y-%m"), usd))
+    await rt.ledger.db.commit()
+    with TestClient(create_app(settings, runtime=rt)) as c:
+        every = c.get("/status", headers=H).json()
+        wm = c.get("/status?corpus=world-models", headers=H).json()
+        assert every["spend"]["day_usd"] == 3.0 and every["topic"] is None
+        assert wm["spend"] == {"day_usd": 2.0, "month_usd": 2.0} and wm["epochs_today"] == 1
+        assert 0 < wm["topic"]["share"] < 1 and wm["topic"]["month_usd"] < wm["caps"]["month_usd"]
+        assert c.get("/status?corpus=nope", headers=H).status_code == 400
+    assert await rt.ledger.untagged_epochs() == []

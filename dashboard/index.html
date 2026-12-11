@@ -354,6 +354,12 @@ const money = (x) => "$" + Number(x || 0).toFixed(x >= 1 ? 2 : 4);
 const short = (s, n = 80) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 const outcomeClass = (o) => ({ matched: "ok", refused: "warn", blocked: "warn", error: "bad", budget: "bad" })[o] || "";
 const rev = (r) => (r || "unknown").slice(0, 8);
+// "&corpus=<topic>" (or "?corpus=") when the sidebar's topic switch names one research topic.
+const tq = (sep) => (Shell.topic() ? `${sep}corpus=${encodeURIComponent(Shell.topic())}` : "");
+// Caps are global; with a topic selected, the day and month bars measure the topic's share of them.
+const dayCap = (s) => (s.topic ? s.topic.day_usd : s.caps.day_usd);
+const monthCap = (s) => (s.topic ? s.topic.month_usd : s.caps.month_usd);
+const capNote = (s, cap) => (s.topic ? ` (${Math.round(s.topic.share * 100)}% topic share of ${money(cap)})` : "");
 
 function toast(msg, bad) {
   const t = h("div", { class: "toast", role: "status" }, msg);
@@ -428,8 +434,10 @@ function renderStatus(s) {
   for (const id of ["pulls", "pulls-2"]) $(id).href = s.github.pulls;
   $("repo-link").href = s.github.repo;
   put($("spend"),
-    bar("Today", s.spend.day_usd, s.caps.day_usd),
-    bar("This month", s.spend.month_usd, s.caps.month_usd),
+    s.topic ? h("div", { class: "small muted" }, `Topic ${s.topic.corpus}: its epochs' spend against its ` +
+      `${Math.round(s.topic.share * 100)}% share of the global caps (caps below stay global).`) : null,
+    bar("Today", s.spend.day_usd, dayCap(s)),
+    bar("This month", s.spend.month_usd, monthCap(s)),
     h("div", { class: "small muted" }, `Epoch cap ${money(s.caps.epoch_usd)} · ${s.epochs_today} epoch(s) today` +
       (s.caps.epochs_per_day != null ? ` of ${s.caps.epochs_per_day}` : " (no count limit)")),
     s.pace ? h("div", { class: "small muted" }, `Pace: ${money(s.pace.allowance_today_usd)} today ` +
@@ -475,8 +483,8 @@ function renderOverview() {
   const auto = au ? autonomyState(au) : null;
   const blocking = cit ? cit.filter((r) => r.blocking).length : 0;
   put($("kpis"),
-    kpi("Spend today", money(s.spend.day_usd), `of ${money(s.caps.day_usd)} day cap`, { pct: pctOf(s.spend.day_usd, s.caps.day_usd), href: "#spend" }),
-    kpi("This month", money(s.spend.month_usd), `of ${money(s.caps.month_usd)} month cap`, { pct: pctOf(s.spend.month_usd, s.caps.month_usd), href: "#spend" }),
+    kpi("Spend today", money(s.spend.day_usd), `of ${money(dayCap(s))} day cap${capNote(s, s.caps.day_usd)}`, { pct: pctOf(s.spend.day_usd, dayCap(s)), href: "#spend" }),
+    kpi("This month", money(s.spend.month_usd), `of ${money(monthCap(s))} month cap${capNote(s, s.caps.month_usd)}`, { pct: pctOf(s.spend.month_usd, monthCap(s)), href: "#spend" }),
     s.pace ? kpi("Pace", h("span", {}, s.pace.epochs_per_day.toFixed(1), h("small", {}, " epochs/day")),
       s.pace.can_start ? (q.running || q.queued ? "next starts when this one finishes" : "next starts now")
         : `paused until ${new Date(s.pace.next_start).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`,
@@ -848,9 +856,9 @@ async function resolveCheckpoint(cp) {
 }
 
 async function refreshStatus() {
-  try { renderStatus(await api("/status")); renderLive(await api("/live?events=80")); }
+  try { renderStatus(await api("/status" + tq("?"))); renderLive(await api("/live?events=80" + tq("&"))); }
   catch (e) { if (String(e).includes("token")) return; }
-  try { renderAutonomy(await api("/autonomy")); } catch (e) { /* older service */ }
+  try { renderAutonomy(await api("/autonomy" + tq("?"))); } catch (e) { /* older service */ }
 }
 async function refreshEpochs() {
   const topic = Shell.topic();
@@ -878,7 +886,7 @@ function renderDiscovery(d) {
     h("td", { class: "small mono" }, x.requested_by),
   )) : h("tr", {}, h("td", { colspan: 7, class: "empty" }, "Nothing added yet")));
 }
-async function refreshDiscovery() { try { renderDiscovery(await api("/discovery?limit=30")); } catch (e) { /* not configured */ } }
+async function refreshDiscovery() { try { renderDiscovery(await api("/discovery?limit=30" + tq("&"))); } catch (e) { /* not configured */ } }
 
 function renderCitations(rows) {
   seen.citations = rows;
@@ -898,7 +906,7 @@ function renderCitations(rows) {
   )) : h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Nothing flagged")));
   renderOverview();
 }
-async function refreshCitations() { try { renderCitations(await api("/citations/flagged?limit=60")); } catch (e) { /* not configured */ } }
+async function refreshCitations() { try { renderCitations(await api("/citations/flagged?limit=60" + tq("&"))); } catch (e) { /* not configured */ } }
 
 async function loadPresets() {
   try { presets = await api("/epoch-configs"); } catch (e) { presets = []; }
@@ -1020,6 +1028,7 @@ async function boot() {
   Shell.route();
   timers.forEach(clearInterval);
   await Shell.loadTopics();
+  topicDefaults();
   refreshStatus(); refreshEpochs(); refreshDiscovery(); refreshCitations(); refreshExecution(); loadPresets();
   const m = /^#epoch=([\w-]+)$/.exec(location.hash);
   if (m) openEpoch(m[1]).catch((e) => toast(e.message, true));
@@ -1027,8 +1036,16 @@ async function boot() {
             setInterval(refreshCitations, 15000), setInterval(refreshExecution, 5000)];
 }
 
+// Search and "Queue an epoch" default to the selected topic's namespace.
+function topicDefaults() {
+  const t = Shell.topic();
+  for (const sel of [$("corpus"), $("s-corpus")]) if (t && [...sel.options].some((o) => o.value === t)) sel.value = t;
+}
+
 wire();
-Shell.onTopic(() => { refreshEpochs(); renderPresets(); });
+Shell.onTopic(() => {
+  topicDefaults(); refreshStatus(); refreshEpochs(); refreshDiscovery(); refreshCitations(); renderPresets();
+});
 boot();
 </script>
 </body>

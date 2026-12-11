@@ -30,7 +30,7 @@ from research.citations.models import CitationReport, FlaggedClaim
 from research.config import Settings
 from research.discovery import DiscoverRequest, DiscoverResult, DiscoveryRefused
 from research.epoch import EpochRecord, EpochSpec, git_revision
-from research.epoch_configs import ConfigPreset, live_presets, topics
+from research.epoch_configs import ConfigPreset, live_presets, load_all, topics
 from research.graph import open_graph_service
 from research.graph.api import graph_router
 from research.graph.nightly import GraphJobs, GraphUnit
@@ -44,6 +44,7 @@ from research.queue import EpochManager, QueueState
 from research.refdata import pack_for
 from research.runtime import Runtime, build_runtime
 from research.selfdev.control import AutonomyStore, Checkpoint, Control
+from research.selfdev.scheduler import AutonomyConfig
 from research.spend import CONFIG_DIR, Caps, PriceTable, SpendError, SpendLedger, TruncationRow
 from research.store import CORPUS_NAMESPACES, Store
 from research.workers.api import check_target, dashboard_router, worker_router
@@ -147,14 +148,53 @@ def summarize(r: EpochRecord) -> EpochSummary:
     )
 
 
-async def epoch_pace(rt: Runtime, spend: dict[str, float]) -> dict[str, Any]:
-    """Today's spend pace (research.pace) from the live caps, the ledger, and recent epochs' costs."""
-    records = await rt.sink.list_records(10)
+async def epoch_pace(rt: Runtime, spend: dict[str, float], corpus: str | None = None,
+                     share: float = 1.0) -> dict[str, Any]:
+    """Today's spend pace (research.pace) from the live caps, the ledger, and recent epochs' costs. For one topic,
+    the caps are its share of the schedule's slots and the spend and typical epoch are its own."""
+    records = [r for r in await rt.sink.list_records(30) if corpus is None or r.spec.corpus == corpus][:10]
     typical = typical_epoch_usd([sum(u.cost_usd for u in r.usage) for r in records if r.finished_at],
                                 rt.ledger.caps.epoch_usd)
-    return compute_pace(datetime.now(UTC), month_cap=rt.ledger.caps.month_usd, day_cap=rt.ledger.caps.day_usd,
+    caps = rt.ledger.caps
+    return compute_pace(datetime.now(UTC), month_cap=caps.month_usd * share, day_cap=caps.day_usd * share,
                         month_spent=spend["month_usd"], today_spent=spend["day_usd"], typical=typical,
-                        epoch_cap=rt.ledger.caps.epoch_usd).model_dump(mode="json")
+                        epoch_cap=caps.epoch_usd).model_dump(mode="json")
+
+
+def topic_share(corpus: str) -> float:
+    """The fraction of the scheduler's rotation slots that run this topic (every config when the rotation is empty)."""
+    configs = {c.name: c.corpus for c in load_all()}
+    try:
+        rotation = AutonomyConfig.load().rotation
+    except (OSError, ValueError):
+        rotation = []
+    slots = [configs.get(n) for n in rotation] or list(configs.values())
+    return slots.count(corpus) / len(slots) if slots else 1.0
+
+
+async def epoch_topics(rt: Runtime, q: QueueState) -> dict[str, str]:
+    """Epoch id -> research topic (corpus). This month's untagged epochs are tagged in the ledger from their record
+    (or the running spec), once, so filtering spend by topic stays a join."""
+    for epoch_id in await rt.ledger.untagged_epochs():
+        corpus = q.running_corpus if epoch_id == q.running else None
+        if corpus is None and epoch_id.replace("-", "").isalnum():
+            record = await rt.sink.load(epoch_id)
+            corpus = record.spec.corpus if record else None
+        if corpus:
+            await rt.ledger.tag_epoch(epoch_id, corpus)
+    out = await rt.ledger.epoch_corpora()
+    if q.running and q.running_corpus:
+        out[q.running] = q.running_corpus
+    for spec in [*q.queued, *q.held]:
+        if spec.epoch_id:
+            out[spec.epoch_id] = spec.corpus
+    return out
+
+
+def checkpoint_epoch(cp: Checkpoint) -> str | None:
+    """The epoch a checkpoint is about, when its ref names one (``<epoch id>`` or ``<epoch id>:<kind>``)."""
+    head = cp.ref.split(":", 1)[0]
+    return head if len(head) >= 16 and head[:8].isdigit() and "T" in head else None
 
 
 def pack_ingests(rt: Runtime) -> dict[str, str]:
@@ -387,13 +427,28 @@ def create_app(
     app.include_router(graph_router(auth))
 
     @app.get("/status", dependencies=auth)
-    async def status(rt: RuntimeDep, mgr: ManagerDep) -> dict[str, Any]:
+    async def status(rt: RuntimeDep, mgr: ManagerDep, corpus: str | None = None) -> dict[str, Any]:
+        """``corpus`` scopes spend, epochs today, pace, the queue, output limits and paused topics to one research
+        topic; caps stay global, with the topic's share of the rotation in ``topic``."""
         q = mgr.state(events=0)
         rev = git_revision(rt.settings.repo_dir)
+        if corpus is not None and corpus not in CORPUS_NAMESPACES:
+            raise HTTPException(400, "unknown corpus")
+        mine = (await epoch_topics(rt, q)) if corpus else {}
+        configs = {c.name: c.corpus for c in load_all()}
+        pauses = [p for p in topic_pauses(await rt.sink.list_records(30), git_rev=rev, now=datetime.now(UTC))
+                  if not corpus or configs.get(p.config_name) == corpus]
+        share = topic_share(corpus) if corpus else 1.0
+        spend = await rt.ledger.totals(corpus)
+        truncs = [t for t in await rt.ledger.truncations(day=rt.ledger.today())
+                  if not corpus or mine.get(t.epoch_id) == corpus]
+        in_topic = (lambda sp: not corpus or sp.corpus == corpus)  # noqa: E731
+        running = q.running if not corpus or q.running_corpus == corpus else None
         return {
             "git_rev": rev,
-            "paused_topics": [p.model_dump(mode="json") for p in
-                              topic_pauses(await rt.sink.list_records(30), git_rev=rev, now=datetime.now(UTC))],
+            "topic": {"corpus": corpus, "share": share, "day_usd": rt.ledger.caps.day_usd * share,
+                      "month_usd": rt.ledger.caps.month_usd * share} if corpus else None,
+            "paused_topics": [p.model_dump(mode="json") for p in pauses],
             "prompt_version": rt.prompts.version,
             "sandbox": rt.sandbox_mode,
             "providers": sorted(rt.models.providers),
@@ -405,13 +460,16 @@ def create_app(
             },
             "caps": rt.ledger.caps.model_dump(),
             "prices_confirmed": rt.ledger.prices.confirmed,
-            "spend": (spend := await rt.ledger.totals()),
-            "epochs_today": await rt.ledger.epochs_today(),
-            "pace": await epoch_pace(rt, spend),
+            "spend": spend,
+            "epochs_today": await (rt.ledger.epochs_today_for(corpus) if corpus else rt.ledger.epochs_today()),
+            "pace": await epoch_pace(rt, spend, corpus, share),
             "packs": pack_ingests(rt),
-            "truncations_today": truncation_summary(await rt.ledger.truncations(day=rt.ledger.today())),
-            "queue": {"paused": q.paused, "running": q.running, "running_target": q.running_target,
-                      "queued": len(q.queued), "held": len(q.held), "last_error": q.last_error},
+            "truncations_today": truncation_summary(truncs),
+            "queue": {"paused": q.paused, "running": running, "running_corpus": q.running_corpus if running else None,
+                      "running_target": q.running_target if running else None,
+                      "queued": sum(map(in_topic, q.queued)), "held": sum(map(in_topic, q.held)),
+                      "last_error": q.last_error if not corpus or (q.last_error or "").split(":", 1)[0] in
+                      {e for e, c in mine.items() if c == corpus} else None},
             "provider_billing": rt.billing.status() if rt.billing else {"blocked": {}},
             "execution": {"default_target": mgr.dispatcher.registry.default_target() if mgr.dispatcher else "cloud"},
             "corpora": CORPUS_NAMESPACES,
@@ -436,8 +494,19 @@ def create_app(
         return await live_presets(store)
 
     @app.get("/live", dependencies=auth)
-    async def live(mgr: ManagerDep, events: int = 100) -> QueueState:
-        return mgr.state(events=min(max(events, 0), 500))
+    async def live(rt: RuntimeDep, mgr: ManagerDep, events: int = 100, corpus: str | None = None) -> QueueState:
+        """``corpus``: the running epoch and the events of one research topic only."""
+        q = mgr.state(events=500 if corpus else min(max(events, 0), 500))
+        if not corpus:
+            return q
+        mine = await epoch_topics(rt, q)
+        keep = [e for e in q.events if mine.get(e.epoch_id) == corpus][-min(max(events, 0), 500):]
+        other = q.running_corpus != corpus
+        return q.model_copy(update={
+            "events": keep, "running": None if other else q.running,
+            "running_corpus": None if other else q.running_corpus,
+            "running_target": None if other else q.running_target,
+            "queued": [s for s in q.queued if s.corpus == corpus], "held": [s for s in q.held if s.corpus == corpus]})
 
     @app.get("/epochs", dependencies=auth)
     async def list_epochs(rt: RuntimeDep, limit: int = 50, corpus: str | None = None) -> list[EpochSummary]:
@@ -492,9 +561,15 @@ def create_app(
         return PlainTextResponse(bibliography.bibtex(report.sources), media_type="application/x-bibtex")
 
     @app.get("/citations/flagged", dependencies=auth)
-    async def citations_flagged(agent: CitationsDep, limit: int = 100,
-                                blocking_only: bool = False) -> list[FlaggedClaim]:
-        return await agent.db.flagged(min(max(limit, 1), 500), blocking_only=blocking_only)
+    async def citations_flagged(agent: CitationsDep, rt: RuntimeDep, mgr: ManagerDep, limit: int = 100,
+                                blocking_only: bool = False, corpus: str | None = None) -> list[FlaggedClaim]:
+        """``corpus``: claims from that research topic's epochs only."""
+        n = min(max(limit, 1), 500)
+        rows = await agent.db.flagged(500 if corpus else n, blocking_only=blocking_only)
+        if corpus:
+            mine = await epoch_topics(rt, mgr.state(events=0))
+            rows = [r for r in rows if r.epoch_id and mine.get(r.epoch_id) == corpus][:n]
+        return rows
 
     @app.get("/citations/reports", dependencies=auth)
     async def citations_reports(agent: CitationsDep, limit: int = 50) -> list[CitationReport]:
@@ -545,10 +620,14 @@ def create_app(
         return caps.model_dump()
 
     @app.get("/discovery", dependencies=auth)
-    async def discovery_log(rt: RuntimeDep, limit: int = 50) -> dict[str, Any]:
+    async def discovery_log(rt: RuntimeDep, limit: int = 50, corpus: str | None = None) -> dict[str, Any]:
         if rt.discovery is None:
             raise HTTPException(503, "discovery is not configured")
-        return await rt.discovery.log.recent(min(max(limit, 1), 500))
+        n = min(max(limit, 1), 500)
+        out = await rt.discovery.log.recent(500 if corpus else n)
+        if corpus:
+            out = {k: [r for r in rows if r.get("corpus") == corpus][:n] for k, rows in out.items()}
+        return out
 
     @app.post("/discovery", dependencies=auth)
     async def discover(req: DiscoverRequest, rt: RuntimeDep) -> DiscoverResult:
@@ -575,8 +654,17 @@ def create_app(
         return ReviewCompleteResponse(text=completion.text)
 
     @app.get("/autonomy", dependencies=auth)
-    async def autonomy(store: AutonomyDep) -> AutonomyView:
-        return AutonomyView(control=store.control(), scheduler=store.status(), checkpoints=store.open_checkpoints(),
+    async def autonomy(request: Request, store: AutonomyDep, mgr: ManagerDep,
+                       corpus: str | None = None) -> AutonomyView:
+        """``corpus``: checkpoints about another topic's epochs are left out; system-wide ones (rollbacks, the
+        protected core) concern every topic and stay."""
+        checkpoints = store.open_checkpoints()
+        rt = request.app.state.runtime
+        if corpus and rt is not None:
+            mine = await epoch_topics(rt, mgr.state(events=0))
+            checkpoints = [cp for cp in checkpoints
+                           if (eid := checkpoint_epoch(cp)) is None or mine.get(eid) == corpus]
+        return AutonomyView(control=store.control(), scheduler=store.status(), checkpoints=checkpoints,
                             digest_days=store.digest_days())
 
     @app.post("/autonomy/pause", dependencies=auth)

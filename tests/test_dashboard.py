@@ -143,7 +143,11 @@ def test_every_sidebar_entry_has_a_section_on_its_page():
         assert f'data-section="{section}"' in DASHBOARD.with_name(PAGES[path]).read_text(), label
     source = SHELL.read_text()
     assert "innerHTML" not in source and "insertAdjacentHTML" not in source and "eval(" not in source
-    assert "localStorage" not in source and "http" not in source.replace("http://www.w3.org/2000/svg", "")
+    # Local storage holds the topic preference only (never the token): one reference, bound to a prefs handle
+    # that is used with TOPIC_KEY alone.
+    assert source.count("localStorage") == 1 and "const prefs = window.localStorage;" in source
+    assert set(re.findall(r"prefs\.(\w+)\(([^,)]*)", source)) == {("getItem", "TOPIC_KEY"), ("setItem", "TOPIC_KEY")}
+    assert "http" not in source.replace("http://www.w3.org/2000/svg", "")
 
 
 def test_pages_never_hand_null_to_replace_children():
