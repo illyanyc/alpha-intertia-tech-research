@@ -76,3 +76,12 @@ async def test_a_major_seed_is_recomputed_and_a_seed_task_revises_its_card_once(
     assert record.card.predictions["critical_job_mw"] == 274.0 and record.model is not None
     assert [r.verdict for r in record.lab.referees if r.artifact == "card"] == ["major", "major", "minor"]
     assert any("seed card revised once" in n for n in record.lab.notes)
+
+
+async def test_a_major_seed_without_an_accepted_revision_can_never_match(tmp_path):
+    """#108 relaxes only which seeds may be recomputed; certification still needs the final card accepted."""
+    run, _ = await lab_runner(tmp_path, lab_script(card_verdicts=("major", "major"), decision="continue"))
+    await run.run(EpochSpec(corpus="negative-energy", phenomenon=CASIMIR, epoch_id=SEED))
+    record = await run.run(EpochSpec(corpus="negative-energy", phenomenon=CASIMIR, seed_epoch=SEED))
+    assert record.model is not None and record.model.matched  # the notebook reproduces the card
+    assert record.outcome == "blocked"  # but a card the referee left at "major" is not certified

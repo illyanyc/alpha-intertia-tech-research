@@ -274,6 +274,7 @@ async def test_an_uncited_method_step_only_warns_but_uncited_facts_still_block(t
     """G-2 epoch 49b43e: method steps ("Simulate gb.state_space ...", "Minimise X = sum b_n ...") cited nothing,
     inherited the card's data cards, were judged irrelevant to them, and blocked the epoch."""
     method = "Simulate the state space with the trapezoid profile and read the steady-state peak"
+    numeric = "Simulate with a round-trip efficiency of 0.86 and read the peak"
     fact = "The bound is valid only for small deviations of the machine angles"
 
     def unrelated(claim):
@@ -281,7 +282,7 @@ async def test_an_uncited_method_step_only_warns_but_uncited_facts_still_block(t
 
     agent, _, _, _ = await make(tmp_path, {"deepseek": unrelated, "kimi": unrelated})
     p = pack(hit("ford1995#0", FORD0), hit("ford1995#1", FORD1))
-    report = await agent.check(card(steps=[method], constraints=[fact]), artifact_key="e1:card",
+    report = await agent.check(card(steps=[method, numeric], constraints=[fact]), artifact_key="e1:card",
                                target=epoch_target(agent), epoch_id="e1", known=p.hit_ids(),
                                hits={h.id: h for h in p.all_hits()}, author_model="anth-opus")
     claims = {x.claim_id: x for x in report.claims}
@@ -289,6 +290,8 @@ async def test_an_uncited_method_step_only_warns_but_uncited_facts_still_block(t
     assert claims["card.step:0"].inherited and [i.severity for i in step] == ["warn"]
     assert step[0].detail.startswith("method step without its own citation")
     assert [i.severity for i in claims["card.constraint:0"].issues if i.code == "unsupported"] == ["block"]
+    # a step that states a number (a factual input) still needs its own citation
+    assert [i.severity for i in claims["card.step:1"].issues if i.code == "unsupported"] == ["block"]
 
 
 async def test_judgments_are_cached_by_claim_and_partial_only_warns(tmp_path):
