@@ -178,9 +178,17 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, mode
     known = {h.id for h in hits}
 
     def validate(labels: ResearchLabels) -> None:
-        unknown = [i for i in labels.support + labels.contradict + labels.context if i not in known]
-        if unknown:
+        """Mostly-invented labels go back for repair; a few stray ids are dropped with a gap note (epoch
+        20261211T215131Z-d07dd1 errored after three replies that each named a handful of unlisted chunks)."""
+        placed = labels.support + labels.contradict + labels.context
+        unknown = [i for i in placed if i not in known]
+        if not unknown:
+            return
+        if len(unknown) * 2 > len(placed):
             raise ValueError(f"ids not in the store results: {unknown[:5]}")
+        for field in ("support", "contradict", "context"):
+            setattr(labels, field, [i for i in getattr(labels, field) if i in known])
+        labels.gaps.append(f"dropped {len(unknown)} labeled id(s) the store did not return: {unknown[:5]}")
 
     label_ctx = await deps.context(corpus, phenomenon, task=LABEL_TASK + listing)
     labels = await deps.call_json("research", label_ctx, ResearchLabels, validate=validate, model=model)
