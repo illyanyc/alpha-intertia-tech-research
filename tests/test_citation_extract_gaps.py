@@ -22,8 +22,8 @@ def test_a_pack_card_cited_without_its_pack_prefix_resolves_when_unambiguous():
 def test_work_referee_targets_notebook_and_path_are_not_evidence_ids():
     report = RefereeReport(verdict="major", summary="s", artifact="work", referee="validator_work", model="m",
                            family="f", author_model="a", author_family="g",
-                           objections=[Objection(target="notebook", text="t"), Objection(target="path", text="t"),
-                                       Objection(target="step:2", text="t"), Objection(target="openalex:W1#2", text="t")])
+                           objections=[Objection(target=t, text="t")
+                                       for t in ("notebook", "path", "step:2", "openalex:W1#2")])
     assert extract(report).refs == ["openalex:W1#2"]
 
 
