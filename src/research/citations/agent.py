@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("research.citations")
 # not_in_manifest is retried too: the manifest catches up when a writer is backfilled.
+METHOD_STEP = "card.step:"
 RETRY_CODES = frozenset({"identifier_pending", "unjudged", "not_in_manifest"})
 
 
@@ -285,7 +286,12 @@ class CitationAgent:
             if verdict.label == "contradicts":
                 claim.issues.append(Issue(code="contradicted", severity="block", detail=verdict.reason))
             elif verdict.label == "irrelevant":
-                claim.issues.append(Issue(code="unsupported", severity="block", detail=verdict.reason))
+                # A method step that cites nothing itself was judged against the card's whole source list; a
+                # procedure ("simulate ...", "minimise ...") is checked by the notebook and Lean, not by sources.
+                method = claim.inherited and claim.claim_id.startswith(METHOD_STEP)
+                claim.issues.append(Issue(code="unsupported", severity="warn" if method else "block",
+                                          detail=("method step without its own citation: " if method else "")
+                                          + verdict.reason))
             elif verdict.label == "partial":
                 claim.issues.append(Issue(code="partial", severity="warn", detail=verdict.reason))
 
