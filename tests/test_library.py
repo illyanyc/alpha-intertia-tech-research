@@ -294,7 +294,8 @@ async def test_default_app_serves_the_interim_backend_search_and_stats(tmp_path)
         raw = c.get("/library/documents/arxiv_2401.00001/raw", headers=H)
         assert raw.status_code == 200 and raw.content == PDF
         s = c.get("/library/stats", headers=H).json()
-        assert (s["documents"], s["vectors"], s["chunks"], s["raw_bytes"]) == (3, 6, 6, len(PDF))
+        # the "sneaky" document sits in the hidden quantum namespace, which the Library totals leave out
+        assert (s["documents"], s["vectors"], s["chunks"], s["raw_bytes"]) == (2, 5, 5, len(PDF))
         hits = c.get("/library/search", params={"q": "inverter oscillation", "corpus": "energy-grid"}, headers=H).json()
         assert hits["vector_leg"] and hits["hits"][0]["doc_id"] == "arxiv_2401.00001"
         assert len({h["doc_id"] for h in hits["hits"]}) == len(hits["hits"])  # one hit per document
