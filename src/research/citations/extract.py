@@ -70,9 +70,12 @@ def ids_in_text(text: str, known: set[str] | None) -> list[str]:
         for i in known:
             if PACK_PREFIX.match(i):
                 short.setdefault(PACK_PREFIX.sub("", i, count=1), []).append(i)
+        hits = []
         for alias, full in short.items():
-            if len(full) == 1 and re.search(rf"(?<![\w-]){re.escape(alias)}(?![\w])", text):
-                found.append(full[0])
+            m = re.search(rf"(?<![\w-]){re.escape(alias)}(?![\w])", text)
+            if len(full) == 1 and m:
+                hits.append((m.start(), full[0]))
+        found += [full for _, full in sorted(hits)]
     return list(dict.fromkeys(found))
 
 
