@@ -59,7 +59,12 @@ def check_reply(reply: RefereeReply, targets: set[str], steps: int) -> None:
         if (m and int(m.group(1)) >= steps) or (not m and o.target not in targets):
             bad.append(o.target)
     if bad:
-        raise ValueError(f"objection targets must be step:N (N < {steps}), a hit id, notebook, or path: {bad[:5]}")
+        # Name only the targets this artifact allows: a card referee told "notebook, or path" kept using them
+        # (epoch 20261211T212854Z-a26006 failed after three such attempts).
+        extra = sorted(t for t in ("notebook", "path") if t in targets)
+        allowed = ", ".join([f"step:N (N < {steps})", "a hit id from the evidence pack", *extra])
+        hint = "" if extra else "; this is a card review, so there is no notebook or product path to target"
+        raise ValueError(f"objection targets must be {allowed}{hint}: {bad[:5]}")
 
 
 def _gate_lines(checks: list[CheckResult]) -> str:
