@@ -182,6 +182,18 @@ async def test_rejected_revision_ends_the_line_without_postdocs(tmp_path):
     assert any("line ended" in n for n in record.lab.notes)
 
 
+async def test_a_card_still_major_after_revision_is_computed_but_cannot_match(tmp_path):
+    """10-11 Dec 2026: 24 of 25 grid epochs ended at Validator A 'major' after one revision, so no G-1/G-2
+    notebook ever ran and the night's $88 bought no numbers."""
+    run, provider = await lab_runner(tmp_path, lab_script(card_verdicts=("major",), decision="continue"))
+    record = await run.run(EpochSpec(corpus="negative-energy", phenomenon=CASIMIR))
+    assert record.model is not None and record.model.matched  # the notebook ran and reproduced the card
+    assert record.outcome == "blocked", record.error
+    assert {"engineering"} <= {c["role"] for c in provider.calls}
+    assert [r.verdict for r in record.lab.referees if r.artifact == "card"] == ["major", "major"]
+    assert any("computed anyway, cannot ship" in n for n in record.lab.notes)
+
+
 async def test_pi_cannot_call_ship_candidate_over_a_reject(tmp_path):
     respond = lab_script(card_verdicts=("reject",), decision="ship-candidate")
     run, _ = await lab_runner(tmp_path, respond)

@@ -87,7 +87,7 @@ async def run_lab_stages(
             record.card = card
         await runner._stage(scratch, "card", card)
 
-        if needs_revision(report):
+        if report.verdict == "reject":
             lab.notes.append(f"card line ended: Validator A {report.verdict} after revision")
             record.path = ProductPath(refused=True, artifact="", already_exists=[], next_experiment="",
                                       claims_refused=[f"card {report.verdict}ed by {report.referee}"],
@@ -98,7 +98,14 @@ async def run_lab_stages(
             await handoffs.record("solver", "engineering", card, record.usage)
             record.outcome = "refused"
         else:
+            # A card still "major" after its revision is computed anyway: on a computational sub-question the
+            # notebook's numbers are what answer the referee, and a card no referee approved can never ship.
+            unapproved = needs_revision(report)
+            if unapproved:
+                lab.notes.append(f"Validator A {report.verdict} after revision: computed anyway, cannot ship")
             await _postdoc_stages(runner, deps, spec, record, scratch, handoffs, escalation, lean_queue)
+            if unapproved and record.outcome == "matched":
+                record.outcome = "blocked"
 
         await runner.close_rooms(record)
         if pi_hold is not None:
