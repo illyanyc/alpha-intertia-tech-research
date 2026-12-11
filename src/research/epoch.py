@@ -378,7 +378,8 @@ class EpochRunner:
                 await self._notify(epoch_id, "completion", c.model_dump(exclude={"text"}))
 
             self.models.set_trace(trace)
-            minutes = self.models.ledger.caps.epoch_minutes
+            # A worker's remote ledger has no caps object; the central API's epochs carry the limit.
+            minutes = getattr(getattr(self.models.ledger, "caps", None), "epoch_minutes", None)
             wall = asyncio.timeout(minutes * 60 if minutes else None)
             try:
                 async with wall:
