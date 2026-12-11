@@ -113,9 +113,12 @@ class AnthropicProvider:
         )
 
 
-# A reasoning model writing a 24k-token notebook reply needs well over 10 minutes; the read timeout covers the
-# whole reply because the Chat Completions call is not streamed.
+# Replies are streamed, so a long reasoning reply is fine while tokens keep arriving; a request that goes
+# silent is hung and is retried. A server that ignores ``stream`` answers with one JSON body inside the
+# client's read timeout.
 MODAL_TIMEOUT = httpx.Timeout(connect=30.0, read=1800.0, write=60.0, pool=60.0)
+MODAL_HEADERS_S = 600.0
+MODAL_IDLE_S = 180.0
 # A timeout, dropped connection, or 429/5xx (Modal preemption, cold start) is retried before it fails the epoch.
 TRANSIENT_DELAYS_S = (5.0, 30.0)
 TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -146,35 +149,102 @@ class ModalModelProvider:
         url = self._urls.get(model)
         if url is None:
             raise RuntimeError(f"no Modal Model API URL for {model!r}; add it to MODAL_MODEL_API_URLS")
-        body = {"model": model, "max_tokens": max_tokens,
+        body = {"model": model, "max_tokens": max_tokens, "stream": True, "stream_options": {"include_usage": True},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
         for delay in (*self._retry_delays_s, None):
             try:
-                resp = await self._client.post(url, headers=self._headers, json=body)
-                if resp.status_code not in TRANSIENT_STATUS or delay is None:
-                    break
-                log.warning("%s on Modal: HTTP %d; retrying in %gs", model, resp.status_code, delay)
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                return await self._stream(url, body)
+            except TransientReply as exc:
                 if delay is None:
-                    raise
-                log.warning("%s on Modal: %s; retrying in %gs", model, type(exc).__name__, delay)
+                    raise exc.cause from None
+                log.warning("%s on Modal: %s; retrying in %gs", model, exc, delay)
             await asyncio.sleep(delay)
-        resp.raise_for_status()
-        body: dict[str, Any] = resp.json()
-        choice = body["choices"][0]
-        message = choice["message"]
-        usage = body.get("usage") or {}
-        reasoning = message.get("reasoning_content") or None
+        raise AssertionError("unreachable")
+
+    async def _stream(self, url: str, body: dict[str, Any]) -> ProviderReply:
+        """One streamed request. Silence longer than ``MODAL_IDLE_S`` mid-reply, or no response headers within
+        ``MODAL_HEADERS_S``, is a hung request (11 Dec 2026: two 30-minute waits on one Kimi call)."""
+        try:
+            async with asyncio.timeout(MODAL_HEADERS_S):
+                cm = self._client.stream("POST", url, headers=self._headers, json=body)
+                resp = await cm.__aenter__()
+        except (TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
+            raise TransientReply(type(exc).__name__, exc) from exc
+        try:
+            if resp.status_code in TRANSIENT_STATUS:
+                raise TransientReply(f"HTTP {resp.status_code}",
+                                     httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request,
+                                                           response=resp))
+            if resp.status_code >= 400:
+                await resp.aread()
+                resp.raise_for_status()
+            if "text/event-stream" not in resp.headers.get("content-type", ""):
+                return chat_reply(json.loads(await resp.aread()))
+            return await self._read_events(resp)
+        except (TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
+            raise TransientReply(type(exc).__name__, exc) from exc
+        finally:
+            await cm.__aexit__(None, None, None)
+
+    @staticmethod
+    async def _read_events(resp: httpx.Response) -> ProviderReply:
+        text, reasoning, finish, usage = [], [], None, {}
+        lines = resp.aiter_lines()
+        while True:
+            try:
+                async with asyncio.timeout(MODAL_IDLE_S):
+                    line = await anext(lines)
+            except StopAsyncIteration:
+                break
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            chunk = json.loads(data)
+            usage = chunk.get("usage") or usage
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                text.append(delta.get("content") or "")
+                reasoning.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
+                finish = choice.get("finish_reason") or finish
+        joined = "".join(reasoning) or None
         details = usage.get("completion_tokens_details") or {}
         return ProviderReply(
-            text=message.get("content") or "",
+            text="".join(text),
             input_tokens=int(usage.get("prompt_tokens", 0)),
             output_tokens=int(usage.get("completion_tokens", 0)),
-            reasoning=reasoning,
-            reasoning_kind="raw" if reasoning else "none",
-            stop_reason=choice.get("finish_reason"),
+            reasoning=joined,
+            reasoning_kind="raw" if joined else "none",
+            stop_reason=finish,
             reasoning_tokens=int(details.get("reasoning_tokens") or usage.get("reasoning_tokens") or 0),
         )
+
+
+class TransientReply(Exception):
+    """A Modal request worth retrying: a timeout, a dropped connection, a hang, or a 429/5xx."""
+
+    def __init__(self, what: str, cause: BaseException) -> None:
+        super().__init__(what)
+        self.cause = cause
+
+
+def chat_reply(body: dict[str, Any]) -> ProviderReply:
+    """A non-streamed Chat Completions body (a server that ignores ``stream``)."""
+    choice = body["choices"][0]
+    message = choice["message"]
+    usage = body.get("usage") or {}
+    reasoning = message.get("reasoning_content") or None
+    details = usage.get("completion_tokens_details") or {}
+    return ProviderReply(
+        text=message.get("content") or "",
+        input_tokens=int(usage.get("prompt_tokens", 0)),
+        output_tokens=int(usage.get("completion_tokens", 0)),
+        reasoning=reasoning,
+        reasoning_kind="raw" if reasoning else "none",
+        stop_reason=choice.get("finish_reason"),
+        reasoning_tokens=int(details.get("reasoning_tokens") or usage.get("reasoning_tokens") or 0),
+    )
 
 
 class Tier(BaseModel):
