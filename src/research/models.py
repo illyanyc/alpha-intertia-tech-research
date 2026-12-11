@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from research.match import HitMatch
+
 Corpus = Literal["negative-energy", "quantum", "energy-grid", "world-models"]
 Modality = Literal["chunk", "abstract", "figure", "transcript", "frame"]
 TEXT_MODALITIES: frozenset[str] = frozenset({"chunk", "abstract", "transcript"})
@@ -114,6 +116,8 @@ class SearchRequest(BaseModel):
     k: int = Field(default=12, ge=1, le=100)
     filters: SearchFilters = Field(default_factory=SearchFilters)
     visual: bool = Field(default=False, description="Rescore figures and frames: text cosine + 4 x image cosine.")
+    explain: bool = Field(default=False, description="Also score each returned hit's sentences against the query "
+                                                     "(one embedding call for the returned hits only).")
 
 
 class Hit(BaseModel):
@@ -126,6 +130,7 @@ class Hit(BaseModel):
     citation: str  # DOI, arXiv id, or video URL
     locator: str  # page or "t=30s"
     quote: str = Field(max_length=800)
+    match: HitMatch | None = None  # why it ranked: scores, query-term spans, sentence similarity (search only)
 
 
 class SearchResponse(BaseModel):

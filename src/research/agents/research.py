@@ -135,7 +135,7 @@ async def discover_gaps(deps: AgentDeps, corpus: Corpus, queries: list[str]) -> 
 
 
 def build_pack(corpus: Corpus, phenomenon: str, hits: list[Hit], labels: ResearchLabels) -> EvidencePack:
-    by_id = {h.id: h for h in hits}
+    by_id = {h.id: h.model_copy(update={"match": None}) for h in hits}  # the pack keeps the evidence, not the scores
     seen: set[str] = set()
 
     def pick(ids: list[str]) -> list[Hit]:
@@ -174,7 +174,7 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, mode
         return build_pack(corpus, phenomenon, [],
                           with_named([], ResearchLabels(gaps=[f"no hits for: {q}" for q in queries]), named))
 
-    listing = "\n".join(h.model_dump_json() for h in hits)
+    listing = "\n".join(h.model_dump_json(exclude={"match"}) for h in hits)
     known = {h.id for h in hits}
 
     def validate(labels: ResearchLabels) -> None:
@@ -190,7 +190,7 @@ async def run_research(deps: AgentDeps, corpus: Corpus, phenomenon: str, *, mode
         if fresh:
             hits = merge_hits(hits, fresh)
             known |= {h.id for h in fresh}
-            listing = "\n".join(h.model_dump_json() for h in hits)
+            listing = "\n".join(h.model_dump_json(exclude={"match"}) for h in hits)
             label_ctx = await deps.context(corpus, phenomenon, task=LABEL_TASK + listing)
             labels = await deps.call_json("research", label_ctx, ResearchLabels, validate=validate, model=model)
         labels = labels.model_copy(update={"gaps": [*labels.gaps, *notes]})

@@ -62,7 +62,7 @@ class AgentDeps:
         packs = [p for p in (self.pack_of() if self.pack_of else None,
                              ctx.scratch if ctx is not None and isinstance(ctx.scratch, EvidencePack) else None) if p]
         for hit in hits:
-            self.found.setdefault(hit.id, hit)
+            self.found.setdefault(hit.id, hit.model_copy(update={"match": None}))
         for pack in {id(p): p for p in packs}.values():
             have = pack.hit_ids()
             pack.context.extend(h for h in self.found.values() if h.id not in have)

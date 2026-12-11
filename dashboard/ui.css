@@ -273,3 +273,10 @@ blockquote { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--l
   .topbar { position: static; padding: 10px 16px; }
   .page { padding: 18px 16px 40px; }
 }
+
+/* search: why a hit ranked */
+mark.hl-term { background: rgba(255, 196, 0, .45); color: inherit; border-radius: 3px; padding: 0 1px; }
+mark.hl-stem { background: rgba(255, 196, 0, .2); color: inherit; border-bottom: 1px dashed rgba(255, 196, 0, .9); border-radius: 3px; }
+.hl-sent { background: var(--info-soft, rgba(143, 124, 255, .16)); border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.match-scores { margin: 4px 0; }
+.legend { margin-bottom: 8px; }

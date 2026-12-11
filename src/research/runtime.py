@@ -163,7 +163,11 @@ def build_store(settings: Settings) -> Store:
     )
     embedder = build_embedder(settings)
     registry = DocRegistry(settings.state_dir / "library.sqlite")
-    return Store(client, embedder, namespace_prefix=settings.namespace_prefix, registry=registry)
+    # Search explanations embed a few dozen sentences at once: the GPU endpoint when there is one.
+    token = settings.embedder_token.get_secret_value() if settings.embedder_token else None
+    explain = HttpEmbedder(settings.embedder_bulk_url, token=token) if settings.embedder_bulk_url else None
+    return Store(client, embedder, namespace_prefix=settings.namespace_prefix, registry=registry,
+                 explain_embedder=explain)
 
 
 def build_gates(settings: Settings) -> tuple[Gates, str]:

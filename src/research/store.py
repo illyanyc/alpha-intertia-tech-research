@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -18,6 +19,16 @@ from typing import Any, Protocol
 from turbopuffer import NotFoundError
 
 from research.embedder import Embedder
+from research.match import (
+    MAX_SENTENCES,
+    MAX_SENTENCES_PER_HIT,
+    HitMatch,
+    cosine,
+    percent,
+    sentence_bounds,
+    sentence_spans,
+    term_spans,
+)
 from research.models import (
     TEXT_MODALITIES,
     VISUAL_MODALITIES,
@@ -31,6 +42,8 @@ from research.models import (
     SearchResponse,
     utcnow,
 )
+
+log = logging.getLogger("research.store")
 
 CORPUS_NAMESPACES: dict[str, str] = {
     "negative-energy": "negative-energy",
@@ -182,11 +195,18 @@ def locator_for(attrs: dict[str, Any]) -> str:
     return ""
 
 
+def _r(x: float | None, digits: int = 4) -> float | None:
+    return None if x is None else round(x, digits)
+
+
 @dataclass(slots=True)
 class _Candidate:
     attrs: dict[str, Any]
     rrf: float = 0.0
     cosine: float | None = None  # 1 - cosine distance from the ANN leg
+    bm25: float | None = None
+    bm25_rank: int | None = None
+    vector_rank: int | None = None
 
 
 class Store:
@@ -197,9 +217,13 @@ class Store:
         *,
         namespace_prefix: str = "",
         registry: DocumentSink | None = None,
+        explain_embedder: Any = None,
     ) -> None:
+        """``explain_embedder`` embeds sentences for ``SearchRequest.explain`` (a document embedder; the GPU
+        endpoint when there is one); without it the query embedder is used if it can embed documents."""
         self._client = client
         self._embedder = embedder
+        self._explain_embedder = explain_embedder
         self._prefix = namespace_prefix
         self.registry = registry
         self._upsert_listeners: list[Callable[[AddItemsRequest], Awaitable[None]]] = []
@@ -319,9 +343,16 @@ class Store:
         cands: dict[str, _Candidate] = {}
         for row in bm25_rows + ann_rows:
             cands.setdefault(str(row["id"]), _Candidate(attrs=row))
-        for row in ann_rows:
+        for rank, row in enumerate(ann_rows, start=1):
+            cand = cands[str(row["id"])]
+            cand.vector_rank = rank
             if row.get("$dist") is not None:
-                cands[str(row["id"])].cosine = 1.0 - float(row["$dist"])
+                cand.cosine = 1.0 - float(row["$dist"])
+        for rank, row in enumerate(bm25_rows, start=1):
+            cand = cands[str(row["id"])]
+            cand.bm25_rank = rank
+            if row.get("$dist") is not None:
+                cand.bm25 = float(row["$dist"])
         fused = rrf([[str(r["id"]) for r in bm25_rows], [str(r["id"]) for r in ann_rows]])
         for doc_id, score in fused.items():
             cands[doc_id].rrf = score
@@ -338,6 +369,12 @@ class Store:
 
         ranked = sorted(cands.items(), key=order)[: req.k]
         hits = [self._hit(req.corpus, doc_id, c, visual_scores.get(doc_id, c.rrf)) for doc_id, c in ranked]
+        for hit, (doc_id, c) in zip(hits, ranked, strict=True):
+            hit.match = HitMatch(cosine=_r(c.cosine), bm25=_r(c.bm25), bm25_rank=c.bm25_rank, vector_rank=c.vector_rank,
+                                 fused=round(c.rrf, 6), visual=_r(visual_scores.get(doc_id)), percent=percent(c.cosine),
+                                 terms=term_spans(hit.quote, req.query))
+        if req.explain and vector is not None:
+            await self._explain(hits, vector)
         return SearchResponse(
             corpus=req.corpus,
             namespace=self.namespace_name(req.corpus),
@@ -345,6 +382,34 @@ class Store:
             vector_leg=vector is not None,
             took_ms=(time.perf_counter() - started) * 1000,
         )
+
+    async def _explain(self, hits: list[Hit], query_vector: list[float]) -> None:
+        """Cosine of each sentence of the returned hits to the query, in one batched embedding call."""
+        embedder = self._explain_embedder or self._embedder
+        if not hasattr(embedder, "embed_documents"):
+            return
+        plan: list[tuple[Hit, list[tuple[int, int]]]] = []
+        texts: list[str] = []
+        for hit in hits:
+            if hit.match is None or hit.modality not in TEXT_MODALITIES:
+                continue
+            bounds = sentence_bounds(hit.quote)[:MAX_SENTENCES_PER_HIT]
+            bounds = bounds[: max(0, MAX_SENTENCES - len(texts))]
+            if bounds:
+                plan.append((hit, bounds))
+                texts += [hit.quote[s:e] for s, e in bounds]
+        if not texts:
+            return
+        try:
+            vectors = await embedder.embed_documents(texts)  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001 - the explanation is optional; the search result stands without it
+            log.warning("sentence similarity failed; returning hits without it", exc_info=True)
+            return
+        it = iter(vectors)
+        for hit, bounds in plan:
+            sims = [cosine(next(it), query_vector) for _ in bounds]
+            assert hit.match is not None
+            hit.match.sentences = sentence_spans(bounds, sims)
 
     async def _visual_scores(
         self, ns: NamespaceLike, vector: list[float], cands: dict[str, _Candidate]

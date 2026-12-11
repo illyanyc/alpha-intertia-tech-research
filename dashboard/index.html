@@ -623,13 +623,46 @@ function renderEpochs(list) {
   put($("ov-epochs"), list.length ? list.slice(0, 6).map((e) => row(e, false)) : h("tr", {}, h("td", { colspan: 5, class: "empty" }, "No epochs yet")));
 }
 
+// Why a hit ranked: query terms marked inline (exact and same-stem matches), the sentence(s) closest to the
+// query by embedding similarity shaded, and the scores behind the rank.
+function highlighted(text, m) {
+  if (!m) return [text];
+  const best = (m.sentences || []).filter((x) => x.best);
+  const cuts = new Set([0, text.length]);
+  for (const x of [...best, ...(m.terms || [])]) { cuts.add(Math.max(0, x.start)); cuts.add(Math.min(text.length, x.end)); }
+  const edges = [...cuts].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const a = edges[i], b = edges[i + 1];
+    const term = (m.terms || []).find((x) => x.start <= a && x.end >= b);
+    const sent = best.find((x) => x.start <= a && x.end >= b);
+    const piece = text.slice(a, b);
+    const inner = term ? h("mark", { class: term.kind === "exact" ? "hl-term" : "hl-stem",
+      title: term.kind === "exact" ? `query term "${term.term}"` : `same stem as "${term.term}"` }, piece) : piece;
+    out.push(sent ? h("span", { class: "hl-sent", title: `closest sentence to the query (cosine ${sent.similarity.toFixed(3)})` }, inner) : inner);
+  }
+  return out;
+}
+
+function matchLine(hit) {
+  const m = hit.match;
+  if (!m) return h("div", { class: "small muted" }, "score ", Number(hit.score).toFixed(4));
+  const f = (x, d = 3) => (x === null || x === undefined ? "—" : Number(x).toFixed(d));
+  return h("div", { class: "chips small match-scores" },
+    m.percent !== null && m.percent !== undefined ? h("span", { class: "chip ok", title: "Cosine similarity x 100, clamped to 0-100%. A similarity, not a probability." }, `${m.percent.toFixed(0)}% match`) : null,
+    h("span", { class: "chip", title: "Cosine similarity of the chunk to the query (vector leg)" }, `cosine ${f(m.cosine)}` + (m.vector_rank ? ` · #${m.vector_rank}` : "")),
+    h("span", { class: "chip", title: "BM25 keyword score over text and title" }, `BM25 ${f(m.bm25, 2)}` + (m.bm25_rank ? ` · #${m.bm25_rank}` : "")),
+    h("span", { class: "chip", title: "Reciprocal-rank-fused hybrid score: what the ranking uses" }, `fused ${f(m.fused, 4)}`),
+    m.visual !== null && m.visual !== undefined ? h("span", { class: "chip warn", title: "Figure/frame rescore: text cosine + 4 x image cosine (this hit was ranked by it)" }, `visual ${f(m.visual)}`) : null);
+}
+
 function hitCard(hit) {
   return h("div", { class: "hit" },
     h("div", { class: "small" }, h("span", { class: "chip" }, hit.modality), " ", h("b", {}, hit.title || hit.id),
       hit.year ? ` (${hit.year})` : "", " · ", h("span", { class: "mono" }, hit.id)),
-    h("div", { class: "small muted" }, hit.citation, hit.locator ? " · " + hit.locator : "", " · score ",
-      Number(hit.score).toFixed(4)),
-    h("blockquote", { class: "small" }, hit.quote));
+    h("div", { class: "small muted" }, hit.citation, hit.locator ? " · " + hit.locator : ""),
+    matchLine(hit),
+    h("blockquote", { class: "small" }, highlighted(hit.quote, hit.match)));
 }
 
 function kv(obj) {
@@ -997,13 +1030,16 @@ function wire() {
     const q = $("s-query").value.trim();
     if (!q) return;
     const mod = $("s-modality").value;
-    const body = { corpus: $("s-corpus").value, query: q, k: 12, visual: $("s-visual").checked,
+    const body = { corpus: $("s-corpus").value, query: q, k: 12, visual: $("s-visual").checked, explain: true,
                    filters: mod ? { modality: mod.split(",") } : {} };
     put($("s-results"), h("div", { class: "small muted" }, "Searching…"));
     try {
       const r = await api("/search", { method: "POST", body: JSON.stringify(body) });
       put($("s-results"), h("div", { class: "small muted", style: "margin-bottom:8px" }, `${r.hits.length} hits in ${r.took_ms.toFixed(0)} ms · ${r.namespace}` +
-        (r.vector_leg ? "" : " · BM25 only (no embedder)")), r.hits.map(hitCard));
+        (r.vector_leg ? "" : " · BM25 only (no embedder)")),
+        h("div", { class: "small muted legend" }, h("mark", { class: "hl-term" }, "query term"), " ", h("mark", { class: "hl-stem" }, "same stem"), " ",
+          h("span", { class: "hl-sent" }, "closest sentence by meaning"), " · % match is cosine × 100, not a probability"),
+        r.hits.map(hitCard));
     } catch (e) { put($("s-results"), h("div", { class: "small err" }, e.message)); }
   };
   $("s-query").addEventListener("keydown", (e) => { if (e.key === "Enter") $("s-go").click(); });

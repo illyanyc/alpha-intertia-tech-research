@@ -148,7 +148,7 @@ class Library:
                                                              "quote"}) for h in hits))
             if trace is not None:
                 await trace("search", {"role": role, "query": call.query, "corpora": call.corpora, "rank": call.rank,
-                                       "hits": [{"id": h.id, "corpus": h.corpus, "score": h.score} for h in hits]})
+                                       "hits": [trace_hit(h) for h in hits]})
         for call in actions.reads:
             try:
                 paper, hits = await self.read(call)
@@ -167,6 +167,15 @@ class Library:
                 await trace("read", {"role": role, "id": paper.id, "corpus": paper.corpus, "kind": paper.kind,
                                      "part": paper.part, "parts": paper.parts, "hits": [h.id for h in hits]})
         return "\n\n".join(out), shown
+
+
+def trace_hit(h: Hit) -> dict[str, Any]:
+    """A search hit for the epoch trace: why it was retrieved (scores and the query terms it matched)."""
+    out: dict[str, Any] = {"id": h.id, "corpus": h.corpus, "score": h.score}
+    if h.match is not None:
+        out |= h.match.model_dump(include={"cosine", "bm25", "bm25_rank", "vector_rank", "fused", "visual", "percent"})
+        out["terms"] = sorted({s.term for s in h.match.terms if s.term})
+    return out
 
 
 def _chunk_no(row_id: str) -> int:
