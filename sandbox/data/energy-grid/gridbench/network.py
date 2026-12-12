@@ -308,6 +308,10 @@ def modes(model: ClassicalModel, *, min_hz: float = 0.01) -> list[dict]:
     return sorted(out, key=lambda r: r["freq_hz"])
 
 
+# The electromechanical band this model describes (inter-area, sub-regional and local modes reach 2 Hz).
+BUS_FREQUENCY_MAX_HZ = 3.0
+
+
 def frequency_response(model: ClassicalModel, freqs_hz: np.ndarray | list[float], quantity: str = "bus_frequency",
                        ) -> tuple[np.ndarray, list[str]]:
     """Complex gain per unit of forced load power (pu on base_mva), shape (len(freqs), outputs).
@@ -316,6 +320,12 @@ def frequency_response(model: ClassicalModel, freqs_hz: np.ndarray | list[float]
     ``ClassicalModel.output``.
     """
     freqs = np.atleast_1d(np.asarray(freqs_hz, dtype=float))
+    if quantity == "bus_frequency" and freqs.size and float(freqs.max()) > BUS_FREQUENCY_MAX_HZ:
+        raise ValueError(
+            f"bus_frequency is valid only up to {BUS_FREQUENCY_MAX_HZ:g} Hz in the classical model: its algebraic "
+            "network makes the bus angle step with the load, so the gain grows like w (derivative feedthrough) and "
+            "harmonics above the electromechanical band would dominate any sum. Truncate the harmonics at "
+            f"{BUS_FREQUENCY_MAX_HZ:g} Hz, or use gen_frequency, which has no feedthrough, for higher content.")
     q = "bus_angle" if quantity == "bus_frequency" else quantity
     c, d, labels = model.output(q)
     n = model.A.shape[0]
