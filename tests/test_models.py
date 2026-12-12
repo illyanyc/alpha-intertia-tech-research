@@ -35,8 +35,9 @@ def test_prediction_units_must_match():
 
 def test_math_claim_rules():
     MathClaim(kind="pure_math", english="x", status="unverified")
+    assert MathClaim(kind="physics", english="x", status="unverified").status == "not_required"  # filled
     with pytest.raises(ValidationError):
-        MathClaim(kind="physics", english="x", status="unverified")
+        MathClaim(kind="physics", english="x", status="failed")
     with pytest.raises(ValidationError):
         MathClaim(kind="pure_math", english="x", status="proved")  # no locked statement
     MathClaim(kind="pure_math", english="x", status="proved", lean_statement="theorem t : 1 + 1 = 2")

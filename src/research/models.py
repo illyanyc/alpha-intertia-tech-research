@@ -196,6 +196,20 @@ class MathClaim(BaseModel):
     lean_statement: str | None = None  # locked by the formalizer, not the prover
     status: Literal["unverified", "proved", "failed", "not_required"]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _default_status(cls, data: object) -> object:
+        """Fill the one status a kind allows when the author wrote the generic one: a physics claim without Lean
+        is not_required, a pure_math claim is never not_required (it starts unverified). World-models epoch
+        20261212T000438Z-f25c8d spent $8 failing three solver replies on exactly these labels."""
+        if isinstance(data, dict):
+            kind, status = data.get("kind"), data.get("status")
+            if kind == "physics" and status == "unverified" and not data.get("lean_statement"):
+                data = {**data, "status": "not_required"}
+            elif kind == "pure_math" and status == "not_required":
+                data = {**data, "status": "unverified"}
+        return data
+
     @model_validator(mode="after")
     def _kind_status(self) -> MathClaim:
         if self.kind == "physics":
