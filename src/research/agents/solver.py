@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import re
+
 from research.agents.base import AgentDeps
 from research.models import EvidencePack, MechanismCard
+
+REQUIRED_PREFIX = "Required predictions:"
+_REQUIRED = re.compile(rf"^{re.escape(REQUIRED_PREFIX)}\s*(.+)$", re.M)
+
+
+def required_predictions(phenomenon: str) -> list[str]:
+    """Prediction keys the queued sub-question names (its "Required predictions:" line)."""
+    m = _REQUIRED.search(phenomenon)
+    return [k.strip() for k in m.group(1).split(",") if k.strip()] if m else []
 
 
 def check_card(card: MechanismCard, pack: EvidencePack) -> None:
@@ -22,6 +33,9 @@ def check_card(card: MechanismCard, pack: EvidencePack) -> None:
             raise ValueError("a new pure_math claim starts unverified")
     if not card.refused and not card.inputs and card.predictions:
         raise ValueError("predictions need inputs with source hit ids for the notebook")
+    missing = [k for k in required_predictions(pack.phenomenon) if k not in card.predictions]
+    if not card.refused and missing:
+        raise ValueError(f"the sub-question requires these prediction keys, each a number with its unit: {missing}")
 
 
 async def run_solver(deps: AgentDeps, pack: EvidencePack, *, task: str | None = None,
