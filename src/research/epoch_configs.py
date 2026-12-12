@@ -13,6 +13,7 @@ from typing import Any, Protocol
 
 from pydantic import AliasChoices, BaseModel, Field, model_validator
 
+from research.agents.solver import REQUIRED_PREFIX
 from research.epoch import EpochSpec
 from research.models import Corpus, SearchRequest
 
@@ -52,6 +53,8 @@ class SubQuestion(BaseModel):
     test: str = Field(min_length=10, max_length=1200)
     pass_if: str = ""
     kill_if: str = ""
+    # Prediction keys the card must carry (enforced on the solver's card, see agents.solver.required_predictions).
+    required_predictions: list[str] = Field(default_factory=list, max_length=12)
 
     def text(self) -> str:
         lines = [f"Sub-question {self.id} ({self.area}): {self.question}", f"Test: {self.test}"]
@@ -61,6 +64,8 @@ class SubQuestion(BaseModel):
             lines.append(f"Pass if: {self.pass_if}")
         if self.kill_if:
             lines.append(f"Kill if: {self.kill_if}")
+        if self.required_predictions:
+            lines.append(f"{REQUIRED_PREFIX} {', '.join(self.required_predictions)}")
         return "\n".join(lines)
 
 
